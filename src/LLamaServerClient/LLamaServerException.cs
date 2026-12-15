@@ -1,6 +1,4 @@
-﻿using System.Net;
-
-namespace LLamaServerClient;
+﻿namespace LLamaServerClient;
 
 public class LLamaServerException : Exception
 {
@@ -19,15 +17,11 @@ public class LLamaServerException : Exception
     {
     }
 
-    public LLamaServerException(ErrorDetails details, string responseJson, HttpStatusCode statusCode)
-        : base(details.Message)
+    public LLamaServerException(string message, string responseJson)
+        : base(message)
     {
-        this.Details = details;
         this.RawJsonResponse = responseJson;
-        this.StatusCode = statusCode;
     }
 
-    public ErrorDetails? Details { get; }
     public string? RawJsonResponse { get; }
-    public HttpStatusCode? StatusCode { get; }
 }

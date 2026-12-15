@@ -1,16 +1,15 @@
 ﻿using System.Net;
-using System.Text;
-
-namespace LLamaServerClient;
-
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
+
+namespace LLamaServerClient;
 
 /// <summary>
 /// Sends authenticated REST requests and deserializes JSON responses.
 /// </summary>
-internal sealed class RestClient : IDisposable
+public sealed class RestClient : IDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly string? apiKey;
@@ -54,6 +53,20 @@ internal sealed class RestClient : IDisposable
         {
             this.httpClient.Dispose();
         }
+    }
+
+    /// <summary>
+    /// Sends an authenticated request with an optional JSON body and returns the response as a JSON document.
+    /// </summary>
+    /// <remarks>The caller is responsible for disposing the returned document.</remarks>
+    public Task<JsonDocument> SendAsync(
+        HttpMethod method,
+        string endpoint,
+        object? body = null,
+        HttpStatusCode? expectedErrorCode = null,
+        CancellationToken cancellationToken = default)
+    {
+        return this.SendAsync<JsonDocument>(method, endpoint, body, expectedErrorCode, cancellationToken);
     }
 
     /// <summary>
@@ -157,4 +170,4 @@ internal sealed class RestClient : IDisposable
 /// <param name="Value">The deserialized response value.</param>
 /// <param name="Json">The original response JSON text.</param>
 /// <param name="Status">The HTTP status code.</param>/>
-internal sealed record JsonResponse<TResponse>(TResponse Value, string Json, HttpStatusCode Status);
+public sealed record JsonResponse<TResponse>(TResponse Value, string Json, HttpStatusCode Status);
