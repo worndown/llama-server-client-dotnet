@@ -8,8 +8,8 @@ internal class ErrorDto
     public int Code { get; set; }
 
     [JsonPropertyName("message")]
-    public string? Message { get; set; }
+    public string Message { get; set; } = string.Empty;
 
     [JsonPropertyName("type")]
-    public string? Type { get; set; }
+    public string Type { get; set; } = string.Empty;
 }

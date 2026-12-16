@@ -33,7 +33,7 @@ public class LLamaServer
     /// <summary>
     /// Whether server is functioning as router.
     /// </summary>
-    public bool IsRouter { get; private set; }
+    public bool RouterMode { get; private set; }
 
     public async Task<IReadOnlyList<Model>> ListModelsAsync(CancellationToken cancellationToken = default)
     {
@@ -42,9 +42,9 @@ public class LLamaServer
         try
         {
             JsonResponse<ModelsResponseDto> response = await this.client.SendWithJsonAsync<ModelsResponseDto>(
-                HttpMethod.Get, "models", null, null, cancellationToken).ConfigureAwait(false);
+                HttpMethod.Get, "models", null, true, cancellationToken).ConfigureAwait(false);
 
-            if (!this.IsRouter && response.Value.Data.Count != 1)
+            if (!this.RouterMode && response.Value.Data.Count != 1)
             {
                 // We should have a single, loaded model here
                 throw new LLamaServerException($"Expected 1 model, actual: {response.Value.Data.Count}.", response.Json);
@@ -68,8 +68,8 @@ public class LLamaServer
     {
         try
         {
-            JsonResponse<HealthResponseDto> response = await this.client.SendWithJsonAsync<HealthResponseDto>(
-                HttpMethod.Get, "health", null, HttpStatusCode.ServiceUnavailable, cancellationToken).ConfigureAwait(false);
+            JsonResponse<StatusResponseDto> response = await this.client.SendWithJsonAsync<StatusResponseDto>(
+                HttpMethod.Get, "health", null, false, cancellationToken).ConfigureAwait(false);
 
             if (response is { Status: HttpStatusCode.OK, Value: { Status: "ok", Error: null } })
             {
@@ -106,7 +106,7 @@ public class LLamaServer
     {
         // TODO: test with -hf option
         string id = dto.Id;
-        if (!this.IsRouter && id.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
+        if (!this.RouterMode && id.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
         {
             // llama-server doesn't require model id when calling endpoints - it would accept anything for model name.
             // This is purely for display purposes, so client apps not showing full model file path.
@@ -121,7 +121,7 @@ public class LLamaServer
                        throw new LLamaServerException(
                            $"Could not determine context size for model '{id}'.");
 
-        ModelType modelType = this.GetModelType(dto);
+        ModelType modelType = GetModelType(dto);
         bool loaded = dto.Status?.Value is not {} value || value == "loaded";
 
         if (modelType == ModelType.Embedding)
@@ -131,7 +131,7 @@ public class LLamaServer
                 ContextLengthTrained = ctxTrain,
                 InputModalities = inputModalities,
                 OutputModalities = outputModalities,
-                IsLoaded = loaded
+                IsRouted = this.RouterMode
             };
         }
 
@@ -142,7 +142,7 @@ public class LLamaServer
                 ContextLengthTrained = ctxTrain,
                 InputModalities = inputModalities,
                 OutputModalities = outputModalities,
-                IsLoaded = loaded
+                IsRouted = this.RouterMode
             };
         }
 
@@ -151,8 +151,41 @@ public class LLamaServer
             ContextLengthTrained = ctxTrain,
             InputModalities = inputModalities,
             OutputModalities = outputModalities,
-            IsLoaded = loaded
+            IsRouted = this.RouterMode
         };
+    }
+
+    
+
+    /// <summary>
+    /// Determines whether llama-server is running in router mode or hosting single model.
+    /// </summary>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Task representing async operation.</returns>
+    private async Task ReadServerPropsAsync(CancellationToken cancellationToken = default)
+    {
+        using JsonDocument doc = await this.client.SendAsync(HttpMethod.Get, "props", null, true, cancellationToken).ConfigureAwait(false);
+        if (doc.RootElement.TryGetProperty("role", out JsonElement value) &&
+            value.ValueKind == JsonValueKind.String &&
+            value.GetString() == "router")
+        {
+            this.RouterMode = true;
+            return;
+        }
+
+        // TODO: We received full model 
+        this.RouterMode = false;
+    }
+
+    /// <summary>
+    /// Returns an endpoint URI whose path ends with a single slash.
+    /// </summary>
+    private static Uri NormalizeEndpoint(Uri endpoint)
+    {
+        return new UriBuilder(endpoint)
+        {
+            Path = endpoint.AbsolutePath.TrimEnd('/') + "/"
+        }.Uri;
     }
 
     /// <summary>
@@ -160,7 +193,7 @@ public class LLamaServer
     /// </summary>
     /// <param name="dto">Model DTO.</param>
     /// <returns>Model type.</returns>
-    private ModelType GetModelType(ModelDto dto)
+    private static ModelType GetModelType(ModelDto dto)
     {
         ModelType modelType = ModelType.Unknown;
 
@@ -199,37 +232,6 @@ public class LLamaServer
         }
 
         return modelType;
-    }
-
-    /// <summary>
-    /// Determines whether llama-server is running in router mode or hosting single model.
-    /// </summary>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>Task representing async operation.</returns>
-    private async Task ReadServerPropsAsync(CancellationToken cancellationToken = default)
-    {
-        using JsonDocument doc = await this.client.SendAsync(HttpMethod.Get, "props", null, null, cancellationToken).ConfigureAwait(false);
-        if (doc.RootElement.TryGetProperty("role", out JsonElement value) &&
-            value.ValueKind == JsonValueKind.String &&
-            value.GetString() == "router")
-        {
-            this.IsRouter = true;
-            return;
-        }
-
-        // TODO: We received full model 
-        this.IsRouter = false;
-    }
-
-    /// <summary>
-    /// Returns an endpoint URI whose path ends with a single slash.
-    /// </summary>
-    private static Uri NormalizeEndpoint(Uri endpoint)
-    {
-        return new UriBuilder(endpoint)
-        {
-            Path = endpoint.AbsolutePath.TrimEnd('/') + "/"
-        }.Uri;
     }
 
     /// <summary>

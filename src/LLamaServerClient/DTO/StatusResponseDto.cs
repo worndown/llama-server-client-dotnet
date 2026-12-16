@@ -2,7 +2,7 @@
 
 using System.Text.Json.Serialization;
 
-internal class HealthResponseDto
+internal class StatusResponseDto
 {
     [JsonPropertyName("status")]
     public string? Status { get; set; }

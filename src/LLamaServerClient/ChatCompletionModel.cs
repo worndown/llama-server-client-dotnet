@@ -1,6 +1,7 @@
 ﻿namespace LLamaServerClient;
 
 using System.Text.Json;
+using LLamaServerClient.DTO;
 
 public class ChatCompletionModel : Model
 {
@@ -15,12 +16,12 @@ public class ChatCompletionModel : Model
     }
 
     /// <summary>
-    /// Parses loaded model properties.
+    /// Sets loaded model properties.
     /// </summary>
-    /// <param name="response">Response returned by the /props endpoint.</param>
-    protected override void ParseModelPropsResponse(JsonDocument response)
+    /// <param name="props">Response returned by the /props endpoint.</param>
+    internal override void SetModelProperties(ModelPropsDto props)
     {
-        base.ParseModelPropsResponse(response);
+        base.SetModelProperties(props);
 
         // TODO: extract model properties
     }

@@ -63,10 +63,10 @@ public sealed class RestClient : IDisposable
         HttpMethod method,
         string endpoint,
         object? body = null,
-        HttpStatusCode? expectedErrorCode = null,
+        bool ensureSuccess = true,
         CancellationToken cancellationToken = default)
     {
-        return this.SendAsync<JsonDocument>(method, endpoint, body, expectedErrorCode, cancellationToken);
+        return this.SendAsync<JsonDocument>(method, endpoint, body, ensureSuccess, cancellationToken);
     }
 
     /// <summary>
@@ -76,10 +76,10 @@ public sealed class RestClient : IDisposable
         HttpMethod method,
         string endpoint,
         object? body = null,
-        HttpStatusCode? expectedErrorCode = null,
+        bool ensureSuccess = true,
         CancellationToken cancellationToken = default)
     {
-        return (await this.SendWithJsonAsync<TResponse>(method, endpoint, body, expectedErrorCode, cancellationToken).ConfigureAwait(false)).Value;
+        return (await this.SendWithJsonAsync<TResponse>(method, endpoint, body, ensureSuccess, cancellationToken).ConfigureAwait(false)).Value;
     }
 
     /// <summary>
@@ -89,7 +89,7 @@ public sealed class RestClient : IDisposable
         HttpMethod method,
         string endpoint,
         object? body = null,
-        HttpStatusCode? expectedErrorCode = null,
+        bool ensureSuccess = true,
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
@@ -113,7 +113,7 @@ public sealed class RestClient : IDisposable
             HttpCompletionOption.ResponseHeadersRead,
             cancellationToken).ConfigureAwait(false);
 
-        if (!response.IsSuccessStatusCode && response.StatusCode != expectedErrorCode)
+        if (ensureSuccess)
         {
             response.EnsureSuccessStatusCode();
         }

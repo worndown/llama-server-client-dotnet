@@ -1,4 +1,6 @@
-﻿using System.Text.Json;
+﻿using System.Net;
+using System.Text.Json;
+using LLamaServerClient.DTO;
 
 namespace LLamaServerClient;
 
@@ -39,9 +41,10 @@ public abstract class Model : IEquatable<Model>, IComparable<Model>
     public string Id { get; }
 
     /// <summary>
-    /// Whether model is loaded.
+    /// Whether model is accessed via llama-server in router mode
+    /// when model related requests must always use model id.
     /// </summary>
-    public bool IsLoaded { get; internal set; }
+    public bool IsRouted { get; init; }
 
     /// <summary>
     /// Gets model's input modalities.
@@ -68,9 +71,50 @@ public abstract class Model : IEquatable<Model>, IComparable<Model>
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Task representing async operation.</returns>
-    public async Task LoadAsync(CancellationToken cancellationToken)
+    public async Task LoadAsync(CancellationToken cancellationToken = default)
     {
-        throw new NotImplementedException();
+        // Successful response means that async model loading has started.
+        // We get back 400 if model is already running or 503 if model is loading.
+        // TODO: trace response
+        await this.Client.SendAsync<SuccessResponseDto>(
+            HttpMethod.Post,
+            "models/load",
+            new { model = this.Id },
+            ensureSuccess: false,
+            cancellationToken).ConfigureAwait(false);
+
+        // TODO: add load timeout?
+        // In either case we should poll models props endpoint until model is loaded and ready.
+        // We also need to update model properties/settings that were unavailable during discovery.
+        while (true)
+        {
+            JsonResponse<JsonElement> jsonResponse = await this.Client.SendWithJsonAsync<JsonElement>(
+                HttpMethod.Get,
+                $"props?model={this.Id}",
+                body: null,
+                ensureSuccess: false,
+                cancellationToken).ConfigureAwait(false);
+
+            if (jsonResponse.Status == HttpStatusCode.OK)
+            {
+                ModelPropsDto props = jsonResponse.Value.Deserialize<ModelPropsDto>() ??
+                                      throw new LLamaServerException("Error parsing model props json response.", jsonResponse.Json);
+                this.SetModelProperties(props);
+                break;
+            }
+
+            ErrorResponseDto response = jsonResponse.Value.Deserialize<ErrorResponseDto>() ??
+                                     throw new LLamaServerException("Error parsing error json response.", jsonResponse.Json);
+            if (response.Error.Code == 503 &&
+                response.Error.Message.Equals("Loading model", StringComparison.OrdinalIgnoreCase))
+            {
+                await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                throw new LLamaServerException($"Error loading '{this.Id}': HTTP/{response.Error.Code}, {response.Error.Message}.");
+            }
+        }
     }
 
     /// <summary>
@@ -78,9 +122,35 @@ public abstract class Model : IEquatable<Model>, IComparable<Model>
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Task representing async operation.</returns>
-    public async Task UnloadAsync(CancellationToken cancellationToken)
+    public async Task UnloadAsync(CancellationToken cancellationToken = default)
     {
-        throw new NotImplementedException();
+        JsonResponse<JsonElement> json = await this.Client.SendWithJsonAsync<JsonElement>(
+            HttpMethod.Post,
+            "models/unload",
+            new { model = this.Id },
+            ensureSuccess: false,
+            cancellationToken).ConfigureAwait(false);
+
+        if (json.Status == HttpStatusCode.OK && json.Value.TryGetProperty("success", out JsonElement elem))
+        {
+            if (elem.GetBoolean())
+            {
+                return;
+            }
+
+            throw new LLamaServerException($"Error unloading model '{this.Id}'.");
+        }
+
+        ErrorResponseDto? response = json.Value.Deserialize<ErrorResponseDto>();
+        if (response is null)
+        {
+            throw new LLamaServerException($"Error unloading model '{this.Id}': unexpected json response.", json.Json);
+        }
+        
+        if (response.Error.Code != 400 && !response.Error.Message.Equals("model is not running", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new LLamaServerException($"Error unloading model '{this.Id}'. HTTP/{response.Error.Code} {response.Error.Message}");
+        }
     }
 
     /// <summary>
@@ -135,10 +205,10 @@ public abstract class Model : IEquatable<Model>, IComparable<Model>
     }
 
     /// <summary>
-    /// Parses loaded model properties.
+    /// Sets loaded model properties.
     /// </summary>
-    /// <param name="response">Response returned by the /props endpoint.</param>
-    protected virtual void ParseModelPropsResponse(JsonDocument response)
+    /// <param name="props">Response returned by the /props endpoint.</param>
+    internal virtual void SetModelProperties(ModelPropsDto props)
     {
         // TODO:
     }
