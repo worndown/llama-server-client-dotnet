@@ -13,27 +13,15 @@ public sealed class LLamaServerTests : TestBase
         await server.InitializeAsync();
         IReadOnlyList<Model> models = server.GetModels();
 
-        bool loaded = false;
-        while (true)
-        {
-            Model? model = models.FirstOrDefault(x => x.Id == "meta/Llama-3.2-1B-Instruct");
-            if (model is not null)
-            {
-                try
-                {
-                    if (!loaded)
-                    {
-                        await model.LoadAsync();
-                        await model.UnloadAsync();
-                        loaded = true;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine(ex.ToString());
-                }
-            }
-        }
+        Model? model = models.FirstOrDefault(x => x.Id == "meta/Llama-3.2-1B-Instruct");
+        Assert.IsNotNull(model);
+
+        await model.LoadAsync().ConfigureAwait(false);
+        Assert.IsTrue(model.Status == ModelStatus.Loaded);
+        await model.UnloadAsync().ConfigureAwait(false);
+        Assert.IsTrue(model.Status == ModelStatus.Unloaded);
+
+
 
         //foreach (Model model in models)
         //{
@@ -46,7 +34,5 @@ public sealed class LLamaServerTests : TestBase
         //        Console.WriteLine(ex.ToString());
         //    }
         //}
-
-        Assert.IsTrue(result.Success);
     }
 }

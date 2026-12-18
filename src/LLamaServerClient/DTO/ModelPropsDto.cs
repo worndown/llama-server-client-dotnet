@@ -9,61 +9,61 @@ internal class ModelPropsDto
     public GenerationSettingsDto DefaultGenerationSettings { get; set; } = new();
 
     [JsonPropertyName("total_slots")]
-    public int? TotalSlots { get; set; }
+    public int TotalSlots { get; set; }
 
     [JsonPropertyName("model_alias")]
-    public string? ModelAlias { get; set; }
+    public string ModelAlias { get; set; } = string.Empty;
 
     [JsonPropertyName("model_ftype")]
-    public string? ModelFtype { get; set; }
+    public string ModelFtype { get; set; } = string.Empty;
 
     [JsonPropertyName("model_path")]
-    public string? ModelPath { get; set; }
+    public string ModelPath { get; set; } = string.Empty;
 
     [JsonPropertyName("modalities")]
-    public ModalitiesDto? Modalities { get; set; }
+    public ModalitiesDto Modalities { get; set; } = new();
 
     [JsonPropertyName("media_marker")]
-    public string? MediaMarker { get; set; }
+    public string MediaMarker { get; set; } = string.Empty;
 
     [JsonPropertyName("endpoint_slots")]
-    public bool? EndpointSlots { get; set; }
+    public bool EndpointSlots { get; set; }
 
     [JsonPropertyName("endpoint_props")]
-    public bool? EndpointProps { get; set; }
+    public bool EndpointProps { get; set; }
 
     [JsonPropertyName("endpoint_metrics")]
-    public bool? EndpointMetrics { get; set; }
+    public bool EndpointMetrics { get; set; }
 
     [JsonPropertyName("ui")]
-    public bool? Ui { get; set; }
+    public bool Ui { get; set; }
 
     [JsonPropertyName("ui_settings")]
     public Dictionary<string, JsonElement>? UiSettings { get; set; }
 
     [JsonPropertyName("chat_template")]
-    public string? ChatTemplate { get; set; }
+    public string ChatTemplate { get; set; } = string.Empty;
 
     [JsonPropertyName("chat_template_caps")]
-    public ChatTemplateCapabilitiesDto? ChatTemplateCaps { get; set; }
+    public ChatTemplateCapabilitiesDto ChatTemplateCaps { get; set; } = new();
 
     [JsonPropertyName("bos_token")]
-    public string? BosToken { get; set; }
+    public string BosToken { get; set; } = string.Empty;
 
     [JsonPropertyName("eos_token")]
-    public string? EosToken { get; set; }
+    public string EosToken { get; set; } = string.Empty;
 
     [JsonPropertyName("build_info")]
-    public string? BuildInfo { get; set; }
+    public string BuildInfo { get; set; } = string.Empty;
 
     [JsonPropertyName("is_sleeping")]
-    public bool? IsSleeping { get; set; }
+    public bool IsSleeping { get; set; }
 
     [JsonPropertyName("cors_proxy_enabled")]
-    public bool? CorsProxyEnabled { get; set; }
+    public bool CorsProxyEnabled { get; set; }
 
     [JsonPropertyName("ui_agent")]
-    public bool? UiAgent { get; set; }
+    public bool UiAgent { get; set; }
 
     [JsonPropertyName("error")]
     public ErrorDto? Error { get; set; }

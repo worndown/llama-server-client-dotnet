@@ -53,6 +53,11 @@ public class LLamaServer : IDisposable
     public bool RouterMode { get; private set; }
 
     /// <summary>
+    /// llama.cpp build information.
+    /// </summary>
+    public string BuildInfo { get; private set; } = string.Empty;
+
+    /// <summary>
     /// Performs application-defined tasks associated with freeing, releasing, or resetting unmanaged resources.
     /// </summary>
     public void Dispose()
@@ -115,7 +120,7 @@ public class LLamaServer : IDisposable
             ModelEventDto message = JsonSerializer.Deserialize<ModelEventDto>(item.Data)
                                  ?? throw new JsonException("The SSE message contained JSON null.");
 
-            // TODO: dispatch to model instance and let it handle it
+            // TODO: fire load progress events instead of console print
             switch (message.Data)
             {
                 case LoadingDataDto { Progress: { Current: { } current, Value: { } fraction } }:
@@ -129,11 +134,12 @@ public class LLamaServer : IDisposable
                     break;
 
                 case LoadingDataDto:
-                    Console.WriteLine($"{message.Model}: loading");
+                    this.models[message.Model].Status = ModelStatus.Loading;
                     break;
 
                 case LoadedDataDto loaded:
                     this.models[message.Model].UpdateLoadedModel(loaded);
+                    await this.models[message.Model].RefreshModelPropsAsync(cancellationToken).ConfigureAwait(false);
                     break;
 
                 case UnloadedDataDto unloaded:
@@ -222,10 +228,20 @@ public class LLamaServer : IDisposable
             value.GetString() == "router")
         {
             this.RouterMode = true;
-            return;
+        }
+        else
+        {
+            this.RouterMode = false;
         }
 
-        this.RouterMode = false;
+        if (doc.RootElement.TryGetProperty("build_info", out JsonElement build) && build.ValueKind == JsonValueKind.String)
+        {
+            this.BuildInfo = build.GetString()!;
+        }
+        else
+        {
+            this.BuildInfo = "unknown";
+        }
     }
 
     /// <summary>

@@ -32,8 +32,8 @@ internal sealed class ChatTemplateCapabilitiesDto
     public bool SupportsTypedContent { get; set; }
 
     [JsonPropertyName("reasoning_effort_levels")]
-    public List<string> ReasoningEffortLevels { get; set; } = new();
+    public List<string> ReasoningEffortLevels { get; set; } = [];
 
     [JsonPropertyName("reasoning_effort_rejected")]
-    public List<string> ReasoningEffortRejected { get; set; } = new();
+    public List<string> ReasoningEffortRejected { get; set; } = [];
 }

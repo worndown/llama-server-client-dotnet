@@ -1,45 +1,11 @@
-﻿using System.Net;
-using System.Text.Json;
-using LLamaServerClient.DTO;
+﻿using LLamaServerClient.DTO;
 
 namespace LLamaServerClient;
-
-[Flags]
-public enum Modalities
-{
-    Unknown = 0,
-    Text = 1,
-    Image = 2,
-    Video = 4,
-    Audio = 8
-}
-
-public enum ModelStatus
-{
-    Unknown,
-    Loaded,
-    Unloaded,
-    Loading,
-    Downloading
-}
-
-public enum VocabType
-{
-    None = 0,   // For models without vocab
-    Spm = 1,    // LLaMA tokenizer based on byte-level BPE with byte fallback
-    Bpe = 2,    // GPT-2 tokenizer based on byte-level BPE
-    Wpm = 3,    // BERT tokenizer based on WordPiece
-    Ugm = 4,    // T5 tokenizer based on Unigram
-    Rwkv = 5,   // RWKV tokenizer based on greedy tokenization
-    Plamo2 = 6, // PLaMo-2 tokenizer based on Aho-Corasick with dynamic programming
-    Test = 7,   // Dummy tokenizer for testing: rolling hash of fixed-size chunks -> tokens, tokens -> hex
-    Plamo3 = 8, // PLaMo-3
-}
 
 /// <summary>
 /// Represents LLaMA model.
 /// </summary>
-public abstract class Model : IEquatable<Model>, IComparable<Model>
+public abstract partial class Model : IEquatable<Model>, IComparable<Model>
 {
     /// <summary>
     /// Initializes a new instance of the Model class.
@@ -65,12 +31,12 @@ public abstract class Model : IEquatable<Model>, IComparable<Model>
     /// <summary>
     /// Model's input modalities.
     /// </summary>
-    public Modalities InputModalities { get; private set; }
+    public ModelModalities InputModalities { get; private set; }
 
     /// <summary>
     /// Model's output modalities.
     /// </summary>
-    public Modalities OutputModalities { get; private set; }
+    public ModelModalities OutputModalities { get; private set; }
 
     /// <summary>
     /// Current model status;
@@ -110,7 +76,7 @@ public abstract class Model : IEquatable<Model>, IComparable<Model>
     /// <summary>
     /// The underlying tokenization algorithm.
     /// </summary>
-    public VocabType VocabType { get; private set; }
+    public ModelVocabType VocabType { get; private set; }
 
     /// <summary>
     /// Quantization type.
@@ -123,78 +89,25 @@ public abstract class Model : IEquatable<Model>, IComparable<Model>
     public string MediaMarker { get; private set; } = string.Empty;
 
     /// <summary>
-    /// Initiates async model loading, if model is unloaded.
-    /// This method returns before the model is actually loaded and ready to use.
-    /// Callers need to monitor model's load/unload events to determine its state.
+    /// Number of server slots (--parallel parameter).
     /// </summary>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>Task representing async operation.</returns>
-    public async Task LoadAsync(CancellationToken cancellationToken = default)
-    {
-        JsonResponse<JsonElement> response = await this.Client.SendWithJsonAsync<JsonElement>(
-            HttpMethod.Post,
-            "models/load",
-            new { model = this.Id },
-            ensureSuccess: false,
-            cancellationToken).ConfigureAwait(false);
-
-        if (response.Status == HttpStatusCode.OK)
-        {
-            // HTTP/200 response means model loading has started.
-            // Double-check to make sure we actually received success response.
-            SuccessResponseDto? success = response.Value.Deserialize<SuccessResponseDto>();
-            if (success is null || !success.Success)
-            {
-                throw new LLamaServerException($"Error loading '{this.Id}'.");
-            }
-
-            return;
-        }
-
-        // We get back 400 if model is already running, or 503 if model loading is in progress.
-        ErrorResponseDto error = response.Value.Deserialize<ErrorResponseDto>() ??
-                                 throw new LLamaServerException("Error parsing error json response.", response.Json);
-        if ((error.Error.Code == 400 && error.Error.Message.Equals("model is already running", StringComparison.OrdinalIgnoreCase)) ||
-            (error.Error.Code == 503 && error.Error.Message.Equals("Loading model", StringComparison.OrdinalIgnoreCase)))
-        {
-            return;
-        }
-
-        throw new LLamaServerException($"Error loading '{this.Id}': HTTP/{error.Error.Code}, {error.Error.Message}.");
-    }
+    public int TotalSlots { get; private set; }
 
     /// <summary>
-    /// Unloads model.
+    /// Effective sampling settings.
     /// </summary>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>Task representing async operation.</returns>
-    public async Task UnloadAsync(CancellationToken cancellationToken = default)
-    {
-        JsonResponse<JsonElement> response = await this.Client.SendWithJsonAsync<JsonElement>(
-            HttpMethod.Post,
-            "models/unload",
-            new { model = this.Id },
-            ensureSuccess: false,
-            cancellationToken).ConfigureAwait(false);
+    public SamplingSettings? SamplingSettings { get; private set; }
 
-        if (response.Status == HttpStatusCode.OK && response.Value.TryGetProperty("success", out JsonElement elem))
-        {
-            if (elem.GetBoolean())
-            {
-                return;
-            }
 
-            throw new LLamaServerException($"Error unloading model '{this.Id}'.");
-        }
+    /// <summary>
+    /// Model capabilities.
+    /// </summary>
+    public ModelCapabilities Capabilities { get; private set; }
 
-        ErrorResponseDto error = response.Value.Deserialize<ErrorResponseDto>() ??
-                                 throw new LLamaServerException($"Error unloading model '{this.Id}': unexpected json response.", response.Json);
-        
-        if (error.Error.Code != 400 && !error.Error.Message.Equals("model is not running", StringComparison.OrdinalIgnoreCase))
-        {
-            throw new LLamaServerException($"Error unloading model '{this.Id}'. HTTP/{error.Error.Code} {error.Error.Message}");
-        }
-    }
+    /// <summary>
+    /// Supported reasoning efforts.
+    /// </summary>
+    public IReadOnlyList<string> ReasoningEfforts { get; private set; } = [];
 
     /// <summary>
     /// Indicates whether the current object is equal to another object of the same type.
@@ -270,9 +183,9 @@ public abstract class Model : IEquatable<Model>, IComparable<Model>
     /// <param name="dto">Model DTO.</param>
     internal void SetModelInfo(ModelDto dto)
     {
-        this.Status = Util.ConvertModelStatus(dto.Status.Value);
-        this.InputModalities = Util.ConvertModalities(dto.Architecture?.InputModalities);
-        this.OutputModalities = Util.ConvertModalities(dto.Architecture?.OutputModalities);
+        this.Status = ConvertStatus(dto.Status.Value);
+        this.InputModalities = ConvertModalities(dto.Architecture.InputModalities);
+        this.OutputModalities = ConvertModalities(dto.Architecture.OutputModalities);
         this.MaxContextLength = dto.ContextLength ?? 0;
 
         // Metadata is populated on loaded models
@@ -288,15 +201,16 @@ public abstract class Model : IEquatable<Model>, IComparable<Model>
     /// <param name="data">Model loaded event data.</param>
     internal void UpdateLoadedModel(LoadedDataDto data)
     {
-        this.Status = Util.ConvertModelStatus(data.Status);
+        this.Status = ConvertStatus(data.Status);
         if (this.Status != ModelStatus.Loaded)
         {
             throw new InvalidOperationException($"Unexpected status '{this.Status}', expected status is 'Loaded'.");
         }
 
-        this.InputModalities = Util.ConvertModalities(data.Info.Architecture.InputModalities);
-        this.OutputModalities = Util.ConvertModalities(data.Info.Architecture.OutputModalities);
+        this.InputModalities = ConvertModalities(data.Info.Architecture.InputModalities);
+        this.OutputModalities = ConvertModalities(data.Info.Architecture.OutputModalities);
         this.UpdateModelMetadata(data.Info.Meta);
+        this.loadedEvent?.Set();
     }
 
     /// <summary>
@@ -305,7 +219,13 @@ public abstract class Model : IEquatable<Model>, IComparable<Model>
     /// <param name="props">Response returned by the /props endpoint.</param>
     internal virtual void UpdateModelProperties(ModelPropsDto props)
     {
-        // TODO:
+        this.SamplingSettings = props.DefaultGenerationSettings.Params.Convert();
+        this.Capabilities = props.ChatTemplateCaps.AsFlags();
+        this.ReasoningEfforts = props.ChatTemplateCaps.ReasoningEffortLevels.AsReadOnly();
+        this.InputModalities = props.Modalities.AsFlags();
+        this.MediaMarker = props.MediaMarker;
+        this.FType = props.ModelFtype;
+        this.TotalSlots = props.TotalSlots;
     }
 
     /// <summary>
@@ -320,7 +240,42 @@ public abstract class Model : IEquatable<Model>, IComparable<Model>
         this.TotalParameters = meta.TotalParameters;
         this.Size = meta.Size;
         this.VocabSize = meta.VocabSize;
-        this.VocabType = (VocabType)meta.VocabType;
+        this.VocabType = (ModelVocabType)meta.VocabType;
         this.FType = meta.FType;
+    }
+
+    /// <summary>
+    /// Converts model status string to enum value.
+    /// </summary>
+    /// <param name="status">Status string to convert.</param>
+    /// <returns>Model status enum value.</returns>
+    private static ModelStatus ConvertStatus(string status)
+    {
+        return Enum.TryParse(status, true, out ModelStatus result)
+            ? result
+            : ModelStatus.Unknown;
+    }
+
+    /// <summary>
+    /// Converts list of modality strings to modality flags.
+    /// </summary>
+    /// <param name="modalities">List of modality strings.</param>
+    /// <returns>Modalities flag.</returns>
+    private static ModelModalities ConvertModalities(string[] modalities)
+    {
+        ModelModalities result = ModelModalities.Unknown;
+        foreach (string modality in modalities)
+        {
+            if (Enum.TryParse(modality, true, out ModelModalities value))
+            {
+                result |= value;
+            }
+            else
+            {
+                throw new ArgumentException($"Unsupported modality '{modality}'.", nameof(modalities));
+            }
+        }
+
+        return result;
     }
 }

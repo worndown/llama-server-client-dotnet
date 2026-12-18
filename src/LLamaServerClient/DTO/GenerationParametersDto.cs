@@ -9,52 +9,52 @@ internal class GenerationParametersDto
     public uint Seed { get; set; }
 
     [JsonPropertyName("temperature")]
-    public double Temperature { get; set; }
+    public float Temperature { get; set; }
 
     [JsonPropertyName("dynatemp_range")]
-    public double DynatempRange { get; set; }
+    public float DynatempRange { get; set; }
 
     [JsonPropertyName("dynatemp_exponent")]
-    public double DynatempExponent { get; set; }
+    public float DynatempExponent { get; set; }
 
     [JsonPropertyName("top_k")]
     public int TopK { get; set; }
 
     [JsonPropertyName("top_p")]
-    public double TopP { get; set; }
+    public float TopP { get; set; }
 
     [JsonPropertyName("min_p")]
-    public double MinP { get; set; }
+    public float MinP { get; set; }
 
     [JsonPropertyName("top_n_sigma")]
-    public double TopNSigma { get; set; }
+    public float TopNSigma { get; set; }
 
     [JsonPropertyName("xtc_probability")]
-    public double XtcProbability { get; set; }
+    public float XtcProbability { get; set; }
 
     [JsonPropertyName("xtc_threshold")]
-    public double XtcThreshold { get; set; }
+    public float XtcThreshold { get; set; }
 
     [JsonPropertyName("typical_p")]
-    public double TypicalP { get; set; }
+    public float TypicalP { get; set; }
 
     [JsonPropertyName("repeat_last_n")]
     public int RepeatLastN { get; set; }
 
     [JsonPropertyName("repeat_penalty")]
-    public double RepeatPenalty { get; set; }
+    public float RepeatPenalty { get; set; }
 
     [JsonPropertyName("presence_penalty")]
-    public double PresencePenalty { get; set; }
+    public float PresencePenalty { get; set; }
 
     [JsonPropertyName("frequency_penalty")]
-    public double FrequencyPenalty { get; set; }
+    public float FrequencyPenalty { get; set; }
 
     [JsonPropertyName("dry_multiplier")]
-    public double DryMultiplier { get; set; }
+    public float DryMultiplier { get; set; }
 
     [JsonPropertyName("dry_base")]
-    public double DryBase { get; set; }
+    public float DryBase { get; set; }
 
     [JsonPropertyName("dry_allowed_length")]
     public int DryAllowedLength { get; set; }
@@ -66,16 +66,16 @@ internal class GenerationParametersDto
     public int Mirostat { get; set; }
 
     [JsonPropertyName("mirostat_tau")]
-    public double MirostatTau { get; set; }
+    public float MirostatTau { get; set; }
 
     [JsonPropertyName("mirostat_eta")]
-    public double MirostatEta { get; set; }
+    public float MirostatEta { get; set; }
 
     [JsonPropertyName("adaptive_target")]
-    public double AdaptiveTarget { get; set; }
+    public float AdaptiveTarget { get; set; }
 
     [JsonPropertyName("adaptive_decay")]
-    public double AdaptiveDecay { get; set; }
+    public float AdaptiveDecay { get; set; }
 
     [JsonPropertyName("max_tokens")]
     public int MaxTokens { get; set; }

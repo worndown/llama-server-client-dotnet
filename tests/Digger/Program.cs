@@ -23,8 +23,6 @@ internal class Program
                 if (model is not null)
                 {
                     await model.LoadAsync(cts.Token).ConfigureAwait(false);
-                    await Task.Delay(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-
                     await model.UnloadAsync(cts.Token).ConfigureAwait(false);
                 }
 

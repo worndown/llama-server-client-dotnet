@@ -32,7 +32,7 @@ internal sealed class ModelDto
     public ModelStatusDto Status { get; set; } = new();
 
     [JsonPropertyName("architecture")]
-    public ModelArchitectureDto? Architecture { get; set; }
+    public ModelArchitectureDto Architecture { get; set; } = new();
 
     [JsonPropertyName("meta")]
     public ModelMetadataDto? Metadata { get; set; }
