@@ -9,7 +9,7 @@ public class RerankerModel : Model
     /// </summary>
     /// <param name="id">Model id.</param>
     /// <param name="client">REST client.</param>
-    public RerankerModel(string id, RestClient client)
+    internal RerankerModel(string id, RestClient client)
         : base(id, client)
     {
     }
@@ -22,7 +22,7 @@ public class RerankerModel : Model
     {
         base.UpdateModelProperties(props);
 
-        // TODO: extract model properties
+        // TODO: extract reranking model properties
     }
 }
 

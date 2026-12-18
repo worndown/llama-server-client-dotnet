@@ -1,7 +1,7 @@
-﻿namespace LLamaServerClient;
-
-using System.Text.Json;
+﻿using System.Text.Json;
 using LLamaServerClient.DTO;
+
+namespace LLamaServerClient;
 
 public class EmbeddingModel : Model
 {
@@ -10,7 +10,7 @@ public class EmbeddingModel : Model
     /// </summary>
     /// <param name="id">Model id.</param>
     /// <param name="client">REST client.</param>
-    public EmbeddingModel(string id, RestClient client)
+    internal EmbeddingModel(string id, RestClient client)
         : base(id, client)
     {
     }
@@ -23,7 +23,7 @@ public class EmbeddingModel : Model
     {
         base.UpdateModelProperties(props);
 
-        // TODO: extract model properties
+        // TODO: extract embedding model properties
     }
 }
 

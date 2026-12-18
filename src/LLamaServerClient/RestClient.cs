@@ -9,13 +9,17 @@ using System.Text.Json;
 namespace LLamaServerClient;
 
 /// <summary>
+/// Contains deserialized response value, the original response JSON, and HTTP status code.
+/// </summary>
+internal sealed record JsonResponse<TResponse>(TResponse Value, string Json, HttpStatusCode Status);
+
+/// <summary>
 /// Sends authenticated REST requests and deserializes JSON responses.
 /// </summary>
-public sealed class RestClient : IDisposable
+internal sealed class RestClient : IDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly string? apiKey;
-
     private readonly Uri baseUri;
     private readonly HttpClient httpClient;
     private readonly bool ownsHttpClient;
@@ -201,11 +205,3 @@ public sealed class RestClient : IDisposable
         return uri;
     }
 }
-
-/// <summary>
-/// Contains a deserialized response value and the original response JSON.
-/// </summary>
-/// <param name="Value">The deserialized response value.</param>
-/// <param name="Json">The original response JSON text.</param>
-/// <param name="Status">The HTTP status code.</param>/>
-public sealed record JsonResponse<TResponse>(TResponse Value, string Json, HttpStatusCode Status);

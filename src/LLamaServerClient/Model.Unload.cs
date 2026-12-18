@@ -13,29 +13,44 @@ public abstract partial class Model
     /// <returns>Task representing async operation.</returns>
     public async Task UnloadAsync(CancellationToken cancellationToken = default)
     {
-        JsonResponse<JsonElement> response = await this.Client.SendWithJsonAsync<JsonElement>(
-            HttpMethod.Post,
-            "models/unload",
-            new { model = this.Id },
-            ensureSuccess: false,
-            cancellationToken).ConfigureAwait(false);
-
-        if (response.Status == HttpStatusCode.OK && response.Value.TryGetProperty("success", out JsonElement elem))
+        await this.gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            if (elem.GetBoolean())
+            JsonResponse<JsonElement> response = await this.Client.SendWithJsonAsync<JsonElement>(
+                HttpMethod.Post,
+                "models/unload",
+                new { model = this.Id },
+                ensureSuccess: false,
+                cancellationToken).ConfigureAwait(false);
+
+            if (response.Status == HttpStatusCode.OK)
             {
-                return;
+                if (response.Value.TryGetProperty("success", out JsonElement elem) && elem.GetBoolean())
+                {
+                    this.statusChangedEvent = new ManualResetEventSlim();
+                    this.statusChangedEvent.Wait(cancellationToken);
+                    return;
+                }
+                
+                throw new LLamaServerException($"Error unloading model '{this.Id}'.");
             }
 
-            throw new LLamaServerException($"Error unloading model '{this.Id}'.");
+            ErrorResponseDto? error = response.Value.Deserialize<ErrorResponseDto>();
+            if (error is null)
+            {
+                throw new LLamaServerException("Unexpected response JSON.", response.Json);
+            }
+
+            if (error.Error.Code != 400 && !error.Error.Message.Equals("model is not running", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new LLamaServerException($"Error unloading '{this.Id}'. HTTP/{error.Error.Code}: {error.Error.Message}.");
+            }
         }
-
-        ErrorResponseDto error = response.Value.Deserialize<ErrorResponseDto>() ??
-                                 throw new LLamaServerException($"Error unloading model '{this.Id}': unexpected json response.", response.Json);
-
-        if (error.Error.Code != 400 && !error.Error.Message.Equals("model is not running", StringComparison.OrdinalIgnoreCase))
+        finally
         {
-            throw new LLamaServerException($"Error unloading model '{this.Id}'. HTTP/{error.Error.Code} {error.Error.Message}");
+            this.statusChangedEvent?.Dispose();
+            this.statusChangedEvent = null;
+            this.gate.Release();
         }
     }
 }

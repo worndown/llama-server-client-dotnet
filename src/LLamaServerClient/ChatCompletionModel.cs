@@ -1,6 +1,5 @@
 ﻿namespace LLamaServerClient;
 
-using System.Text.Json;
 using LLamaServerClient.DTO;
 
 public class ChatCompletionModel : Model
@@ -10,7 +9,7 @@ public class ChatCompletionModel : Model
     /// </summary>
     /// <param name="id">Model id.</param>
     /// <param name="client">REST client.</param>
-    public ChatCompletionModel(string id, RestClient client)
+    internal ChatCompletionModel(string id, RestClient client)
         : base(id, client)
     {
     }
@@ -23,6 +22,6 @@ public class ChatCompletionModel : Model
     {
         base.UpdateModelProperties(props);
 
-        // TODO: extract model properties
+        // TODO: extract completion model properties
     }
 }

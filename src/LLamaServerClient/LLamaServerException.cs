@@ -23,5 +23,15 @@ public class LLamaServerException : Exception
         this.RawJsonResponse = responseJson;
     }
 
+    public override string ToString()
+    {
+        if (string.IsNullOrEmpty(this.RawJsonResponse))
+        {
+            return base.ToString();
+        }
+
+        return $"{this.Message}{Environment.NewLine}JSON: {this.RawJsonResponse}";
+    }
+
     public string? RawJsonResponse { get; }
 }

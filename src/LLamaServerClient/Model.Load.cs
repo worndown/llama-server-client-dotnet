@@ -8,7 +8,7 @@ public abstract partial class Model
 {
     private readonly SemaphoreSlim gate = new(1, 1);
 
-    private ManualResetEventSlim? loadedEvent;
+    private ManualResetEventSlim? statusChangedEvent;
 
     /// <summary>
     /// Loads model.
@@ -37,8 +37,8 @@ public abstract partial class Model
                 }
                 
                 // Create event and wait for the model to load
-                this.loadedEvent = new ManualResetEventSlim();
-                this.loadedEvent.Wait(cancellationToken);
+                this.statusChangedEvent = new ManualResetEventSlim();
+                this.statusChangedEvent.Wait(cancellationToken);
                 if (this.Status != ModelStatus.Loaded)
                 {
                     throw new LLamaServerException($"Unexpected model status: {this.Status}.");
@@ -47,26 +47,18 @@ public abstract partial class Model
                 return;
             }
 
-            ErrorResponseDto error = response.Value.Deserialize<ErrorResponseDto>() ??
-                                     throw new LLamaServerException("Error parsing error response.", response.Json);
-            if (error.Error.Code == 400 && error.Error.Message.Equals("model is already running", StringComparison.OrdinalIgnoreCase))
+            ErrorResponseDto? error = response.Value.Deserialize<ErrorResponseDto>();
+            if (error is null)
             {
-                // Refresh properties since model could have been loaded from "outside"
-                await this.RefreshModelPropsAsync(cancellationToken).ConfigureAwait(false);
-                return;
+                throw new LLamaServerException("Unexpected response JSON.", response.Json);
             }
 
-            // or 503 if model loading is in progress.
-            if (error.Error.Code == 503 && error.Error.Message.Equals("Loading model", StringComparison.OrdinalIgnoreCase))
-            {
-                return;
-            }
-
-            throw new LLamaServerException($"Error loading '{this.Id}': HTTP/{error.Error.Code}, {error.Error.Message}.");
+            throw new LLamaServerException($"Error loading '{this.Id}'. HTTP/{error.Error.Code}: {error.Error.Message}.");
         }
         finally
         {
-            this.loadedEvent?.Dispose();
+            this.statusChangedEvent?.Dispose();
+            this.statusChangedEvent = null;
             this.gate.Release();
         }
     }

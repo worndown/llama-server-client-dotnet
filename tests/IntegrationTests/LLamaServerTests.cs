@@ -8,10 +8,9 @@ public sealed class LLamaServerTests : TestBase
     [TestMethod]
     public async Task HealthCheck()
     {
-        LLamaServer server = new LLamaServer(this.LLamaServerEndpoint, this.LLamaServerApiKey);
+        LLamaServer server = await LLamaServer.ConnectAsync(this.LLamaServerEndpoint, this.LLamaServerApiKey);
         CheckHealthResult result = await server.CheckHealthAsync();
-        await server.InitializeAsync();
-        IReadOnlyList<Model> models = server.GetModels();
+        IReadOnlyList<Model> models = server.Models;
 
         Model? model = models.FirstOrDefault(x => x.Id == "meta/Llama-3.2-1B-Instruct");
         Assert.IsNotNull(model);

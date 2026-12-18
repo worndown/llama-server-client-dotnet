@@ -4,7 +4,7 @@ namespace Digger;
 
 internal class Program
 {
-    private static CancellationTokenSource cts = new CancellationTokenSource();
+    private static CancellationTokenSource cts = new ();
     private static LLamaServer? server;
 
     static async Task Main(string[] args)
@@ -13,20 +13,24 @@ internal class Program
 
         try
         {
-            server = new LLamaServer();
-            await server.InitializeAsync(cts.Token).ConfigureAwait(false);
-            IReadOnlyList<Model> models = server.GetModels();
-            Model? model = models.FirstOrDefault(x => x.Id == "meta/Llama-3.2-1B-Instruct");
-
-            while (!cts.IsCancellationRequested)
+            server = await LLamaServer.ConnectAsync();
+            Model? model = server.Models.FirstOrDefault(x => x.Id == "Qwen3.8-27B");
+            if (model is not null)
             {
-                if (model is not null)
+                if (model.Status == ModelStatus.Loaded)
                 {
-                    await model.LoadAsync(cts.Token).ConfigureAwait(false);
                     await model.UnloadAsync(cts.Token).ConfigureAwait(false);
+                    Console.WriteLine("Unloaded");
                 }
 
-                await Task.Delay(TimeSpan.FromSeconds(2), cts.Token).ConfigureAwait(false);
+                while (!cts.IsCancellationRequested)
+                {
+                    await model.LoadAsync(cts.Token).ConfigureAwait(false);
+                    Console.WriteLine("Loaded");
+                    await Task.Delay(TimeSpan.FromSeconds(1), cts.Token).ConfigureAwait(false);
+                    await model.UnloadAsync(cts.Token).ConfigureAwait(false);
+                    Console.WriteLine("Unloaded");
+                }
             }
         }
         catch (TaskCanceledException)

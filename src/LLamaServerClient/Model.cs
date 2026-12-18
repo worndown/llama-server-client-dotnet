@@ -12,7 +12,7 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     /// </summary>
     /// <param name="id">Model id.</param>
     /// <param name="client">REST client.</param>
-    protected Model(string id, RestClient client)
+    internal Model(string id, RestClient client)
     {
         this.Id = id;
         this.Client = client;
@@ -21,7 +21,7 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     /// <summary>
     /// Gets rest client instance.
     /// </summary>
-    protected RestClient Client { get; }
+    internal RestClient Client { get; }
 
     /// <summary>
     /// Gets model identity.
@@ -41,7 +41,7 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     /// <summary>
     /// Current model status;
     /// </summary>
-    public ModelStatus Status { get; internal set; }
+    public ModelStatus Status { get; private set; }
 
     /// <summary>
     /// Trained/maximum supported context length.
@@ -161,6 +161,19 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     }
 
     /// <summary>
+    /// Sets model status.
+    /// </summary>
+    /// <param name="status">The status to set.</param>
+    internal void SetModelStatus(ModelStatus status)
+    {
+        this.Status = status;
+        if (this.statusChangedEvent is not null && status is ModelStatus.Loaded or ModelStatus.Unloaded)
+        {
+            this.statusChangedEvent.Set();
+        }
+    }
+
+    /// <summary>
     /// Refreshes loaded model properties.
     /// </summary>
     /// <param name="cancellationToken">Token to monitor for cancellation requests.</param>
@@ -210,7 +223,6 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
         this.InputModalities = ConvertModalities(data.Info.Architecture.InputModalities);
         this.OutputModalities = ConvertModalities(data.Info.Architecture.OutputModalities);
         this.UpdateModelMetadata(data.Info.Meta);
-        this.loadedEvent?.Set();
     }
 
     /// <summary>
