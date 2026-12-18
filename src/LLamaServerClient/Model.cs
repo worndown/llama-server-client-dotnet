@@ -14,6 +14,28 @@ public enum Modalities
     Audio = 8
 }
 
+public enum ModelStatus
+{
+    Unknown,
+    Loaded,
+    Unloaded,
+    Loading,
+    Downloading
+}
+
+public enum VocabType
+{
+    None = 0,   // For models without vocab
+    Spm = 1,    // LLaMA tokenizer based on byte-level BPE with byte fallback
+    Bpe = 2,    // GPT-2 tokenizer based on byte-level BPE
+    Wpm = 3,    // BERT tokenizer based on WordPiece
+    Ugm = 4,    // T5 tokenizer based on Unigram
+    Rwkv = 5,   // RWKV tokenizer based on greedy tokenization
+    Plamo2 = 6, // PLaMo-2 tokenizer based on Aho-Corasick with dynamic programming
+    Test = 7,   // Dummy tokenizer for testing: rolling hash of fixed-size chunks -> tokens, tokens -> hex
+    Plamo3 = 8, // PLaMo-3
+}
+
 /// <summary>
 /// Represents LLaMA model.
 /// </summary>
@@ -41,80 +63,104 @@ public abstract class Model : IEquatable<Model>, IComparable<Model>
     public string Id { get; }
 
     /// <summary>
-    /// Whether model is accessed via llama-server in router mode
-    /// when model related requests must always use model id.
+    /// Model's input modalities.
     /// </summary>
-    public bool IsRouted { get; init; }
+    public Modalities InputModalities { get; private set; }
 
     /// <summary>
-    /// Gets model's input modalities.
+    /// Model's output modalities.
     /// </summary>
-    public Modalities InputModalities { get; internal set; }
+    public Modalities OutputModalities { get; private set; }
 
     /// <summary>
-    /// Gets model's output modalities.
+    /// Current model status;
     /// </summary>
-    public Modalities OutputModalities { get; internal set; }
+    public ModelStatus Status { get; internal set; }
 
     /// <summary>
-    /// Trained/supported context length.
+    /// Trained/maximum supported context length.
     /// </summary>
-    public int ContextLengthTrained { get; internal set; }
+    public int MaxContextLength { get; private set; }
 
     /// <summary>
     /// Effective context length.
     /// </summary>
-    public int ContextLength { get; internal set; }
+    public int ContextLength { get; private set; }
 
     /// <summary>
-    /// Loads model.
+    /// Number of embedding dimensions.
+    /// </summary>
+    public int EmbeddingDimensions { get; private set; }
+
+    /// <summary>
+    /// Model's total parameters.
+    /// </summary>
+    public long TotalParameters { get; private set; }
+
+    /// <summary>
+    /// Model size in bytes.
+    /// </summary>
+    public long Size { get; private set; }
+
+    /// <summary>
+    /// The total number of unique tokens a loaded model recognizes and can generate.
+    /// </summary>
+    public int VocabSize { get; private set; }
+
+    /// <summary>
+    /// The underlying tokenization algorithm.
+    /// </summary>
+    public VocabType VocabType { get; private set; }
+
+    /// <summary>
+    /// Quantization type.
+    /// </summary>
+    public string FType { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// Media marker.
+    /// </summary>
+    public string MediaMarker { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// Initiates async model loading, if model is unloaded.
+    /// This method returns before the model is actually loaded and ready to use.
+    /// Callers need to monitor model's load/unload events to determine its state.
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Task representing async operation.</returns>
     public async Task LoadAsync(CancellationToken cancellationToken = default)
     {
-        // Successful response means that async model loading has started.
-        // We get back 400 if model is already running or 503 if model is loading.
-        // TODO: trace response
-        await this.Client.SendAsync<SuccessResponseDto>(
+        JsonResponse<JsonElement> response = await this.Client.SendWithJsonAsync<JsonElement>(
             HttpMethod.Post,
             "models/load",
             new { model = this.Id },
             ensureSuccess: false,
             cancellationToken).ConfigureAwait(false);
 
-        // TODO: add load timeout?
-        // In either case we should poll models props endpoint until model is loaded and ready.
-        // We also need to update model properties/settings that were unavailable during discovery.
-        while (true)
+        if (response.Status == HttpStatusCode.OK)
         {
-            JsonResponse<JsonElement> jsonResponse = await this.Client.SendWithJsonAsync<JsonElement>(
-                HttpMethod.Get,
-                $"props?model={this.Id}",
-                body: null,
-                ensureSuccess: false,
-                cancellationToken).ConfigureAwait(false);
-
-            if (jsonResponse.Status == HttpStatusCode.OK)
+            // HTTP/200 response means model loading has started.
+            // Double-check to make sure we actually received success response.
+            SuccessResponseDto? success = response.Value.Deserialize<SuccessResponseDto>();
+            if (success is null || !success.Success)
             {
-                ModelPropsDto props = jsonResponse.Value.Deserialize<ModelPropsDto>() ??
-                                      throw new LLamaServerException("Error parsing model props json response.", jsonResponse.Json);
-                this.SetModelProperties(props);
-                break;
+                throw new LLamaServerException($"Error loading '{this.Id}'.");
             }
 
-            ErrorResponseDto response = jsonResponse.Value.Deserialize<ErrorResponseDto>() ??
-                                     throw new LLamaServerException("Error parsing error json response.", jsonResponse.Json);
-            if (response.Error.Code == 503 &&
-                response.Error.Message.Equals("Loading model", StringComparison.OrdinalIgnoreCase))
-            {
-                await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken).ConfigureAwait(false);
-            }
-            else
-            {
-                throw new LLamaServerException($"Error loading '{this.Id}': HTTP/{response.Error.Code}, {response.Error.Message}.");
-            }
+            return;
         }
+
+        // We get back 400 if model is already running, or 503 if model loading is in progress.
+        ErrorResponseDto error = response.Value.Deserialize<ErrorResponseDto>() ??
+                                 throw new LLamaServerException("Error parsing error json response.", response.Json);
+        if ((error.Error.Code == 400 && error.Error.Message.Equals("model is already running", StringComparison.OrdinalIgnoreCase)) ||
+            (error.Error.Code == 503 && error.Error.Message.Equals("Loading model", StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        throw new LLamaServerException($"Error loading '{this.Id}': HTTP/{error.Error.Code}, {error.Error.Message}.");
     }
 
     /// <summary>
@@ -124,14 +170,14 @@ public abstract class Model : IEquatable<Model>, IComparable<Model>
     /// <returns>Task representing async operation.</returns>
     public async Task UnloadAsync(CancellationToken cancellationToken = default)
     {
-        JsonResponse<JsonElement> json = await this.Client.SendWithJsonAsync<JsonElement>(
+        JsonResponse<JsonElement> response = await this.Client.SendWithJsonAsync<JsonElement>(
             HttpMethod.Post,
             "models/unload",
             new { model = this.Id },
             ensureSuccess: false,
             cancellationToken).ConfigureAwait(false);
 
-        if (json.Status == HttpStatusCode.OK && json.Value.TryGetProperty("success", out JsonElement elem))
+        if (response.Status == HttpStatusCode.OK && response.Value.TryGetProperty("success", out JsonElement elem))
         {
             if (elem.GetBoolean())
             {
@@ -141,15 +187,12 @@ public abstract class Model : IEquatable<Model>, IComparable<Model>
             throw new LLamaServerException($"Error unloading model '{this.Id}'.");
         }
 
-        ErrorResponseDto? response = json.Value.Deserialize<ErrorResponseDto>();
-        if (response is null)
-        {
-            throw new LLamaServerException($"Error unloading model '{this.Id}': unexpected json response.", json.Json);
-        }
+        ErrorResponseDto error = response.Value.Deserialize<ErrorResponseDto>() ??
+                                 throw new LLamaServerException($"Error unloading model '{this.Id}': unexpected json response.", response.Json);
         
-        if (response.Error.Code != 400 && !response.Error.Message.Equals("model is not running", StringComparison.OrdinalIgnoreCase))
+        if (error.Error.Code != 400 && !error.Error.Message.Equals("model is not running", StringComparison.OrdinalIgnoreCase))
         {
-            throw new LLamaServerException($"Error unloading model '{this.Id}'. HTTP/{response.Error.Code} {response.Error.Message}");
+            throw new LLamaServerException($"Error unloading model '{this.Id}'. HTTP/{error.Error.Code} {error.Error.Message}");
         }
     }
 
@@ -205,11 +248,79 @@ public abstract class Model : IEquatable<Model>, IComparable<Model>
     }
 
     /// <summary>
-    /// Sets loaded model properties.
+    /// Refreshes loaded model properties.
+    /// </summary>
+    /// <param name="cancellationToken">Token to monitor for cancellation requests.</param>
+    /// <returns>Task representing async operation.</returns>
+    internal async Task RefreshModelPropsAsync(CancellationToken cancellationToken = default)
+    {
+        ModelPropsDto props = await this.Client.SendAsync<ModelPropsDto>(
+            HttpMethod.Get,
+            $"props?model={this.Id}",
+            null,
+            ensureSuccess: true,
+            cancellationToken).ConfigureAwait(false);
+
+        this.UpdateModelProperties(props);
+    }
+
+    /// <summary>
+    /// Sets model information from model DTO.
+    /// </summary>
+    /// <param name="dto">Model DTO.</param>
+    internal void SetModelInfo(ModelDto dto)
+    {
+        this.Status = Util.ConvertModelStatus(dto.Status.Value);
+        this.InputModalities = Util.ConvertModalities(dto.Architecture?.InputModalities);
+        this.OutputModalities = Util.ConvertModalities(dto.Architecture?.OutputModalities);
+        this.MaxContextLength = dto.ContextLength ?? 0;
+
+        // Metadata is populated on loaded models
+        if (dto.Metadata is { } meta)
+        {
+            this.UpdateModelMetadata(meta);
+        }
+    }
+
+    /// <summary>
+    /// Updates loaded model from model loaded event data.
+    /// </summary>
+    /// <param name="data">Model loaded event data.</param>
+    internal void UpdateLoadedModel(LoadedDataDto data)
+    {
+        this.Status = Util.ConvertModelStatus(data.Status);
+        if (this.Status != ModelStatus.Loaded)
+        {
+            throw new InvalidOperationException($"Unexpected status '{this.Status}', expected status is 'Loaded'.");
+        }
+
+        this.InputModalities = Util.ConvertModalities(data.Info.Architecture.InputModalities);
+        this.OutputModalities = Util.ConvertModalities(data.Info.Architecture.OutputModalities);
+        this.UpdateModelMetadata(data.Info.Meta);
+    }
+
+    /// <summary>
+    /// Update loaded model properties.
     /// </summary>
     /// <param name="props">Response returned by the /props endpoint.</param>
-    internal virtual void SetModelProperties(ModelPropsDto props)
+    internal virtual void UpdateModelProperties(ModelPropsDto props)
     {
         // TODO:
+    }
+
+    /// <summary>
+    /// Updates model from model metadata DTO.
+    /// </summary>
+    /// <param name="meta">Metadata to set.</param>
+    private void UpdateModelMetadata(ModelMetadataDto meta)
+    {
+        this.MaxContextLength = meta.MaxContextSize;
+        this.ContextLength = meta.ContextSize;
+        this.EmbeddingDimensions = meta.EmbeddingDimensions;
+        this.TotalParameters = meta.TotalParameters;
+        this.Size = meta.Size;
+        this.VocabSize = meta.VocabSize;
+        this.VocabType = (VocabType)meta.VocabType;
+        this.FType = meta.FType;
     }
 }

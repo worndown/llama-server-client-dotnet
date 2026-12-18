@@ -19,9 +19,9 @@ public class ChatCompletionModel : Model
     /// Sets loaded model properties.
     /// </summary>
     /// <param name="props">Response returned by the /props endpoint.</param>
-    internal override void SetModelProperties(ModelPropsDto props)
+    internal override void UpdateModelProperties(ModelPropsDto props)
     {
-        base.SetModelProperties(props);
+        base.UpdateModelProperties(props);
 
         // TODO: extract model properties
     }

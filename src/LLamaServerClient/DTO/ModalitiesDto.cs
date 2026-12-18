@@ -2,7 +2,7 @@
 
 namespace LLamaServerClient.DTO;
 
-public sealed class ModalitiesDto
+internal sealed class ModalitiesDto
 {
     [JsonPropertyName("vision")]
     public bool Vision { get; set; }

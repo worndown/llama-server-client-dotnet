@@ -14,28 +14,28 @@ internal sealed class ModelDto
     public string Id { get; set; } = string.Empty;
 
     [JsonPropertyName("aliases")]
-    public List<string>? Aliases { get; set; }
+    public List<string> Aliases { get; set; } = [];
 
     [JsonPropertyName("tags")]
-    public List<string>? Tags { get; set; }
+    public List<string> Tags { get; set; } = [];
 
     [JsonPropertyName("object")]
-    public string? Object { get; set; }
+    public string Object { get; set; } = string.Empty;
 
     [JsonPropertyName("owned_by")]
-    public string? OwnedBy { get; set; }
+    public string OwnedBy { get; set; } = string.Empty;
 
     [JsonPropertyName("created")]
     public long? Created { get; set; }
 
     [JsonPropertyName("status")]
-    public ModelStatusDto? Status { get; set; }
+    public ModelStatusDto Status { get; set; } = new();
 
     [JsonPropertyName("architecture")]
     public ModelArchitectureDto? Architecture { get; set; }
 
     [JsonPropertyName("meta")]
-    public ModelMetaDto? Meta { get; set; }
+    public ModelMetadataDto? Metadata { get; set; }
 
     [JsonPropertyName("source")]
     public string? Source { get; set; }
@@ -50,47 +50,8 @@ internal sealed class ModelDto
 internal sealed class ModelStatusDto
 {
     [JsonPropertyName("value")]
-    public string? Value { get; set; }
+    public string Value { get; set; } = string.Empty;
 
     [JsonPropertyName("args")]
-    public List<string>? Args { get; set; }
-
-    [JsonPropertyName("preset")]
-    public string? Preset { get; set; }
-}
-
-internal sealed class ModelArchitectureDto
-{
-    [JsonPropertyName("input_modalities")]
-    public List<string>? InputModalities { get; set; }
-
-    [JsonPropertyName("output_modalities")]
-    public List<string>? OutputModalities { get; set; }
-}
-
-internal sealed class ModelMetaDto
-{
-    [JsonPropertyName("vocab_type")]
-    public int VocabType { get; set; }
-
-    [JsonPropertyName("n_vocab")]
-    public int NVocab { get; set; }
-
-    [JsonPropertyName("n_ctx")]
-    public int NCtx { get; set; }
-
-    [JsonPropertyName("n_ctx_train")]
-    public int NCtxTrain { get; set; }
-
-    [JsonPropertyName("n_embd")]
-    public int NEmbd { get; set; }
-
-    [JsonPropertyName("n_params")]
-    public long NParams { get; set; }
-
-    [JsonPropertyName("size")]
-    public long Size { get; set; }
-
-    [JsonPropertyName("ftype")]
-    public string FType { get; set; } = string.Empty;
+    public List<string> Args { get; set; } = [];
 }

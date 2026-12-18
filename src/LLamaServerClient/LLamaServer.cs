@@ -1,4 +1,5 @@
 ﻿using System.Net;
+using System.Net.ServerSentEvents;
 using System.Text.Json;
 using LLamaServerClient.DTO;
 
@@ -7,10 +8,26 @@ namespace LLamaServerClient;
 /// <summary>
 /// Represents llama-server endpoint
 /// </summary>
-public class LLamaServer
+public class LLamaServer : IDisposable
 {
     private readonly RestClient client;
     private readonly Dictionary<string, Model> models = new Dictionary<string, Model>(StringComparer.Ordinal);
+    private readonly CancellationTokenSource cts = new CancellationTokenSource();
+    private readonly Task sseProcessingTask;
+    private bool initialized;
+    private bool disposed;
+
+    /// <summary>
+    /// Initializes a new instance of the LLamaServer class using server
+    /// endpoint and optional API key set as environment variables.
+    /// </summary>
+    public LLamaServer()
+        : this(
+            new Uri(Environment.GetEnvironmentVariable("LLAMA_SERVER_ENDPOINT")
+                    ?? throw new LLamaServerException("LLAMA_SERVER_ENDPOINT is not set.")),
+            Environment.GetEnvironmentVariable("LLAMA_SERVER_API_KEY"))
+    {
+    }
 
     /// <summary>
     /// Initializes a new instance of the LLamaServer class.
@@ -22,7 +39,7 @@ public class LLamaServer
     {
         this.BaseUri = NormalizeEndpoint(baseUri);
         this.client = new RestClient(this.BaseUri, apiKey, httClient);
-        this.ReadServerPropsAsync().Wait();
+        this.sseProcessingTask = Task.Run(() => this.ProcessModelEvents(this.cts.Token));
     }
 
     /// <summary>
@@ -35,33 +52,99 @@ public class LLamaServer
     /// </summary>
     public bool RouterMode { get; private set; }
 
-    public async Task<IReadOnlyList<Model>> ListModelsAsync(CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Performs application-defined tasks associated with freeing, releasing, or resetting unmanaged resources.
+    /// </summary>
+    public void Dispose()
     {
-        List<Model> result = new();
-
-        try
+        if (!this.disposed)
         {
-            JsonResponse<ModelsResponseDto> response = await this.client.SendWithJsonAsync<ModelsResponseDto>(
-                HttpMethod.Get, "models", null, true, cancellationToken).ConfigureAwait(false);
-
-            if (!this.RouterMode && response.Value.Data.Count != 1)
-            {
-                // We should have a single, loaded model here
-                throw new LLamaServerException($"Expected 1 model, actual: {response.Value.Data.Count}.", response.Json);
-            }
-
-            foreach (ModelDto dto in response.Value.Data)
-            {
-                result.Add(this.CreateModelFromDto(dto));
-            }
+            this.disposed = true;
+            this.cts.Dispose();
+            this.client.Dispose();
         }
-        catch (Exception ex)
+    }
+
+    /// <summary>
+    /// Initializes server internal state by enumerating models and wiring notification hooks.
+    /// This method must be called first, after creating this instance, before accessing models.
+    /// </summary>
+    /// <param name="cancellationToken">Token to monitor for cancellation requests.</param>
+    /// <returns>Task representing async operations.</returns>
+    public async Task InitializeAsync(CancellationToken cancellationToken = default)
+    {
+        if (this.initialized)
         {
-            Console.WriteLine(ex);
-            throw;
+            return;
         }
 
-        return result.AsReadOnly();
+        await this.ReadServerPropsAsync(cancellationToken).ConfigureAwait(false);
+        await this.EnumerateModelsAsync(cancellationToken).ConfigureAwait(false);
+        this.initialized = true;
+    }
+
+    /// <summary>
+    /// Returns list of models.
+    /// </summary>
+    /// <returns>List of models.</returns>
+    public IReadOnlyList<Model> GetModels()
+    {
+        if (!this.initialized)
+        {
+            throw new InvalidOperationException("Not initialized.");
+        }
+
+        return this.models.Values.ToList().AsReadOnly();
+    }
+
+    /// <summary>
+    /// Model SSE event handler.
+    /// </summary>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
+    /// <returns>Task representing async operation.</returns>
+    private async Task ProcessModelEvents(CancellationToken cancellationToken)
+    {
+        await foreach (SseItem<string> item in this.client.StreamServerEventsAsync(
+                           HttpMethod.Get, "models/sse", null, cancellationToken).ConfigureAwait(false))
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+
+            ModelEventDto message = JsonSerializer.Deserialize<ModelEventDto>(item.Data)
+                                 ?? throw new JsonException("The SSE message contained JSON null.");
+
+            // TODO: dispatch to model instance and let it handle it
+            switch (message.Data)
+            {
+                case LoadingDataDto { Progress: { Current: { } current, Value: { } fraction } }:
+                    this.models[message.Model].Status = ModelStatus.Loading;
+                    Console.WriteLine($"{message.Model}: {current} {fraction:P1}");
+                    break;
+
+                case LoadingDataDto { Progress: { Stage: { } stage } }:
+                    this.models[message.Model].Status = ModelStatus.Loading;
+                    Console.WriteLine($"{message.Model}: starting stage {stage}");
+                    break;
+
+                case LoadingDataDto:
+                    Console.WriteLine($"{message.Model}: loading");
+                    break;
+
+                case LoadedDataDto loaded:
+                    this.models[message.Model].UpdateLoadedModel(loaded);
+                    break;
+
+                case UnloadedDataDto unloaded:
+                    this.models[message.Model].Status = ModelStatus.Unloaded;
+                    break;
+
+                case UnknownDataDto unknown:
+                    this.models[message.Model].Status = ModelStatus.Unknown;
+                    break;
+            }
+        }
     }
 
     public async Task<CheckHealthResult> CheckHealthAsync(CancellationToken cancellationToken = default)
@@ -104,58 +187,26 @@ public class LLamaServer
 
     private Model CreateModelFromDto(ModelDto dto)
     {
-        // TODO: test with -hf option
         string id = dto.Id;
         if (!this.RouterMode && id.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
         {
-            // llama-server doesn't require model id when calling endpoints - it would accept anything for model name.
-            // This is purely for display purposes, so client apps not showing full model file path.
+            // Model id is important in router mode only. In non-router mode llama-server
+            // doesn't require model id when calling endpoints - it would accept anything for model name.
             id = Path.GetFileNameWithoutExtension(id);
         }
 
-        Modalities inputModalities = ConvertModalities(id, dto.Architecture?.InputModalities);
-        Modalities outputModalities = ConvertModalities(id, dto.Architecture?.OutputModalities);
-
-        int ctxTrain = dto.Meta?.NCtxTrain ??
-                       dto.ContextLength ??
-                       throw new LLamaServerException(
-                           $"Could not determine context size for model '{id}'.");
-
         ModelType modelType = GetModelType(dto);
-        bool loaded = dto.Status?.Value is not {} value || value == "loaded";
-
-        if (modelType == ModelType.Embedding)
+        
+        Model model = modelType switch
         {
-            return new EmbeddingModel(id, this.client)
-            {
-                ContextLengthTrained = ctxTrain,
-                InputModalities = inputModalities,
-                OutputModalities = outputModalities,
-                IsRouted = this.RouterMode
-            };
-        }
-
-        if (modelType == ModelType.Reranking)
-        {
-            return new RerankerModel(id, this.client)
-            {
-                ContextLengthTrained = ctxTrain,
-                InputModalities = inputModalities,
-                OutputModalities = outputModalities,
-                IsRouted = this.RouterMode
-            };
-        }
-
-        return new ChatCompletionModel(id, this.client)
-        {
-            ContextLengthTrained = ctxTrain,
-            InputModalities = inputModalities,
-            OutputModalities = outputModalities,
-            IsRouted = this.RouterMode
+            ModelType.Embedding => new EmbeddingModel(id, this.client),
+            ModelType.Reranking => new RerankerModel(id, this.client),
+            _ => new ChatCompletionModel(id, this.client)
         };
-    }
 
-    
+        model.SetModelInfo(dto);
+        return model;
+    }
 
     /// <summary>
     /// Determines whether llama-server is running in router mode or hosting single model.
@@ -164,6 +215,7 @@ public class LLamaServer
     /// <returns>Task representing async operation.</returns>
     private async Task ReadServerPropsAsync(CancellationToken cancellationToken = default)
     {
+        // TODO: check if --props is set and set flag allowing using POST /prop
         using JsonDocument doc = await this.client.SendAsync(HttpMethod.Get, "props", null, true, cancellationToken).ConfigureAwait(false);
         if (doc.RootElement.TryGetProperty("role", out JsonElement value) &&
             value.ValueKind == JsonValueKind.String &&
@@ -173,8 +225,28 @@ public class LLamaServer
             return;
         }
 
-        // TODO: We received full model 
         this.RouterMode = false;
+    }
+
+    /// <summary>
+    /// Enumerates available models and populates internal model map.
+    /// </summary>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
+    /// <returns>Task representing async operation.</returns>
+    private async Task EnumerateModelsAsync(CancellationToken cancellationToken = default)
+    {
+        JsonResponse<ModelsResponseDto> response = await this.client.SendWithJsonAsync<ModelsResponseDto>(
+            HttpMethod.Get, "models", null, true, cancellationToken).ConfigureAwait(false);
+
+        if (!this.RouterMode && response.Value.Data.Count != 1)
+        {
+            throw new LLamaServerException($"Expected 1 model, actual: {response.Value.Data.Count}.", response.Json);
+        }
+
+        foreach (ModelDto dto in response.Value.Data)
+        {
+            this.models.Add(dto.Id, this.CreateModelFromDto(dto));
+        }
     }
 
     /// <summary>
@@ -195,70 +267,29 @@ public class LLamaServer
     /// <returns>Model type.</returns>
     private static ModelType GetModelType(ModelDto dto)
     {
-        ModelType modelType = ModelType.Unknown;
+        ModelType modelType = ModelType.Completion;
 
-        if (dto.Status?.Args is { } args)
+        // We are in router mode
+        if (dto.Status.Args.Contains("--reranking") || dto.Status.Args.Contains("--rerank"))
         {
-            // We are in router mode
-            if (args.Contains("--reranking") || args.Contains("--rerank"))
-            {
-                modelType = ModelType.Reranking;
-            }
-            else if (args.Contains("--embeddings") || args.Contains("--embedding"))
-            {
-                modelType = ModelType.Embedding;
-            }
-            else
-            {
-                modelType = ModelType.Completion;
-            }
+            modelType = ModelType.Reranking;
+        }
+        else if (dto.Status.Args.Contains("--embeddings") || dto.Status.Args.Contains("--embedding"))
+        {
+            modelType = ModelType.Embedding;
         }
 
-        if (modelType == ModelType.Unknown)
+        // Try to figure out model type from model name/path
+        if (dto.Id.Contains("embed", StringComparison.OrdinalIgnoreCase))
         {
-            // Try to figure out model type from model name/path
-            if (dto.Id.Contains("embed", StringComparison.OrdinalIgnoreCase))
-            {
-                modelType = ModelType.Embedding;
-            }
-            else if (dto.Id.Contains("rerank", StringComparison.OrdinalIgnoreCase))
-            {
-                modelType = ModelType.Reranking;
-            }
-            else
-            {
-                modelType = ModelType.Completion;
-            }
+            modelType = ModelType.Embedding;
+        }
+        else if (dto.Id.Contains("rerank", StringComparison.OrdinalIgnoreCase))
+        {
+            modelType = ModelType.Reranking;
         }
 
         return modelType;
-    }
-
-    /// <summary>
-    /// Converts list of string modalities to flags.
-    /// </summary>
-    /// <param name="modelId">Model id.</param>
-    /// <param name="modalities">List of modalities to convert.</param>
-    /// <returns>Modalities flags.</returns>
-    private static Modalities ConvertModalities(string modelId, List<string>? modalities)
-    {
-        Modalities result = Modalities.Unknown;
-        if (modalities is not null)
-        {
-            foreach (string modality in modalities)
-            {
-                result |= modality switch
-                {
-                    "text" => Modalities.Text,
-                    "image" => Modalities.Image,
-                    "video" => Modalities.Video,
-                    "audio" => Modalities.Audio,
-                    _ => throw new LLamaServerException($"Model '{modelId}' has unsupported input modality '{modality}'.")
-                };
-            }
-        }
-
-        return result;
     }
 
     private enum ModelType

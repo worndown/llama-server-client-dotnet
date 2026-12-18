@@ -1,6 +1,8 @@
 ﻿using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Net.ServerSentEvents;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 
@@ -143,6 +145,42 @@ public sealed class RestClient : IDisposable
                 0,
                 checked((int)buffer.Length)),
             response.StatusCode);
+    }
+
+    public async IAsyncEnumerable<SseItem<string>> StreamServerEventsAsync(
+        HttpMethod method,
+        string endpoint,
+        object? body = null,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        using HttpRequestMessage request = new(method, this.ResolveEndpoint(endpoint));
+        request.Headers.Accept.ParseAdd("text/event-stream");
+        request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
+
+        if (!string.IsNullOrEmpty(this.apiKey))
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", this.apiKey);
+        }
+        
+        if (body is not null)
+        {
+            request.Content = JsonContent.Create(body, body.GetType(), options: JsonOptions);
+        }
+
+        using HttpResponseMessage response = await this.httpClient.SendAsync(
+            request,
+            HttpCompletionOption.ResponseHeadersRead,
+            cancellationToken).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+
+        await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        await foreach (SseItem<string> item in SseParser.Create(stream).EnumerateAsync(cancellationToken))
+        {
+            yield return item;
+        }
     }
 
     /// <summary>

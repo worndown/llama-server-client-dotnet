@@ -2,7 +2,7 @@
 
 using System.Text.Json.Serialization;
 
-public sealed class ChatTemplateCapabilitiesDto
+internal sealed class ChatTemplateCapabilitiesDto
 {
     [JsonPropertyName("supports_object_arguments")]
     public bool SupportsObjectArguments { get; set; }

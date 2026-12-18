@@ -3,6 +3,7 @@
     <Project Path="src/LLamaServerClient/LLamaServerClient.csproj" Id="42dab719-25aa-4b21-abc4-b238b96e4c22" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Digger/Digger.csproj" Id="91f74c82-0210-4b83-8ca9-107dd90b5854" />
     <Project Path="tests/IntegrationTests/IntegrationTests.csproj" Id="30cf6b42-27e3-41e1-b868-1960e381bd9d" />
     <Project Path="tests/UnitTests/UnitTests.csproj" Id="9b691d99-3c8d-4f8e-9f87-cdf303a04955" />
   </Folder>

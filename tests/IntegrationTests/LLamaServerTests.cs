@@ -10,23 +10,28 @@ public sealed class LLamaServerTests : TestBase
     {
         LLamaServer server = new LLamaServer(this.LLamaServerEndpoint, this.LLamaServerApiKey);
         CheckHealthResult result = await server.CheckHealthAsync();
-        IReadOnlyList<Model> models = await server.ListModelsAsync();
+        await server.InitializeAsync();
+        IReadOnlyList<Model> models = server.GetModels();
 
-        Model? model = models.FirstOrDefault(x => x.Id == "meta/Llama-3.2-1B-Instruct");
-        if (model is not null)
+        bool loaded = false;
+        while (true)
         {
-            try
+            Model? model = models.FirstOrDefault(x => x.Id == "meta/Llama-3.2-1B-Instruct");
+            if (model is not null)
             {
-                await model.LoadAsync();
-                await model.UnloadAsync();
-
-                await model.LoadAsync();
-                await model.UnloadAsync();
-
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine(ex.ToString());
+                try
+                {
+                    if (!loaded)
+                    {
+                        await model.LoadAsync();
+                        await model.UnloadAsync();
+                        loaded = true;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine(ex.ToString());
+                }
             }
         }
 
