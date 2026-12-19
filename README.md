@@ -41,6 +41,40 @@ Operations on a model run sequentially. Loading accepts `Loaded` or `Sleeping` w
 
 Lifecycle events and model snapshots recognize `Loaded`, `Loading`, `Unloaded`, `Sleeping`, `Downloading`, and `Incomplete` without regard to case; unfamiliar statuses become `Unknown`. Sleeping status is published immediately and `IsSleeping` reflects it, while any needed property initialization continues. Sleeping models retain their metadata and settings. Loading, downloading, unloading, incomplete, and unknown transitions invalidate property readiness, and superseded refreshes cannot update the model or complete a load.
 
+Subscribe to `ModelLoadingProgress` to handle loading progress directly:
+
+```csharp
+server.ModelLoadingProgress += (_, update) =>
+{
+    Console.WriteLine($"{update.ModelId}: {update.Current ?? update.Stage}, value={update.Value}");
+};
+```
+
+Each immutable update contains the exact server `ModelId`, nullable `Stage`, `Current`, and `Value`, and a nullable read-only snapshot of `Stages`. Omitted fields remain null and values are preserved without rounding or clamping. Both `model_status` and `status_change` loading events are supported. Progress is observable for loading initiated by any client, including before a model is discovered. Missing or null progress still updates the model's loading status without raising this event.
+
+Handlers run sequentially on the background event-processing task, outside locks and after updating a known model's status. Return promptly; each subscriber's exception is traced without stopping other subscribers or event processing. Notifications are live only, with no retained state, replay, throttling, or synthetic completion update. Discovery does not repeat buffered progress, and progress reaching `1.0` does not complete `LoadAsync`; a resident status and initialized properties are still required. The library does not write loading progress to standard output.
+
+To forward updates to `IProgress<ModelLoadingProgressEventArgs>`, subscribe with an adapter:
+
+```csharp
+IProgress<ModelLoadingProgressEventArgs> progress =
+    new Progress<ModelLoadingProgressEventArgs>(update =>
+        Console.WriteLine($"{update.ModelId}: {update.Current ?? update.Stage}, value={update.Value}"));
+
+EventHandler<ModelLoadingProgressEventArgs> forwardProgress = (_, update) => progress.Report(update);
+server.ModelLoadingProgress += forwardProgress;
+try
+{
+    await selectedModel.LoadAsync();
+}
+finally
+{
+    server.ModelLoadingProgress -= forwardProgress;
+}
+```
+
+`Progress<T>` captures the synchronization context when it is constructed. UI callers should construct it on the UI thread and use its callback to update the UI. Handle exceptions inside that callback yourself: posted callbacks execute outside the server's subscriber exception handling. Other `IProgress<T>` implementations control their own dispatch behavior.
+
 `Models` is a read-only membership snapshot kept synchronized through SSE notifications and reconciliation after subscription and reconnects. Reload events, unknown-model lifecycle events, download completion or failure hints, and malformed events trigger discovery automatically. Retained models keep their instances; removed instances become `Unknown` and their active, queued, and future load/unload operations fail with `InvalidOperationException`. Rediscovery of a removed ID creates a new instance. Newly discovered loaded models report `Loading` until their properties are refreshed.
 
 `ModelsChanged` reports only additions and removals, after publishing the updated snapshot. Its payload collections are read-only. Subscribe before reading `Models`, as shown above, because notifications are not replayed. Initial enumeration, metadata changes, load/unload transitions, unchanged snapshots, and disposal do not raise the event. Handlers run sequentially on the background event-processing task; return promptly and marshal UI work yourself. Each subscriber's exception is traced without stopping processing or other subscribers.

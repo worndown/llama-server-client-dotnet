@@ -64,6 +64,22 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     public event EventHandler<ModelsChangedEventArgs>? ModelsChanged;
 
     /// <summary>
+    /// Occurs when the server reports model loading progress.
+    /// </summary>
+    /// <remarks>
+    /// Reports live progress for loading initiated by any client, including models not yet discovered.
+    /// Known model status is updated before handlers run. Notifications are not retained, replayed,
+    /// throttled, or supplemented with synthetic completion updates.
+    /// Handlers run sequentially on the background event-processing task, outside locks.
+    /// Return promptly; individual subscriber exceptions are traced without stopping processing or other handlers.
+    /// To dispatch through <see cref="IProgress{T}"/>, forward the event arguments to its Report method.
+    /// <see cref="Progress{T}"/> captures its construction-time synchronization context, so UI callers
+    /// should construct it on the UI thread. Handle callback exceptions yourself: posted callbacks
+    /// execute outside the server's subscriber exception handling.
+    /// </remarks>
+    public event EventHandler<ModelLoadingProgressEventArgs>? ModelLoadingProgress;
+
+    /// <summary>
     /// Connects using LLAMA_SERVER_ENDPOINT and the optional LLAMA_SERVER_API_KEY.
     /// </summary>
     /// <param name="cancellationToken">The token to monitor for cancellation events.</param>

@@ -236,6 +236,11 @@ public partial class LLamaServer
                                     unknownEvents[message.Model] = new BufferedLifecycle(sequence, data);
                                     reconciliationRequested = true;
                                 }
+
+                                if (data is LoadingDataDto { Progress: { } progress })
+                                {
+                                    this.PublishModelLoadingProgress(message.Model, progress);
+                                }
                             }
 
                             break;
@@ -376,18 +381,8 @@ public partial class LLamaServer
                 model.UpdateLoadedModel(loaded);
                 this.StartRefresh(model, refreshes, token);
                 break;
-            case LoadingDataDto loading:
+            case LoadingDataDto:
                 model.SetModelStatus(ModelStatus.Loading);
-                // TODO: expose structured progress (issue #18).
-                if (loading.Progress is { Current: { } current, Value: { } fraction })
-                {
-                    Console.WriteLine($"{model.Id}: {current} {fraction:P1}");
-                }
-                else if (loading.Progress is { Stage: { } stage })
-                {
-                    Console.WriteLine($"{model.Id}: starting stage {stage}");
-                }
-
                 break;
             case UnloadedDataDto:
                 model.SetModelStatus(ModelStatus.Unloaded);
@@ -682,6 +677,31 @@ public partial class LLamaServer
             catch (Exception error)
             {
                 Trace.TraceError("ModelsChanged subscriber failed: {0}", error);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Publishes live loading progress outside locks, isolating individual subscriber failures.
+    /// </summary>
+    private void PublishModelLoadingProgress(string modelId, LoadingProgressDto progress)
+    {
+        if (this.ModelLoadingProgress is not { } handlers)
+        {
+            return;
+        }
+
+        ModelLoadingProgressEventArgs args = new(
+            modelId, progress.Stage, progress.Current, progress.Stages, progress.Value);
+        foreach (EventHandler<ModelLoadingProgressEventArgs> handler in handlers.GetInvocationList())
+        {
+            try
+            {
+                handler(this, args);
+            }
+            catch (Exception error)
+            {
+                Trace.TraceError("ModelLoadingProgress subscriber failed: {0}", error);
             }
         }
     }
