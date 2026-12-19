@@ -10,12 +10,17 @@ namespace LLamaServerClient;
 internal sealed class ModelEventJsonConverter : JsonConverter<ModelEventDto>
 {
     /// <summary>
+    /// Routes JSON null through this converter so only unsupported events return null.
+    /// </summary>
+    public override bool HandleNull => true;
+
+    /// <summary>
     /// Reads and converts the JSON to type model SSE.
     /// </summary>
     /// <param name="reader">The reader.</param>
     /// <param name="typeToConvert">The type to convert.</param>
     /// <param name="options">An object that specifies serialization options to use.</param>
-    /// <returns>The converted value.</returns>
+    /// <returns>The converted lifecycle event, or null for an unsupported event.</returns>
     public override ModelEventDto? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
         using JsonDocument document = JsonDocument.ParseValue(ref reader);
@@ -26,9 +31,13 @@ internal sealed class ModelEventJsonConverter : JsonConverter<ModelEventDto>
             throw new JsonException("The event envelope must be a JSON object.");
         }
 
-        string model = ReadRequiredString(root, "model");
         string eventType = ReadRequiredString(root, "event");
+        if (eventType != "model_status")
+        {
+            return null;
+        }
 
+        string model = ReadRequiredString(root, "model");
         if (!root.TryGetProperty("data", out JsonElement data) || data.ValueKind != JsonValueKind.Object)
         {
             throw new JsonException("'data' must be a JSON object.");
@@ -59,6 +68,12 @@ internal sealed class ModelEventJsonConverter : JsonConverter<ModelEventDto>
     /// <param name="options">An object that specifies serialization options to use.</param>
     public override void Write(Utf8JsonWriter writer, ModelEventDto value, JsonSerializerOptions options)
     {
+        if (value is null)
+        {
+            writer.WriteNullValue();
+            return;
+        }
+
         if (value.Data is null)
         {
             throw new JsonException("'data' cannot be null.");

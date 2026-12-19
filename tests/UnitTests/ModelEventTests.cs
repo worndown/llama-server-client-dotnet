@@ -12,6 +12,222 @@ namespace UnitTests;
 public sealed class ModelEventTests
 {
     private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
+    private static readonly string[] UnsupportedEventJson =
+    [
+        """{"model":"test-model","event":"download_progress","data":{"https://example/model.gguf":{"done":195963406,"total":219307424}}}""",
+        """{"model":"test-model","event":"model_memory","data":{"status":"measured","min":{},"max":{},"effective":null}}""",
+        """{"model":"test-model","event":"model_memory","data":{"status":"loaded"}}""",
+        """{"model":"test-model","event":"model_remove"}""",
+        """{"model":"*","event":"models_reload"}""",
+        """{"event":"models_reload","data":null}""",
+        """{"event":"future_event"}""",
+        """{"model":"not-listed","event":"future_event","data":{"status":"unloaded","exit_code":0}}""",
+        """{"model":42,"event":"future_event","data":"opaque"}""",
+        """{"model":"test-model","event":"loaded","data":{"status":"loaded"}}"""
+    ];
+
+    public static IEnumerable<object[]> UnsupportedEventData =>
+        UnsupportedEventJson.Select(json => new object[] { json });
+
+    [TestMethod]
+    [DynamicData(nameof(UnsupportedEventData))]
+    public void UnsupportedEventsAreIgnored(string json)
+    {
+        Assert.IsNull(JsonSerializer.Deserialize<ModelEventDto>(json));
+    }
+
+    [TestMethod]
+    [DataRow("{")]
+    [DataRow("null")]
+    [DataRow("[]")]
+    [DataRow("{}")]
+    [DataRow("""{"event":42}""")]
+    [DataRow("""{"event":"model_status","data":{"status":"loading"}}""")]
+    [DataRow("""{"model":42,"event":"model_status","data":{"status":"loading"}}""")]
+    [DataRow("""{"model":"test-model","event":"model_status"}""")]
+    [DataRow("""{"model":"test-model","event":"model_status","data":null}""")]
+    [DataRow("""{"model":"test-model","event":"model_status","data":[]}""")]
+    [DataRow("""{"model":"test-model","event":"model_status","data":{}}""")]
+    [DataRow("""{"model":"test-model","event":"model_status","data":{"status":null}}""")]
+    [DataRow("""{"model":"test-model","event":"model_status","data":{"status":42}}""")]
+    public void InvalidLifecycleEnvelopesAreRejected(string json)
+    {
+        Assert.ThrowsExactly<JsonException>(() => JsonSerializer.Deserialize<ModelEventDto>(json));
+    }
+
+    [TestMethod]
+    [DataRow("loading")]
+    [DataRow("loaded")]
+    [DataRow("unloaded")]
+    public void LifecycleEventsRoundTripDerivedPayloads(string status)
+    {
+        ModelEventDto original = status switch
+        {
+            "loading" => new ModelEventDto
+            {
+                Model = "test-model",
+                Event = "model_status",
+                Data = new LoadingDataDto
+                {
+                    Status = status,
+                    Progress = new LoadingProgressDto { Stage = "text_model", Current = "text_model", Value = 0.5 }
+                }
+            },
+            "loaded" => CreateLoadedEvent(),
+            _ => new ModelEventDto
+            {
+                Model = "test-model",
+                Event = "model_status",
+                Data = new UnloadedDataDto { Status = status, ExitCode = 42 }
+            }
+        };
+
+        ModelEventDto? message = JsonSerializer.Deserialize<ModelEventDto>(JsonSerializer.Serialize(original));
+
+        Assert.IsNotNull(message);
+        Assert.AreEqual("test-model", message.Model);
+        Assert.AreEqual("model_status", message.Event);
+        Assert.AreEqual(status, message.Data.Status);
+        Assert.AreEqual(original.Data.GetType(), message.Data.GetType());
+        switch (message.Data)
+        {
+            case LoadingDataDto loading:
+                Assert.IsNotNull(loading.Progress);
+                Assert.AreEqual("text_model", loading.Progress.Stage);
+                Assert.AreEqual("text_model", loading.Progress.Current);
+                Assert.AreEqual(0.5, loading.Progress.Value);
+                break;
+            case LoadedDataDto loaded:
+                Assert.AreEqual("test-model", loaded.Info.Id);
+                Assert.AreEqual("metadata-type", loaded.Info.Meta.FType);
+                Assert.AreEqual(4096, loaded.Memory.ContextSize);
+                break;
+            case UnloadedDataDto unloaded:
+                Assert.AreEqual(42, unloaded.ExitCode);
+                break;
+        }
+    }
+
+    [TestMethod]
+    public void UnknownLifecycleStatusPreservesAdditionalPayloadProperties()
+    {
+        ModelEventDto? message = JsonSerializer.Deserialize<ModelEventDto>(
+            """{"model":"test-model","event":"model_status","data":{"status":"future_status","detail":{"value":7}}}""");
+
+        Assert.IsNotNull(message);
+        Assert.IsInstanceOfType<UnknownDataDto>(message.Data);
+        UnknownDataDto unknown = (UnknownDataDto)message.Data;
+        Assert.AreEqual("future_status", unknown.Status);
+        Assert.AreEqual(7, unknown.AdditionalProperties["detail"].GetProperty("value").GetInt32());
+    }
+
+    [TestMethod]
+    public void NullModelEventSerializesAsJsonNull()
+    {
+        Assert.AreEqual("null", JsonSerializer.Serialize<ModelEventDto?>(null));
+    }
+
+    [TestMethod]
+    public void NullPayloadCannotBeSerialized()
+    {
+        ModelEventDto message = new() { Model = "test-model", Event = "model_status", Data = null! };
+
+        Assert.ThrowsExactly<JsonException>(() => JsonSerializer.Serialize(message));
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task MixedSseEventsOnlyCompleteOperationOnLifecycleNotification(bool load)
+    {
+        using CancellationTokenSource watchdog = new(Watchdog);
+        await using EventStream events = new();
+        TaskCompletionSource barrierPropsRequested = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<HttpResponseMessage> barrierPropsResponse = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        int operationRequests = 0;
+        int modelPropsRequests = 0;
+        using HttpClient httpClient = new(new TestHttpMessageHandler((request, token) =>
+        {
+            switch (request.RequestUri!.AbsolutePath)
+            {
+                case "/props" when request.RequestUri.Query.Length == 0:
+                    return Task.FromResult(JsonResponse("{\"role\":\"router\"}"));
+                case "/models":
+                    return Task.FromResult(JsonResponse(JsonSerializer.Serialize(new ModelsResponseDto
+                    {
+                        Data =
+                        [
+                            new ModelDto
+                            {
+                                Id = "test-model",
+                                Status = new ModelStatusDto { Value = load ? "unloaded" : "loaded" }
+                            },
+                            new ModelDto
+                            {
+                                Id = "barrier-model",
+                                Status = new ModelStatusDto { Value = "unloaded" }
+                            }
+                        ]
+                    })));
+                case "/models/sse":
+                    HttpResponseMessage response = new(HttpStatusCode.OK) { Content = new StreamContent(events) };
+                    response.Content.Headers.ContentType = new MediaTypeHeaderValue("text/event-stream");
+                    return Task.FromResult(response);
+                case "/models/load":
+                case "/models/unload":
+                    Assert.AreEqual(HttpMethod.Post, request.Method);
+                    Assert.AreEqual(load ? "/models/load" : "/models/unload", request.RequestUri.AbsolutePath);
+                    Interlocked.Increment(ref operationRequests);
+                    return Task.FromResult(JsonResponse("{\"success\":true}"));
+                case "/props" when request.RequestUri.Query == "?model=barrier-model":
+                    barrierPropsRequested.SetResult();
+                    return barrierPropsResponse.Task.WaitAsync(token);
+                case "/props":
+                    Assert.AreEqual("?model=test-model", request.RequestUri.Query);
+                    Interlocked.Increment(ref modelPropsRequests);
+                    return Task.FromResult(JsonResponse("{}"));
+                default:
+                    throw new AssertFailedException($"Unexpected request: {request.RequestUri}.");
+            }
+        }));
+
+        using LLamaServer server = await LLamaServer.ConnectAsync(
+            new Uri("http://localhost/"), httClient: httpClient).WaitAsync(Watchdog);
+        Model model = server.Models.Single(model => model.Id == "test-model");
+        ModelStatus initialStatus = load ? ModelStatus.Unloaded : ModelStatus.Loaded;
+        await events.ReadStarted.Task.WaitAsync(Watchdog);
+        Task operation = load ? model.LoadAsync(watchdog.Token) : model.UnloadAsync(watchdog.Token);
+        Assert.IsFalse(operation.IsCompleted);
+
+        foreach (string json in UnsupportedEventJson)
+        {
+            events.Publish(json);
+        }
+
+        events.Publish(CreateLoadedEvent() with { Event = "future_event" });
+        // A second model's property request confirms all preceding events have been processed.
+        events.Publish(CreateLoadedEvent("barrier-model"));
+        await barrierPropsRequested.Task.WaitAsync(Watchdog);
+
+        Assert.AreEqual(initialStatus, model.Status);
+        Assert.AreEqual(0, Volatile.Read(ref modelPropsRequests));
+        Assert.AreEqual(1, Volatile.Read(ref operationRequests));
+        Assert.IsFalse(operation.IsCompleted);
+
+        barrierPropsResponse.SetResult(JsonResponse("{}"));
+        events.Publish(load ? CreateLoadedEvent() : new ModelEventDto
+        {
+            Model = "test-model",
+            Event = "model_status",
+            Data = new UnloadedDataDto { Status = "unloaded", ExitCode = 0 }
+        });
+        await operation.WaitAsync(Watchdog);
+
+        Assert.AreEqual(load ? ModelStatus.Loaded : ModelStatus.Unloaded, model.Status);
+        Assert.AreEqual(load ? 1 : 0, Volatile.Read(ref modelPropsRequests));
+        events.Complete();
+        await events.EndOfStreamReached.Task.WaitAsync(Watchdog);
+    }
 
     [TestMethod]
     [DataRow(false, false)]
@@ -150,18 +366,18 @@ public sealed class ModelEventTests
         return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) };
     }
 
-    private static ModelEventDto CreateLoadedEvent()
+    private static ModelEventDto CreateLoadedEvent(string model = "test-model")
     {
         return new ModelEventDto
         {
-            Model = "test-model",
-            Event = "loaded",
+            Model = model,
+            Event = "model_status",
             Data = new LoadedDataDto
             {
                 Status = "loaded",
                 Info = new ModelInfoDto
                 {
-                    Id = "test-model",
+                    Id = model,
                     Aliases = [],
                     Tags = [],
                     Object = "model",
@@ -214,10 +430,12 @@ public sealed class ModelEventTests
             set => throw new NotSupportedException();
         }
 
-        public void Publish(ModelEventDto message)
+        public void Publish(ModelEventDto message) => this.Publish(JsonSerializer.Serialize(message));
+
+        public void Publish(string json)
         {
             Assert.IsTrue(this.chunks.Writer.TryWrite(Encoding.UTF8.GetBytes(
-                $"data: {JsonSerializer.Serialize(message)}\n\n")));
+                $"data: {json}\n\n")));
         }
 
         public void Complete() => this.chunks.Writer.TryComplete();

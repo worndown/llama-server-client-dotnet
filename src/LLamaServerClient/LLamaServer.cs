@@ -172,8 +172,11 @@ public class LLamaServer : IDisposable
                 break;
             }
 
-            ModelEventDto message = JsonSerializer.Deserialize<ModelEventDto>(item.Data)
-                                 ?? throw new JsonException("The SSE message contained JSON null.");
+            ModelEventDto? message = JsonSerializer.Deserialize<ModelEventDto>(item.Data);
+            if (message is null)
+            {
+                continue;
+            }
 
             // TODO: fire load progress events instead of console print
             switch (message.Data)
