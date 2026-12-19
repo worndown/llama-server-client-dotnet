@@ -7,6 +7,10 @@ namespace LLamaServerClient;
 /// </summary>
 public abstract partial class Model : IEquatable<Model>, IComparable<Model>
 {
+    private readonly Lock statusLock = new();
+    private ModelStatus status;
+    private TaskCompletionSource<ModelStatus>? statusCompletionSource;
+
     /// <summary>
     /// Initializes a new instance of the Model class.
     /// </summary>
@@ -41,7 +45,16 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     /// <summary>
     /// Current model status;
     /// </summary>
-    public ModelStatus Status { get; private set; }
+    public ModelStatus Status
+    {
+        get
+        {
+            lock (this.statusLock)
+            {
+                return this.status;
+            }
+        }
+    }
 
     /// <summary>
     /// Trained/maximum supported context length.
@@ -97,7 +110,6 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     /// Effective sampling settings.
     /// </summary>
     public SamplingSettings? SamplingSettings { get; private set; }
-
 
     /// <summary>
     /// Model capabilities.
@@ -166,10 +178,13 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     /// <param name="status">The status to set.</param>
     internal void SetModelStatus(ModelStatus status)
     {
-        this.Status = status;
-        if (this.statusChangedEvent is not null && status is ModelStatus.Loaded or ModelStatus.Unloaded)
+        lock (this.statusLock)
         {
-            this.statusChangedEvent.Set();
+            this.status = status;
+            if (status is ModelStatus.Loaded or ModelStatus.Unloaded)
+            {
+                this.statusCompletionSource?.TrySetResult(status);
+            }
         }
     }
 
@@ -196,7 +211,6 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     /// <param name="dto">Model DTO.</param>
     internal void SetModelInfo(ModelDto dto)
     {
-        this.Status = ConvertStatus(dto.Status.Value);
         this.InputModalities = ConvertModalities(dto.Architecture.InputModalities);
         this.OutputModalities = ConvertModalities(dto.Architecture.OutputModalities);
         this.MaxContextLength = dto.ContextLength ?? 0;
@@ -206,6 +220,8 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
         {
             this.UpdateModelMetadata(meta);
         }
+
+        this.SetModelStatus(ConvertStatus(dto.Status.Value));
     }
 
     /// <summary>
@@ -214,10 +230,10 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     /// <param name="data">Model loaded event data.</param>
     internal void UpdateLoadedModel(LoadedDataDto data)
     {
-        this.Status = ConvertStatus(data.Status);
-        if (this.Status != ModelStatus.Loaded)
+        ModelStatus status = ConvertStatus(data.Status);
+        if (status != ModelStatus.Loaded)
         {
-            throw new InvalidOperationException($"Unexpected status '{this.Status}', expected status is 'Loaded'.");
+            throw new InvalidOperationException($"Unexpected status '{status}', expected status is 'Loaded'.");
         }
 
         this.InputModalities = ConvertModalities(data.Info.Architecture.InputModalities);

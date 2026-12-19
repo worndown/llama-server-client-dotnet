@@ -193,6 +193,7 @@ public class LLamaServer : IDisposable
                     break;
 
                 case LoadedDataDto loaded:
+                    this.models[message.Model].SetModelStatus(ModelStatus.Loading);
                     this.models[message.Model].UpdateLoadedModel(loaded);
                     await this.models[message.Model].RefreshModelPropsAsync(cancellationToken).ConfigureAwait(false);
                     this.models[message.Model].SetModelStatus(ModelStatus.Loaded);

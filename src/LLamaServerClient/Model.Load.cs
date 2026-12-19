@@ -8,8 +8,6 @@ public abstract partial class Model
 {
     private readonly SemaphoreSlim gate = new(1, 1);
 
-    private ManualResetEventSlim? statusChangedEvent;
-
     /// <summary>
     /// Loads model.
     /// </summary>
@@ -18,8 +16,15 @@ public abstract partial class Model
     public async Task LoadAsync(CancellationToken cancellationToken = default)
     {
         await this.gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        TaskCompletionSource<ModelStatus>? completion = null;
         try
         {
+            lock (this.statusLock)
+            {
+                completion = new TaskCompletionSource<ModelStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+                this.statusCompletionSource = completion;
+            }
+
             JsonResponse<JsonElement> response = await this.Client.SendWithJsonAsync<JsonElement>(
                 HttpMethod.Post,
                 "models/load",
@@ -36,12 +41,18 @@ public abstract partial class Model
                     throw new LLamaServerException("Unexpected HTTP/200 response.", response.Json);
                 }
                 
-                // Create event and wait for the model to load
-                this.statusChangedEvent = new ManualResetEventSlim();
-                this.statusChangedEvent.Wait(cancellationToken);
-                if (this.Status != ModelStatus.Loaded)
+                lock (this.statusLock)
                 {
-                    throw new LLamaServerException($"Unexpected model status: {this.Status}.");
+                    if (!completion.Task.IsCompleted && this.status == ModelStatus.Loaded)
+                    {
+                        completion.TrySetResult(ModelStatus.Loaded);
+                    }
+                }
+
+                ModelStatus result = await completion.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+                if (result != ModelStatus.Loaded)
+                {
+                    throw new LLamaServerException($"Unexpected model status: {result}.");
                 }
 
                 return;
@@ -57,8 +68,14 @@ public abstract partial class Model
         }
         finally
         {
-            this.statusChangedEvent?.Dispose();
-            this.statusChangedEvent = null;
+            lock (this.statusLock)
+            {
+                if (ReferenceEquals(this.statusCompletionSource, completion))
+                {
+                    this.statusCompletionSource = null;
+                }
+            }
+
             this.gate.Release();
         }
     }

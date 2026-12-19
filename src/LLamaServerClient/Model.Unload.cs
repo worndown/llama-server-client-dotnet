@@ -14,8 +14,15 @@ public abstract partial class Model
     public async Task UnloadAsync(CancellationToken cancellationToken = default)
     {
         await this.gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        TaskCompletionSource<ModelStatus>? completion = null;
         try
         {
+            lock (this.statusLock)
+            {
+                completion = new TaskCompletionSource<ModelStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+                this.statusCompletionSource = completion;
+            }
+
             JsonResponse<JsonElement> response = await this.Client.SendWithJsonAsync<JsonElement>(
                 HttpMethod.Post,
                 "models/unload",
@@ -27,8 +34,20 @@ public abstract partial class Model
             {
                 if (response.Value.TryGetProperty("success", out JsonElement elem) && elem.GetBoolean())
                 {
-                    this.statusChangedEvent = new ManualResetEventSlim();
-                    this.statusChangedEvent.Wait(cancellationToken);
+                    lock (this.statusLock)
+                    {
+                        if (!completion.Task.IsCompleted && this.status == ModelStatus.Unloaded)
+                        {
+                            completion.TrySetResult(ModelStatus.Unloaded);
+                        }
+                    }
+
+                    ModelStatus result = await completion.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    if (result != ModelStatus.Unloaded)
+                    {
+                        throw new LLamaServerException($"Unexpected model status: {result}.");
+                    }
+
                     return;
                 }
                 
@@ -48,8 +67,14 @@ public abstract partial class Model
         }
         finally
         {
-            this.statusChangedEvent?.Dispose();
-            this.statusChangedEvent = null;
+            lock (this.statusLock)
+            {
+                if (ReferenceEquals(this.statusCompletionSource, completion))
+                {
+                    this.statusCompletionSource = null;
+                }
+            }
+
             this.gate.Release();
         }
     }
