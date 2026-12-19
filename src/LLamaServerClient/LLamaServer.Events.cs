@@ -364,7 +364,7 @@ public partial class LLamaServer
     }
 
     /// <summary>
-    /// Applies a lifecycle event, refreshing properties before publishing loaded status.
+    /// Applies lifecycle status immediately, initializing resident properties before completing loads.
     /// </summary>
     private void ApplyLifecycle(Model model, ModelEventDataDto data, List<RefreshWork> refreshes, CancellationToken token)
     {
@@ -391,6 +391,20 @@ public partial class LLamaServer
                 break;
             case UnloadedDataDto:
                 model.SetModelStatus(ModelStatus.Unloaded);
+                break;
+            case SleepingDataDto:
+                model.SetModelStatus(ModelStatus.Sleeping);
+                if (!model.PropertiesInitialized)
+                {
+                    this.StartRefresh(model, refreshes, token);
+                }
+
+                break;
+            case DownloadingDataDto:
+                model.SetModelStatus(ModelStatus.Downloading);
+                break;
+            case IncompleteDataDto:
+                model.SetModelStatus(ModelStatus.Incomplete);
                 break;
             default:
                 model.SetModelStatus(ModelStatus.Unknown);
@@ -437,8 +451,7 @@ public partial class LLamaServer
             ModelPropsDto props = await work.Task.ConfigureAwait(false);
             if (this.IsCurrentRefresh(work))
             {
-                work.Model.UpdateModelProperties(props);
-                work.Model.SetModelStatus(ModelStatus.Loaded);
+                work.Model.InitializeModelProperties(props);
             }
         }
         catch (Exception error)
@@ -578,21 +591,32 @@ public partial class LLamaServer
     }
 
     /// <summary>
-    /// Applies listed metadata and refreshes properties before transitioning to Loaded.
+    /// Applies listed metadata, publishing Sleeping immediately and refreshing resident properties as needed.
     /// </summary>
     private void ApplyListedModel(Model model, ModelDto dto, List<RefreshWork> refreshes, CancellationToken token,
         bool initialSubscription = false)
     {
         this.AdvanceLifecycle(model, refreshes);
         ModelStatus status = Model.ConvertStatus(dto.Status.Value);
-        bool alreadyLoaded = model.Status == ModelStatus.Loaded;
+        bool propertiesInitialized = model.PropertiesInitialized;
         model.UpdateModelInfo(dto);
         // Properties already initialized during connection need no duplicate startup refresh.
         // Later snapshots refresh retained loaded models as well as newly loaded models.
-        if (status == ModelStatus.Loaded && !(initialSubscription && alreadyLoaded))
+        if (status == ModelStatus.Loaded)
         {
-            model.SetModelStatus(ModelStatus.Loading);
-            this.StartRefresh(model, refreshes, token);
+            if (!(initialSubscription && propertiesInitialized))
+            {
+                model.SetModelStatus(ModelStatus.Loading);
+                this.StartRefresh(model, refreshes, token);
+            }
+        }
+        else if (status == ModelStatus.Sleeping)
+        {
+            model.SetModelStatus(ModelStatus.Sleeping);
+            if (!propertiesInitialized)
+            {
+                this.StartRefresh(model, refreshes, token);
+            }
         }
         else if (model.Status != status)
         {

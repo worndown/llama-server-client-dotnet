@@ -5,7 +5,7 @@ namespace LLamaServerClient;
 public abstract partial class Model
 {
     /// <summary>
-    /// Requests unloading and waits for unloaded status, or accepts an already-stopped model.
+    /// Requests unloading and waits for Unloaded or Incomplete status, or accepts an already-stopped model.
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>A task that completes when unloading is confirmed or the model is already stopped.</returns>

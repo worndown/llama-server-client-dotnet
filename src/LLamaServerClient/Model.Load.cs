@@ -5,7 +5,7 @@ namespace LLamaServerClient;
 public abstract partial class Model
 {
     /// <summary>
-    /// Requests loading and waits for loaded status with refreshed properties.
+    /// Requests loading and waits for Loaded or Sleeping status with initialized properties.
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>A task that completes when loading is confirmed.</returns>
@@ -19,6 +19,8 @@ public abstract partial class Model
     /// <remarks>
     /// Terminal event processing failures propagate to active, queued, and future operations with their original types.
     /// Establish a new server connection after a terminal failure. Check the caller token to distinguish caller cancellation from a native HTTP timeout.
+    /// Sleeping models satisfy loading once current properties are initialized; this operation does not explicitly wake them.
+    /// An Incomplete transition fails loading with InvalidOperationException.
     /// </remarks>
     public Task LoadAsync(CancellationToken cancellationToken = default)
         => this.RunOperationAsync(ModelStatus.Loaded, cancellationToken);

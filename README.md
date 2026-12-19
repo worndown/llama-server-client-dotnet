@@ -27,7 +27,7 @@ CheckHealthResult health = await server.CheckHealthAsync();
 Console.WriteLine(health.Success ? "Healthy" : health.Message);
 ```
 
-The parameterless `ConnectAsync()` reads `LLAMA_SERVER_ENDPOINT` and the optional `LLAMA_SERVER_API_KEY`. Explicit connections accept an API key, a caller-owned `HttpClient`, and cancellation. Connection initializes already-loaded model properties and opens `/models/sse` before returning; a single-model server must list exactly one model.
+The parameterless `ConnectAsync()` reads `LLAMA_SERVER_ENDPOINT` and the optional `LLAMA_SERVER_API_KEY`. Explicit connections accept an API key, a caller-owned `HttpClient`, and cancellation. Connection initializes loaded and sleeping model properties and opens `/models/sse` before returning; a single-model server must list exactly one model.
 
 In router mode, select a discovered model and manage its lifetime:
 
@@ -37,7 +37,9 @@ await selectedModel.LoadAsync();
 await selectedModel.UnloadAsync();
 ```
 
-Operations on a model run sequentially. Loading waits for loaded status and refreshed properties. Unloading waits for unloaded status or accepts the server's specific "model is not running" error. Pass a cancellation token to bound an operation's wait.
+Operations on a model run sequentially. Loading accepts `Loaded` or `Sleeping` with properties initialized for the current residency; it does not explicitly wake sleeping models. Loaded transitions require a property refresh, whose `is_sleeping` value determines the final resident status. Unloading accepts `Unloaded` or `Incomplete`, or the server's specific "model is not running" error. An incomplete download fails a pending load with `InvalidOperationException`. All operations still send and validate their HTTP response, including when a terminal status arrives early. Pass a cancellation token to bound an operation's wait.
+
+Lifecycle events and model snapshots recognize `Loaded`, `Loading`, `Unloaded`, `Sleeping`, `Downloading`, and `Incomplete` without regard to case; unfamiliar statuses become `Unknown`. Sleeping status is published immediately and `IsSleeping` reflects it, while any needed property initialization continues. Sleeping models retain their metadata and settings. Loading, downloading, unloading, incomplete, and unknown transitions invalidate property readiness, and superseded refreshes cannot update the model or complete a load.
 
 `Models` is a read-only membership snapshot kept synchronized through SSE notifications and reconciliation after subscription and reconnects. Reload events, unknown-model lifecycle events, download completion or failure hints, and malformed events trigger discovery automatically. Retained models keep their instances; removed instances become `Unknown` and their active, queued, and future load/unload operations fail with `InvalidOperationException`. Rediscovery of a removed ID creates a new instance. Newly discovered loaded models report `Loading` until their properties are refreshed.
 

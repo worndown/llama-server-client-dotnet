@@ -271,11 +271,15 @@ public sealed partial class SseRecoveryTests
     [TestMethod]
     [DataRow("loaded")]
     [DataRow("unloaded")]
+    [DataRow("sleeping")]
+    [DataRow("downloading")]
+    [DataRow("incomplete")]
     public async Task LatestUnknownLifecycleAfterSnapshotStartsOverridesDiscoveredStatus(string latestStatus)
     {
         using Context context = new();
         TaskCompletionSource<ModelsResponseDto> snapshot = NewCompletion<ModelsResponseDto>();
         context.Snapshot = token => snapshot.Task.WaitAsync(token);
+        context.Properties = (_, _) => Task.FromResult(JsonResponse(latestStatus == "sleeping" ? "{\"is_sleeping\":true}" : "{}"));
         await using LLamaServer server = await context.ConnectAsync();
         ConcurrentQueue<ModelsChangedEventArgs> changes = Subscribe(server);
         ConcurrentQueue<ModelStatus> discoveredStatus = new();
@@ -293,8 +297,8 @@ public sealed partial class SseRecoveryTests
         await UntilAsync(() => context.ModelRequests == 4 && context.Clock.ActiveTimers == 0);
         Model gamma = server.Models.Single(model => model.Id == "gamma");
         Assert.AreEqual(Model.ConvertStatus(latestStatus), gamma.Status);
-        Assert.AreEqual(latestStatus == "loaded" ? ModelStatus.Loading : ModelStatus.Unloaded, discoveredStatus.Single());
-        Assert.AreEqual(latestStatus == "loaded" ? 2 : 0, context.PropertyRequests);
+        Assert.AreEqual(latestStatus == "loaded" ? ModelStatus.Loading : Model.ConvertStatus(latestStatus), discoveredStatus.Single());
+        Assert.AreEqual(latestStatus == "loaded" ? 2 : latestStatus == "sleeping" ? 1 : 0, context.PropertyRequests);
         Assert.AreEqual(1, changes.Count);
         Assert.IsNull(server.EventFailure);
     }

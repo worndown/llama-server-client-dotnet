@@ -127,14 +127,18 @@ public abstract partial class Model
 
                 lock (this.statusLock)
                 {
-                    if (!registration.Completion.Task.IsCompleted && this.status == target)
+                    if (!registration.Completion.Task.IsCompleted &&
+                        ((IsOperationComplete(target, this.status) &&
+                          (this.status != ModelStatus.Sleeping || this.propertiesInitialized)) ||
+                         this.status == ModelStatus.Incomplete))
                     {
-                        registration.Completion.TrySetResult(target);
+                        registration.Completion.TrySetResult(this.status);
                     }
                 }
 
                 ModelStatus result = await registration.Completion.Task.WaitAsync(token).ConfigureAwait(false);
-                if (result != target)
+                // Sleeping was property-ready when signaled; later transitions cannot change the first result.
+                if (!IsOperationComplete(target, result))
                 {
                     throw new InvalidOperationException($"Error {operationName} model '{this.Id}': expected {target}, received {result}.");
                 }
@@ -187,6 +191,13 @@ public abstract partial class Model
     }
 
     /// <summary>
+    /// Accepts resident models for loading and stopped models for unloading.
+    /// </summary>
+    private static bool IsOperationComplete(ModelStatus target, ModelStatus result) => target == ModelStatus.Loaded
+        ? result is ModelStatus.Loaded or ModelStatus.Sleeping
+        : result is ModelStatus.Unloaded or ModelStatus.Incomplete;
+
+    /// <summary>
     /// Tracks the target, completion, and failure of one model operation.
     /// </summary>
     /// <param name="target">The status expected when the operation completes.</param>
@@ -198,7 +209,7 @@ public abstract partial class Model
         public ModelStatus Target { get; } = target;
 
         /// <summary>
-        /// The completion signaled by a loaded or unloaded transition.
+        /// The first completion signaled by a resident or stopped transition.
         /// </summary>
         public TaskCompletionSource<ModelStatus> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         

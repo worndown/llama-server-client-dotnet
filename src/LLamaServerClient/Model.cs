@@ -11,6 +11,16 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     private readonly Lock statusLock = new();
     private readonly CancellationToken lifetimeToken;
     private ModelStatus status;
+    private bool propertiesInitialized;
+    private static readonly Dictionary<string, ModelStatus> statusNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["loaded"] = ModelStatus.Loaded,
+        ["unloaded"] = ModelStatus.Unloaded,
+        ["loading"] = ModelStatus.Loading,
+        ["downloading"] = ModelStatus.Downloading,
+        ["sleeping"] = ModelStatus.Sleeping,
+        ["incomplete"] = ModelStatus.Incomplete
+    };
     private OperationRegistration? operation;
     private readonly CancellationTokenSource terminalFailureCancellation = new();
     private ExceptionDispatchInfo? terminalFailure;
@@ -113,9 +123,32 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     public int TotalSlots { get; private set; }
 
     /// <summary>
-    /// Whether the latest model properties report that the model is sleeping.
+    /// Whether the most recently confirmed status is Sleeping, including before properties are initialized.
     /// </summary>
-    public bool IsSleeping { get; private set; }
+    public bool IsSleeping
+    {
+        get
+        {
+            lock (this.statusLock)
+            {
+                return this.status == ModelStatus.Sleeping;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Whether properties have been initialized for the current model residency.
+    /// </summary>
+    internal bool PropertiesInitialized
+    {
+        get
+        {
+            lock (this.statusLock)
+            {
+                return this.propertiesInitialized;
+            }
+        }
+    }
 
     /// <summary>
     /// The sampling settings from the latest property refresh, or null before initialization.
@@ -181,7 +214,7 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     }
 
     /// <summary>
-    /// Sets the status and signals a pending operation on loaded or unloaded transitions.
+    /// Sets status, invalidates nonresident readiness, and signals terminal operation results.
     /// </summary>
     /// <param name="status">The status to set.</param>
     internal void SetModelStatus(ModelStatus status)
@@ -189,7 +222,13 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
         lock (this.statusLock)
         {
             this.status = status;
-            if (status is ModelStatus.Loaded or ModelStatus.Unloaded)
+            if (status is not (ModelStatus.Loaded or ModelStatus.Sleeping))
+            {
+                this.propertiesInitialized = false;
+            }
+
+            if (status is ModelStatus.Loaded or ModelStatus.Unloaded or ModelStatus.Incomplete ||
+                (status == ModelStatus.Sleeping && this.propertiesInitialized))
             {
                 this.operation?.Completion.TrySetResult(status);
             }
@@ -273,7 +312,19 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
         this.MediaMarker = props.MediaMarker;
         this.FType = props.ModelFtype;
         this.TotalSlots = props.TotalSlots;
-        this.IsSleeping = props.IsSleeping;
+    }
+
+    /// <summary>
+    /// Applies current properties and publishes the resident status reported by /props.
+    /// </summary>
+    internal void InitializeModelProperties(ModelPropsDto props)
+    {
+        lock (this.statusLock)
+        {
+            this.UpdateModelProperties(props);
+            this.propertiesInitialized = true;
+            this.SetModelStatus(props.IsSleeping ? ModelStatus.Sleeping : ModelStatus.Loaded);
+        }
     }
 
     /// <summary>
@@ -299,9 +350,7 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     /// <returns>Model status enum value.</returns>
     internal static ModelStatus ConvertStatus(string status)
     {
-        return Enum.TryParse(status, true, out ModelStatus result)
-            ? result
-            : ModelStatus.Unknown;
+        return statusNames.GetValueOrDefault(status, ModelStatus.Unknown);
     }
 
     /// <summary>

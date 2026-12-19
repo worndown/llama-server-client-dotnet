@@ -132,6 +132,21 @@ internal sealed record UnknownDataDto : ModelEventDataDto
 }
 
 /// <summary>
+/// Contains a transition to a resident, sleeping model.
+/// </summary>
+internal sealed record SleepingDataDto : ModelEventDataDto;
+
+/// <summary>
+/// Contains a downloading transition.
+/// </summary>
+internal sealed record DownloadingDataDto : ModelEventDataDto;
+
+/// <summary>
+/// Contains a stopped model with an incomplete download.
+/// </summary>
+internal sealed record IncompleteDataDto : ModelEventDataDto;
+
+/// <summary>
 /// Contains model identity and metadata supplied by a loaded event.
 /// </summary>
 internal sealed record ModelInfoDto

@@ -56,11 +56,14 @@ internal sealed class ModelEventJsonConverter : JsonConverter<ModelEventDto>
         }
 
         string status = ReadRequiredString(data, "status");
-        ModelEventDataDto payload = status switch
+        ModelEventDataDto payload = Model.ConvertStatus(status) switch
         {
-            "loading" => ReadPayload<LoadingDataDto>(data, options),
-            "loaded" => ReadPayload<LoadedDataDto>(data, options),
-            "unloaded" => ReadPayload<UnloadedDataDto>(data, options),
+            ModelStatus.Loading => ReadPayload<LoadingDataDto>(data, options),
+            ModelStatus.Loaded => ReadPayload<LoadedDataDto>(data, options),
+            ModelStatus.Unloaded => ReadPayload<UnloadedDataDto>(data, options),
+            ModelStatus.Sleeping => ReadPayload<SleepingDataDto>(data, options),
+            ModelStatus.Downloading => ReadPayload<DownloadingDataDto>(data, options),
+            ModelStatus.Incomplete => ReadPayload<IncompleteDataDto>(data, options),
             _ => ReadPayload<UnknownDataDto>(data, options)
         };
 

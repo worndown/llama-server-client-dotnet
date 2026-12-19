@@ -12,6 +12,71 @@ namespace UnitTests;
 [TestClass]
 public sealed class ModelEventTests
 {
+    public static IEnumerable<object[]> DocumentedLifecycleData =>
+        from eventName in new[] { "model_status", "status_change" }
+        from status in new[] { "loaded", "loading", "unloaded", "sleeping", "downloading", "incomplete" }
+        from uppercase in new[] { false, true }
+        select new object[] { eventName, uppercase ? status.ToUpperInvariant() : status };
+
+    [TestMethod]
+    [DynamicData(nameof(DocumentedLifecycleData))]
+    public void DocumentedLifecycleStatusesAreRecognizedAndRoundTrip(string eventName, string status)
+    {
+        string json = JsonSerializer.Serialize(new
+        {
+            model = "test-model", @event = eventName, data = new { status, exit_code = 0 }
+        });
+        ModelEventDto message = JsonSerializer.Deserialize<ModelEventDto>(json)!;
+        Type expected = Model.ConvertStatus(status) switch
+        {
+            ModelStatus.Loaded => typeof(LoadedDataDto),
+            ModelStatus.Loading => typeof(LoadingDataDto),
+            ModelStatus.Unloaded => typeof(UnloadedDataDto),
+            ModelStatus.Sleeping => typeof(SleepingDataDto),
+            ModelStatus.Downloading => typeof(DownloadingDataDto),
+            ModelStatus.Incomplete => typeof(IncompleteDataDto),
+            _ => throw new AssertFailedException("Unrecognized documented status.")
+        };
+
+        Assert.AreEqual(expected, message.Data!.GetType());
+        Assert.AreEqual(status, message.Data.Status);
+        ModelEventDto roundTrip = JsonSerializer.Deserialize<ModelEventDto>(JsonSerializer.Serialize(message))!;
+        Assert.AreEqual(message, roundTrip);
+    }
+
+    [TestMethod]
+    [DataRow("status_change", "future_status")]
+    [DataRow("model_status", "future_status")]
+    [DataRow("status_change", "1")]
+    [DataRow("model_status", "5")]
+    [DataRow("status_change", "Loaded, Sleeping")]
+    [DataRow("model_status", " loaded ")]
+    public void UnfamiliarStatusNamesStayUnknownAndRetainPayload(string eventName, string status)
+    {
+        string json = JsonSerializer.Serialize(new
+        {
+            model = "test-model", @event = eventName, data = new { status, detail = new { value = 7 } }
+        });
+        ModelEventDto message = JsonSerializer.Deserialize<ModelEventDto>(json)!;
+        Assert.AreEqual(ModelStatus.Unknown, Model.ConvertStatus(status));
+        Assert.IsInstanceOfType<UnknownDataDto>(message.Data);
+        ModelEventDto roundTrip = JsonSerializer.Deserialize<ModelEventDto>(JsonSerializer.Serialize(message))!;
+        UnknownDataDto unknown = (UnknownDataDto)roundTrip.Data!;
+        Assert.AreEqual(status, unknown.Status);
+        Assert.AreEqual(7, unknown.AdditionalProperties["detail"].GetProperty("value").GetInt32());
+    }
+
+    [TestMethod]
+    public void LifecycleEnumValuesPreserveCompatibility()
+    {
+        Assert.AreEqual(0, (int)ModelStatus.Unknown);
+        Assert.AreEqual(1, (int)ModelStatus.Loaded);
+        Assert.AreEqual(2, (int)ModelStatus.Unloaded);
+        Assert.AreEqual(3, (int)ModelStatus.Loading);
+        Assert.AreEqual(4, (int)ModelStatus.Downloading);
+        Assert.AreEqual(5, (int)ModelStatus.Sleeping);
+        Assert.AreEqual(6, (int)ModelStatus.Incomplete);
+    }
     private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
     private static readonly string[] UnsupportedEventJson =
     [
@@ -76,6 +141,11 @@ public sealed class ModelEventTests
     [DataRow("""{"model":"test-model","event":"model_status","data":{}}""")]
     [DataRow("""{"model":"test-model","event":"model_status","data":{"status":null}}""")]
     [DataRow("""{"model":"test-model","event":"model_status","data":{"status":42}}""")]
+    [DataRow("""{"event":"status_change","data":{"status":"sleeping"}}""")]
+    [DataRow("""{"model":"test-model","event":"status_change","data":null}""")]
+    [DataRow("""{"model":"test-model","event":"status_change","data":[]}""")]
+    [DataRow("""{"model":"test-model","event":"status_change","data":{"status":42}}""")]
+    [DataRow("""{"model":"test-model","event":"status_change","data":{}}""")]
     public void InvalidLifecycleEnvelopesAreRejected(string json)
     {
         Assert.ThrowsExactly<JsonException>(() => JsonSerializer.Deserialize<ModelEventDto>(json));

@@ -173,7 +173,7 @@ public sealed class ConnectionInitializationTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task OnlyInitiallyLoadedRouterModelsReceivePropertyRequests(bool internalOverload)
+    public async Task OnlyInitiallyResidentRouterModelsReceivePropertyRequests(bool internalOverload)
     {
         using Context context = new();
         context.Models.Data =
@@ -182,19 +182,24 @@ public sealed class ConnectionInitializationTests
             ModelDto("alpha", "loaded"),
             ModelDto("loading", "loading"),
             ModelDto("downloading", "downloading"),
+            ModelDto("sleeping", "sleeping"),
+            ModelDto("incomplete", "incomplete"),
             ModelDto("unknown", "unknown"),
             ModelDto("future", "future-status"),
             ModelDto("beta", "loaded")
         ];
+        context.Properties = (id, _) => Task.FromResult(context.JsonResponse(
+            id == "sleeping" ? "{\"is_sleeping\":true}" : "{}"));
 
         await using LLamaServer server = await context.ConnectAsync(internalOverload);
 
-        CollectionAssert.AreEqual(new[] { "alpha", "beta" }, context.PropertyRequests.ToArray());
+        CollectionAssert.AreEqual(new[] { "alpha", "sleeping", "beta" }, context.PropertyRequests.ToArray());
         foreach (ModelDto dto in context.Models.Data)
         {
             Model model = server.Models.Single(model => model.Id == dto.Id);
             Assert.AreEqual(Model.ConvertStatus(dto.Status.Value), model.Status);
-            if (model.Status == ModelStatus.Loaded)
+            Assert.AreEqual(model.Status == ModelStatus.Sleeping, model.IsSleeping);
+            if (model.Status is ModelStatus.Loaded or ModelStatus.Sleeping)
             {
                 Assert.IsNotNull(model.SamplingSettings);
             }
@@ -214,11 +219,18 @@ public sealed class ConnectionInitializationTests
     [DataRow(true, "unloaded")]
     [DataRow(false, "loading")]
     [DataRow(true, "loading")]
-    public async Task SingleModelServerInitializesPropertiesOnlyWhenLoaded(bool internalOverload, string status)
+    [DataRow(false, "sleeping")]
+    [DataRow(true, "sleeping")]
+    [DataRow(false, "downloading")]
+    [DataRow(true, "downloading")]
+    [DataRow(false, "incomplete")]
+    [DataRow(true, "incomplete")]
+    public async Task SingleModelServerInitializesPropertiesOnlyWhenResident(bool internalOverload, string status)
     {
         using Context context = new() { RouterMode = false };
         context.Models.Data = [ModelDto("single-model.gguf", status)];
-        context.Properties = (_, _) => Task.FromResult(context.JsonResponse("{\"total_slots\":5}"));
+        context.Properties = (_, _) => Task.FromResult(context.JsonResponse(JsonSerializer.Serialize(
+            new { total_slots = 5, is_sleeping = status == "sleeping" })));
 
         await using LLamaServer server = await context.ConnectAsync(internalOverload);
 
@@ -226,10 +238,12 @@ public sealed class ConnectionInitializationTests
         Model model = server.Models.Single();
         Assert.AreEqual("single-model", model.Id);
         Assert.AreEqual(Model.ConvertStatus(status), model.Status);
-        CollectionAssert.AreEqual(status == "loaded" ? new[] { "single-model" } : Array.Empty<string>(),
+        bool resident = status is "loaded" or "sleeping";
+        CollectionAssert.AreEqual(resident ? new[] { "single-model" } : Array.Empty<string>(),
             context.PropertyRequests.ToArray());
-        Assert.AreEqual(status == "loaded" ? 5 : 0, model.TotalSlots);
-        Assert.AreEqual(status == "loaded", model.SamplingSettings is not null);
+        Assert.AreEqual(resident ? 5 : 0, model.TotalSlots);
+        Assert.AreEqual(resident, model.SamplingSettings is not null);
+        Assert.AreEqual(status == "sleeping", model.IsSleeping);
     }
 
     [TestMethod]

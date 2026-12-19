@@ -783,7 +783,7 @@ public sealed partial class SseRecoveryTests
                     case "/props":
                         Interlocked.Increment(ref this.propertyRequests);
                         return this.OpenCount == 0
-                            ? JsonResponse("{}")
+                            ? await (this.InitialProperties?.Invoke(token) ?? Task.FromResult(JsonResponse("{}")))
                             : await this.Properties(Uri.UnescapeDataString(request.RequestUri.Query[7..]), token);
                     case "/models/load":
                     case "/models/unload":
@@ -804,6 +804,7 @@ public sealed partial class SseRecoveryTests
         public Func<CancellationToken, Task<ModelsResponseDto>> Snapshot { get; set; } = _ => Task.FromResult(Models());
         public Func<int, CancellationToken, Task<HttpResponseMessage>> Open { get; set; }
         public Func<string, CancellationToken, Task<HttpResponseMessage>> Properties { get; set; } = (_, _) => Task.FromResult(JsonResponse("{}"));
+        public Func<CancellationToken, Task<HttpResponseMessage>>? InitialProperties { get; set; }
         public Func<CancellationToken, Task<HttpResponseMessage>> Operation { get; set; } = _ => Task.FromResult(JsonResponse("{\"success\":true}"));
         public Func<HttpRequestMessage, CancellationToken, Task> BeforeRequest { get; set; } = (_, _) => Task.CompletedTask;
         public int RequestCount => Volatile.Read(ref this.requestCount);

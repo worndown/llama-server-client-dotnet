@@ -105,7 +105,7 @@ public enum ModelStatus
     Unknown,
 
     /// <summary>
-    /// The model is loaded; event-driven transitions also require refreshed properties.
+    /// The model is loaded; lifecycle transitions require initialized properties.
     /// </summary>
     Loaded,
 
@@ -120,9 +120,19 @@ public enum ModelStatus
     Loading,
 
     /// <summary>
-    /// The model is downloading, as reported by a model list snapshot.
+    /// The model is downloading.
     /// </summary>
-    Downloading
+    Downloading,
+
+    /// <summary>
+    /// The model is resident but sleeping; loading completes once its properties are initialized.
+    /// </summary>
+    Sleeping,
+
+    /// <summary>
+    /// The model download is incomplete and the model is stopped.
+    /// </summary>
+    Incomplete
 }
 
 /// <summary>

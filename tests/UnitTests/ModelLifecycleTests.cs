@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using LLamaServerClient;
+using LLamaServerClient.DTO;
 
 namespace UnitTests;
 
@@ -8,6 +9,111 @@ namespace UnitTests;
 public sealed class ModelLifecycleTests
 {
     private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
+
+    public static IEnumerable<object[]> AlternateTerminalData =>
+        from scenario in new[] { (Load: true, Status: ModelStatus.Sleeping), (Load: false, Status: ModelStatus.Incomplete), (Load: true, Status: ModelStatus.Incomplete) }
+        from initiallyMatching in new[] { false, true }
+        from responseKind in new[] { 0, 1, 2 }
+        select new object[] { scenario.Load, scenario.Status, initiallyMatching, responseKind };
+
+    [TestMethod]
+    [DynamicData(nameof(AlternateTerminalData))]
+    public async Task AlternateTerminalResultsStillRequireHttpValidation(
+        bool load, ModelStatus terminal, bool initiallyMatching, int responseKind)
+    {
+        using OperationContext context = new(load);
+        void Notify()
+        {
+            if (terminal == ModelStatus.Sleeping)
+            {
+                context.Model.InitializeModelProperties(new ModelPropsDto { IsSleeping = true });
+            }
+            else
+            {
+                context.Model.SetModelStatus(terminal);
+            }
+        }
+
+        if (initiallyMatching) { Notify(); }
+        TaskCompletionSource<HttpResponseMessage> response = NewCompletion<HttpResponseMessage>();
+        context.Respond = token => response.Task.WaitAsync(token);
+        Task operation = await context.StartAsync();
+        if (!initiallyMatching) { Notify(); }
+        Assert.IsFalse(operation.IsCompleted);
+        response.SetResult(Response(responseKind));
+
+        if (load && terminal == ModelStatus.Incomplete && responseKind == 0)
+        {
+            InvalidOperationException error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+                () => operation.WaitAsync(Watchdog));
+            StringAssert.Contains(error.Message, "expected Loaded, received Incomplete");
+        }
+        else
+        {
+            await AssertResponseAsync(context, operation, responseKind);
+        }
+
+        await AssertSubsequentOperationAsync(context);
+    }
+
+    [TestMethod]
+    public async Task SleepingLoadRequiresPropertiesForCurrentResidency()
+    {
+        using OperationContext context = new(load: true);
+        context.Model.InitializeModelProperties(new ModelPropsDto { IsSleeping = true, TotalSlots = 7 });
+        context.Model.SetModelStatus(ModelStatus.Downloading);
+        context.Model.SetModelStatus(ModelStatus.Sleeping);
+
+        Task load = await context.StartAsync();
+        Assert.IsTrue(context.Model.IsSleeping);
+        Assert.IsFalse(context.Model.PropertiesInitialized);
+        Assert.AreEqual(7, context.Model.TotalSlots);
+        Assert.IsFalse(load.IsCompleted);
+        context.Model.InitializeModelProperties(new ModelPropsDto { IsSleeping = true, TotalSlots = 9 });
+        await load.WaitAsync(Watchdog);
+        Assert.AreEqual(9, context.Model.TotalSlots);
+    }
+
+    [TestMethod]
+    [DataRow(true, true)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(false, false)]
+    public async Task FirstAlternateTerminalResultSurvivesReadinessInvalidation(bool load, bool targetFirst)
+    {
+        using OperationContext context = new(load);
+        void Resident() => context.Model.InitializeModelProperties(new ModelPropsDto { IsSleeping = true });
+        void Stopped() => context.Model.SetModelStatus(ModelStatus.Incomplete);
+        context.Respond = _ =>
+        {
+            if (load == targetFirst) { Resident(); } else { Stopped(); }
+            context.Model.SetModelStatus(ModelStatus.Loading);
+            if (load == targetFirst) { Stopped(); } else { Resident(); }
+            return Task.FromResult(Response());
+        };
+
+        Task operation = await context.StartAsync();
+        if (targetFirst) { await operation.WaitAsync(Watchdog); }
+        else { await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => operation.WaitAsync(Watchdog)); }
+    }
+
+    [TestMethod]
+    [DataRow(ModelStatus.Loading)]
+    [DataRow(ModelStatus.Downloading)]
+    [DataRow(ModelStatus.Unloaded)]
+    [DataRow(ModelStatus.Incomplete)]
+    [DataRow(ModelStatus.Unknown)]
+    public void NonresidentStatusInvalidatesReadinessAndSleepingImmediately(ModelStatus status)
+    {
+        using OperationContext context = new(load: true);
+        context.Model.InitializeModelProperties(new ModelPropsDto { IsSleeping = true, ModelFtype = "known" });
+        Assert.IsTrue(context.Model.IsSleeping);
+        Assert.IsTrue(context.Model.PropertiesInitialized);
+        context.Model.SetModelStatus(status);
+        Assert.IsFalse(context.Model.IsSleeping);
+        Assert.IsFalse(context.Model.PropertiesInitialized);
+        Assert.AreEqual("known", context.Model.FType);
+    }
 
     [TestMethod]
     [DataRow(true)]

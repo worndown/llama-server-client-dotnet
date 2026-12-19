@@ -69,7 +69,7 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     /// <param name="cancellationToken">The token to monitor for cancellation events.</param>
     /// <returns>llama-server client instance.</returns>
     /// <remarks>
-    /// Initializes already-loaded model properties and establishes the event stream before returning.
+    /// Initializes loaded and sleeping model properties and establishes the event stream before returning.
     /// </remarks>
     /// <exception cref="InvalidOperationException">LLAMA_SERVER_ENDPOINT is missing or invalid, or the single-model server lists an invalid number of models.</exception>
     /// <exception cref="HttpRequestException">A request fails; unsuccessful HTTP responses retain their status code.</exception>
@@ -102,7 +102,7 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     /// <param name="cancellationToken">The token to monitor for cancellation events.</param>
     /// <returns>llama-server client instance.</returns>
     /// <remarks>
-    /// Initializes already-loaded model properties before returning. A supplied HTTP client remains owned by the caller.
+    /// Initializes loaded and sleeping model properties before returning. A supplied HTTP client remains owned by the caller.
     /// </remarks>
     /// <exception cref="ArgumentNullException">baseUri is null.</exception>
     /// <exception cref="ArgumentException">baseUri is not an absolute HTTP or HTTPS URI without user information.</exception>
@@ -189,7 +189,7 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
-    /// Discovers models, initializes loaded model properties, and establishes stream readiness before exposing the server.
+    /// Discovers models, initializes loaded and sleeping model properties, and establishes stream readiness before exposing the server.
     /// </summary>
     private async Task InitializeAsync(CancellationToken cancellationToken)
     {
@@ -197,10 +197,10 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
         await this.EnumerateModelsAsync(cancellationToken).ConfigureAwait(false);
         foreach (Model model in this.models.Values)
         {
-            if (model.Status == ModelStatus.Loaded)
+            if (model.Status is ModelStatus.Loaded or ModelStatus.Sleeping)
             {
                 ModelPropsDto props = await model.ReadModelPropsAsync(cancellationToken).ConfigureAwait(false);
-                model.UpdateModelProperties(props);
+                model.InitializeModelProperties(props);
             }
         }
 
