@@ -53,10 +53,12 @@ internal sealed record LoadingProgressDto
 internal sealed record LoadedDataDto : ModelEventDataDto
 {
     [JsonPropertyName("info")]
-    public required ModelInfoDto Info { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ModelInfoDto? Info { get; init; }
 
     [JsonPropertyName("memory")]
-    public required ModelMemoryDto Memory { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ModelMemoryDto? Memory { get; init; }
 }
 
 internal sealed record UnloadedDataDto : ModelEventDataDto

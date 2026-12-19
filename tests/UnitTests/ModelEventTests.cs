@@ -98,6 +98,8 @@ public sealed class ModelEventTests
                 Assert.AreEqual(0.5, loading.Progress.Value);
                 break;
             case LoadedDataDto loaded:
+                Assert.IsNotNull(loaded.Info);
+                Assert.IsNotNull(loaded.Memory);
                 Assert.AreEqual("test-model", loaded.Info.Id);
                 Assert.AreEqual("metadata-type", loaded.Info.Meta.FType);
                 Assert.AreEqual(4096, loaded.Memory.ContextSize);
@@ -106,6 +108,78 @@ public sealed class ModelEventTests
                 Assert.AreEqual(42, unloaded.ExitCode);
                 break;
         }
+    }
+
+    [TestMethod]
+    [DataRow(true, true, false)]
+    [DataRow(true, false, false)]
+    [DataRow(false, true, false)]
+    [DataRow(false, false, false)]
+    [DataRow(true, false, true)]
+    [DataRow(false, true, true)]
+    [DataRow(false, false, true)]
+    public void LoadedEventsAcceptOptionalMetadata(bool includeInfo, bool includeMemory, bool explicitNulls)
+    {
+        LoadedDataDto original = (LoadedDataDto)CreateLoadedEvent().Data;
+        Dictionary<string, object?> data = new() { ["status"] = "loaded" };
+        if (includeInfo || explicitNulls)
+        {
+            data["info"] = includeInfo ? original.Info : null;
+        }
+
+        if (includeMemory || explicitNulls)
+        {
+            data["memory"] = includeMemory ? original.Memory : null;
+        }
+
+        string json = JsonSerializer.Serialize(new { model = "test-model", @event = "model_status", data });
+        ModelEventDto? message = JsonSerializer.Deserialize<ModelEventDto>(json);
+
+        Assert.IsNotNull(message);
+        Assert.AreEqual("test-model", message.Model);
+        Assert.AreEqual("model_status", message.Event);
+        Assert.IsInstanceOfType<LoadedDataDto>(message.Data);
+        LoadedDataDto loaded = (LoadedDataDto)message.Data;
+        Assert.AreEqual("loaded", loaded.Status);
+        if (includeInfo)
+        {
+            Assert.IsNotNull(loaded.Info);
+            Assert.AreEqual("test-model", loaded.Info.Id);
+            Assert.AreEqual("metadata-type", loaded.Info.Meta.FType);
+        }
+        else
+        {
+            Assert.IsNull(loaded.Info);
+        }
+
+        if (includeMemory)
+        {
+            Assert.IsNotNull(loaded.Memory);
+            Assert.AreEqual(4096, loaded.Memory.ContextSize);
+        }
+        else
+        {
+            Assert.IsNull(loaded.Memory);
+        }
+
+        using JsonDocument serialized = JsonDocument.Parse(JsonSerializer.Serialize(message));
+        JsonElement serializedData = serialized.RootElement.GetProperty("data");
+        Assert.AreEqual(includeInfo, serializedData.TryGetProperty("info", out _));
+        Assert.AreEqual(includeMemory, serializedData.TryGetProperty("memory", out _));
+    }
+
+    [TestMethod]
+    [DataRow("info", "{}")]
+    [DataRow("info", "[]")]
+    [DataRow("memory", "{}")]
+    [DataRow("memory", "[]")]
+    [DataRow("memory", """{"n_ctx":"invalid","devices":[]}""")]
+    [DataRow("memory", """{"n_ctx":4096,"devices":[{}]}""")]
+    public void MalformedSuppliedLoadedMetadataIsRejected(string property, string payload)
+    {
+        string json = $$$"""{"model":"test-model","event":"model_status","data":{"status":"loaded","{{{property}}}":{{{payload}}}}}""";
+
+        Assert.ThrowsExactly<JsonException>(() => JsonSerializer.Deserialize<ModelEventDto>(json));
     }
 
     [TestMethod]
@@ -230,10 +304,14 @@ public sealed class ModelEventTests
     }
 
     [TestMethod]
-    [DataRow(false, false)]
-    [DataRow(false, true)]
-    [DataRow(true, true)]
-    public async Task LoadedSseEventWaitsForPropertiesBeforeCompletingLoad(bool initiallyLoaded, bool eventBeforeLoad)
+    [DataRow(false, false, true)]
+    [DataRow(false, true, true)]
+    [DataRow(true, true, true)]
+    [DataRow(false, false, false)]
+    [DataRow(false, true, false)]
+    [DataRow(true, true, false)]
+    public async Task LoadedSseEventWaitsForPropertiesBeforeCompletingLoad(
+        bool initiallyLoaded, bool eventBeforeLoad, bool includeMetadata)
     {
         using CancellationTokenSource watchdog = new(Watchdog);
         await using EventStream events = new();
@@ -263,6 +341,9 @@ public sealed class ModelEventTests
                     Assert.AreEqual(HttpMethod.Post, request.Method);
                     Interlocked.Increment(ref loadRequests);
                     return Task.FromResult(JsonResponse("{\"success\":true}"));
+                case "/models/unload":
+                    Assert.AreEqual(HttpMethod.Post, request.Method);
+                    return Task.FromResult(JsonResponse("{\"success\":true}"));
                 case "/props":
                     Assert.AreEqual("?model=test-model", request.RequestUri.Query);
                     propsRequested.SetResult();
@@ -277,10 +358,13 @@ public sealed class ModelEventTests
         Model model = server.Models.Single();
         Assert.AreEqual(initiallyLoaded ? ModelStatus.Loaded : ModelStatus.Unloaded, model.Status);
         await events.ReadStarted.Task.WaitAsync(Watchdog);
+        string loadedEvent = includeMetadata
+            ? JsonSerializer.Serialize(CreateLoadedEvent())
+            : """{"model":"test-model","event":"model_status","data":{"status":"loaded"}}""";
 
         if (eventBeforeLoad)
         {
-            events.Publish(CreateLoadedEvent());
+            events.Publish(loadedEvent);
             await propsRequested.Task.WaitAsync(Watchdog);
         }
 
@@ -293,15 +377,15 @@ public sealed class ModelEventTests
 
         if (!eventBeforeLoad)
         {
-            events.Publish(CreateLoadedEvent());
+            events.Publish(loadedEvent);
             await propsRequested.Task.WaitAsync(Watchdog);
         }
 
         Assert.AreEqual(1, Volatile.Read(ref loadRequests));
         Assert.AreEqual(ModelStatus.Loading, model.Status);
-        Assert.AreEqual(4096, model.ContextLength);
-        Assert.AreEqual(8192, model.MaxContextLength);
-        Assert.AreEqual("metadata-type", model.FType);
+        Assert.AreEqual(includeMetadata ? 4096 : 0, model.ContextLength);
+        Assert.AreEqual(includeMetadata ? 8192 : 0, model.MaxContextLength);
+        Assert.AreEqual(includeMetadata ? "metadata-type" : string.Empty, model.FType);
         Assert.IsNull(model.SamplingSettings);
         Assert.IsFalse(operation.IsCompleted);
 
@@ -327,6 +411,12 @@ public sealed class ModelEventTests
         Assert.AreEqual(ModelCapabilities.Tools, model.Capabilities);
         CollectionAssert.AreEqual(new[] { "low", "high" }, model.ReasoningEfforts.ToArray());
 
+        Task unload = model.UnloadAsync(watchdog.Token);
+        Assert.IsFalse(unload.IsCompleted);
+        events.Publish("""{"model":"test-model","event":"model_status","data":{"status":"unloaded","exit_code":0}}""");
+        await unload.WaitAsync(Watchdog);
+        Assert.AreEqual(ModelStatus.Unloaded, model.Status);
+
         events.Complete();
         await events.EndOfStreamReached.Task.WaitAsync(Watchdog);
     }
@@ -337,16 +427,74 @@ public sealed class ModelEventTests
         using RestClient client = new(new Uri("http://localhost/"), null);
         Model model = new ChatCompletionModel("test-model", client);
         model.SetModelStatus(ModelStatus.Loading);
+        LoadedDataDto data = (LoadedDataDto)CreateLoadedEvent().Data;
 
-        model.UpdateLoadedModel((LoadedDataDto)CreateLoadedEvent().Data);
+        model.UpdateLoadedModel(data);
 
         Assert.AreEqual(ModelStatus.Loading, model.Status);
-        Assert.AreEqual(4096, model.ContextLength);
-        Assert.AreEqual("metadata-type", model.FType);
+        Assert.IsNotNull(data.Info);
+        Assert.AreEqual(ModelModalities.Text, model.InputModalities);
+        Assert.AreEqual(ModelModalities.Text, model.OutputModalities);
+        AssertModelMetadata(model, data.Info.Meta);
     }
 
     [TestMethod]
-    public void InvalidLoadedStatusIsRejectedWithoutPublishingOrUpdatingMetadata()
+    [DataRow(true)]
+    [DataRow(false)]
+    public void LoadedEventWithoutInfoPreservesKnownMetadataWithoutPublishingStatus(bool includeMemory)
+    {
+        using RestClient client = new(new Uri("http://localhost/"), null);
+        Model model = new ChatCompletionModel("test-model", client);
+        LoadedDataDto data = (LoadedDataDto)CreateLoadedEvent().Data;
+        Assert.IsNotNull(data.Info);
+        model.SetModelInfo(new ModelDto
+        {
+            Id = "test-model",
+            Architecture = new ModelArchitectureDto
+            {
+                InputModalities = ["text", "image"],
+                OutputModalities = ["audio"]
+            },
+            Metadata = data.Info.Meta,
+            Status = new ModelStatusDto { Value = "loading" }
+        });
+
+        model.UpdateLoadedModel(data with { Info = null, Memory = includeMemory ? data.Memory : null });
+
+        Assert.AreEqual(ModelStatus.Loading, model.Status);
+        Assert.AreEqual(ModelModalities.Text | ModelModalities.Image, model.InputModalities);
+        Assert.AreEqual(ModelModalities.Audio, model.OutputModalities);
+        AssertModelMetadata(model, data.Info.Meta);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void LoadedEventWithoutInfoPreservesUninitializedDefaults(bool includeMemory)
+    {
+        using RestClient client = new(new Uri("http://localhost/"), null);
+        Model model = new ChatCompletionModel("test-model", client);
+        LoadedDataDto data = (LoadedDataDto)CreateLoadedEvent().Data;
+
+        model.UpdateLoadedModel(data with { Info = null, Memory = includeMemory ? data.Memory : null });
+
+        Assert.AreEqual(ModelStatus.Unknown, model.Status);
+        Assert.AreEqual(ModelModalities.Unknown, model.InputModalities);
+        Assert.AreEqual(ModelModalities.Unknown, model.OutputModalities);
+        Assert.AreEqual(0, model.MaxContextLength);
+        Assert.AreEqual(0, model.ContextLength);
+        Assert.AreEqual(0, model.EmbeddingDimensions);
+        Assert.AreEqual(0L, model.TotalParameters);
+        Assert.AreEqual(0L, model.Size);
+        Assert.AreEqual(0, model.VocabSize);
+        Assert.AreEqual(ModelVocabType.None, model.VocabType);
+        Assert.AreEqual(string.Empty, model.FType);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void InvalidLoadedStatusIsRejectedWithoutPublishingOrUpdatingMetadata(bool includeInfo)
     {
         using RestClient client = new(new Uri("http://localhost/"), null);
         Model model = new ChatCompletionModel("test-model", client);
@@ -354,11 +502,23 @@ public sealed class ModelEventTests
         LoadedDataDto data = (LoadedDataDto)CreateLoadedEvent().Data;
 
         InvalidOperationException error = Assert.ThrowsExactly<InvalidOperationException>(
-            () => model.UpdateLoadedModel(data with { Status = "unloaded" }));
+            () => model.UpdateLoadedModel(data with { Status = "unloaded", Info = includeInfo ? data.Info : null }));
 
         Assert.AreEqual("Unexpected status 'Unloaded', expected status is 'Loaded'.", error.Message);
         Assert.AreEqual(ModelStatus.Loading, model.Status);
         Assert.AreEqual(0, model.ContextLength);
+    }
+
+    private static void AssertModelMetadata(Model model, ModelMetadataDto expected)
+    {
+        Assert.AreEqual(expected.MaxContextSize, model.MaxContextLength);
+        Assert.AreEqual(expected.ContextSize, model.ContextLength);
+        Assert.AreEqual(expected.EmbeddingDimensions, model.EmbeddingDimensions);
+        Assert.AreEqual(expected.TotalParameters, model.TotalParameters);
+        Assert.AreEqual(expected.Size, model.Size);
+        Assert.AreEqual(expected.VocabSize, model.VocabSize);
+        Assert.AreEqual((ModelVocabType)expected.VocabType, model.VocabType);
+        Assert.AreEqual(expected.FType, model.FType);
     }
 
     private static HttpResponseMessage JsonResponse(string json)

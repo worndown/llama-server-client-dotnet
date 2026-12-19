@@ -236,9 +236,12 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
             throw new InvalidOperationException($"Unexpected status '{status}', expected status is 'Loaded'.");
         }
 
-        this.InputModalities = ConvertModalities(data.Info.Architecture.InputModalities);
-        this.OutputModalities = ConvertModalities(data.Info.Architecture.OutputModalities);
-        this.UpdateModelMetadata(data.Info.Meta);
+        if (data.Info is { } info)
+        {
+            this.InputModalities = ConvertModalities(info.Architecture.InputModalities);
+            this.OutputModalities = ConvertModalities(info.Architecture.OutputModalities);
+            this.UpdateModelMetadata(info.Meta);
+        }
     }
 
     /// <summary>
