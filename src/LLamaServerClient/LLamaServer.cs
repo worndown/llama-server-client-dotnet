@@ -5,9 +5,6 @@ using LLamaServerClient.DTO;
 
 namespace LLamaServerClient;
 
-/// <summary>
-/// Represents llama-server endpoint
-/// </summary>
 public partial class LLamaServer : IDisposable, IAsyncDisposable
 {
     private readonly RestClient client;
@@ -270,6 +267,7 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
 
             completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             this.shutdownTask = completion.Task;
+
             // CancelAsync marks the token canceled immediately, without running callbacks here.
             cancellation = this.cts.CancelAsync();
         }
@@ -286,6 +284,7 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
                 completion.SetException(error);
             }
         });
+
         return completion.Task;
     }
 
