@@ -184,7 +184,7 @@ public sealed partial class SseRecoveryTests
         Task operation = load ? model.LoadAsync() : model.UnloadAsync();
         context.Streams[0].Complete(transportFailure ? new IOException("transport failed") : null);
         await AdvanceRetryAsync(context, 0);
-        await UntilAsync(() => context.ModelRequests == 2);
+        await UntilAsync(() => context.ModelRequests == 3);
         Assert.AreSame(model, server.Models[0]);
         Assert.AreEqual(1, context.OperationRequests);
         if (load)
@@ -272,7 +272,7 @@ public sealed partial class SseRecoveryTests
         {
             context.Streams[retry].Complete();
             await AdvanceRetryAsync(context, retry);
-            await UntilAsync(() => context.ModelRequests == retry + 2 && context.Clock.ActiveTimers == 0);
+            await UntilAsync(() => context.ModelRequests == retry + 3 && context.Clock.ActiveTimers == 0);
         }
 
         context.Clock.Advance(TimeSpan.FromSeconds(30));
@@ -292,7 +292,7 @@ public sealed partial class SseRecoveryTests
         using LLamaServer server = await context.ConnectAsync();
         context.Streams[0].Complete();
         await AdvanceRetryAsync(context, 0);
-        await UntilAsync(() => context.ModelRequests == 2 && context.Clock.ActiveTimers == 0);
+        await UntilAsync(() => context.ModelRequests == 3 && context.Clock.ActiveTimers == 0);
         context.Streams[1].Lifecycle("alpha", "loaded");
         await UntilAsync(() => context.PropertyRequests == 1);
         context.Clock.Advance(TimeSpan.FromSeconds(29));
@@ -318,7 +318,7 @@ public sealed partial class SseRecoveryTests
         await UntilAsync(() => context.OpenCount == 2 && context.Clock.NextDelay == TimeSpan.FromSeconds(10));
         context.Clock.Advance(TimeSpan.FromSeconds(7));
         reopen.SetResult(StreamResponse(context.NewStream()));
-        await UntilAsync(() => context.ModelRequests == 2);
+        await UntilAsync(() => context.ModelRequests == 3);
         Assert.AreEqual(TimeSpan.FromSeconds(3), context.Clock.NextDelay);
         context.Clock.Advance(TimeSpan.FromSeconds(3));
         await UntilAsync(() => context.Clock.NextDelay == context.Timing.RetryDelays[1]);
@@ -339,7 +339,7 @@ public sealed partial class SseRecoveryTests
         context.Streams[0].Complete();
         await AdvanceRetryAsync(context, 0);
         await AdvanceRetryAsync(context, 1);
-        await UntilAsync(() => context.OpenCount == 3 && context.ModelRequests == 2);
+        await UntilAsync(() => context.OpenCount == 3 && context.ModelRequests == 3);
         Assert.IsFalse(server.EventProcessingTask.IsCompleted);
     }
 
@@ -467,16 +467,16 @@ public sealed partial class SseRecoveryTests
         Task unload = server.Models[0].UnloadAsync();
         ControlledEventStream stream = context.Streams[0];
         stream.Publish("{");
-        await UntilAsync(() => context.ModelRequests == 2);
+        await UntilAsync(() => context.ModelRequests == 3);
         stream.Publish("null");
         stream.Publish("{\"event\":42}");
         stream.Lifecycle("unfamiliar", "loaded");
         stream.Lifecycle("alpha", "unloaded");
         await unload.WaitAsync(Watchdog);
         Assert.AreEqual(initialPropertyRequests, context.PropertyRequests);
-        Assert.AreEqual(2, context.ModelRequests);
+        Assert.AreEqual(3, context.ModelRequests);
         snapshot.SetResult(Models("loading"));
-        await UntilAsync(() => context.ModelRequests == 3);
+        await UntilAsync(() => context.ModelRequests == 4);
         Assert.IsFalse(server.EventProcessingTask.IsCompleted);
     }
 
@@ -597,7 +597,7 @@ public sealed partial class SseRecoveryTests
         using LLamaServer server = await context.ConnectAsync();
         context.Streams[0].Complete();
         await AdvanceRetryAsync(context, 0);
-        await UntilAsync(() => context.ModelRequests == 2);
+        await UntilAsync(() => context.ModelRequests == 3);
         Task load = server.Models[0].LoadAsync();
         context.Streams[1].Lifecycle("alpha", "loaded");
         await load.WaitAsync(Watchdog);
@@ -608,7 +608,7 @@ public sealed partial class SseRecoveryTests
     }
 
     [TestMethod]
-    public async Task MissingKnownModelFailsItsPendingOperationAndPreservesRegistry()
+    public async Task MissingKnownModelFailsItsPendingOperationAndRemovesItFromRegistry()
     {
         using Context context = new();
         context.Snapshot = _ => Task.FromResult(new ModelsResponseDto());
@@ -619,8 +619,9 @@ public sealed partial class SseRecoveryTests
         await AdvanceRetryAsync(context, 0);
         InvalidOperationException failure = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => load.WaitAsync(Watchdog));
         StringAssert.Contains(failure.Message, "no longer listed");
-        Assert.AreSame(model, server.Models[0]);
-        Assert.AreEqual(2, server.Models.Count);
+        Assert.AreEqual(ModelStatus.Unknown, model.Status);
+        Assert.AreEqual(0, server.Models.Count);
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => model.LoadAsync());
         Assert.IsNull(server.EventFailure);
     }
 
@@ -730,10 +731,12 @@ public sealed partial class SseRecoveryTests
                 switch (request.RequestUri!.AbsolutePath)
                 {
                     case "/props" when request.RequestUri.Query.Length == 0:
-                        return JsonResponse("{\"role\":\"router\"}");
+                        return JsonResponse(this.RouterMode ? "{\"role\":\"router\"}" : "{}");
                     case "/models":
                         int index = Interlocked.Increment(ref this.modelRequests);
-                        return JsonResponse(JsonSerializer.Serialize(index == 1 ? this.Initial : await this.Snapshot(token)));
+                        return JsonResponse(JsonSerializer.Serialize(index == 1 ? this.Initial :
+                            index == 2 ? await (this.InitialSnapshot?.Invoke(token) ?? Task.FromResult(this.Initial)) :
+                            await this.Snapshot(token)));
                     case "/models/sse":
                         return await this.Open(Interlocked.Increment(ref this.openCount), token);
                     case "/props":
@@ -754,6 +757,9 @@ public sealed partial class SseRecoveryTests
         public SseTiming Timing { get; }
         public HttpClient HttpClient { get; }
         public ModelsResponseDto Initial { get; set; } = Models();
+        public bool RouterMode { get; set; } = true;
+        public Func<CancellationToken, Task<ModelsResponseDto>>? InitialSnapshot { get; set; }
+        public bool WaitForInitialReconciliation { get; set; } = true;
         public Func<CancellationToken, Task<ModelsResponseDto>> Snapshot { get; set; } = _ => Task.FromResult(Models());
         public Func<int, CancellationToken, Task<HttpResponseMessage>> Open { get; set; }
         public Func<string, CancellationToken, Task<HttpResponseMessage>> Properties { get; set; } = (_, _) => Task.FromResult(JsonResponse("{}"));
@@ -772,8 +778,16 @@ public sealed partial class SseRecoveryTests
             return stream;
         }
 
-        public Task<LLamaServer> ConnectAsync(CancellationToken token = default)
-            => LLamaServer.ConnectAsync(new Uri("http://localhost/"), this.HttpClient, this.Timing, token).WaitAsync(Watchdog);
+        public async Task<LLamaServer> ConnectAsync(CancellationToken token = default)
+        {
+            LLamaServer server = await LLamaServer.ConnectAsync(new Uri("http://localhost/"), this.HttpClient, this.Timing, token).WaitAsync(Watchdog);
+            if (this.WaitForInitialReconciliation)
+            {
+                await UntilAsync(() => this.ModelRequests >= 2 && this.Clock.ActiveTimers == 0);
+            }
+
+            return server;
+        }
         public void Dispose() => this.HttpClient.Dispose();
     }
 

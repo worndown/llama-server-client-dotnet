@@ -35,7 +35,7 @@ public sealed partial class SseRecoveryTests
         {
             await AdvanceRetryAsync(context, retry);
             await UntilAsync(() => context.OpenCount == retry + 2 &&
-                (!reconciliation || context.ModelRequests == retry + 2));
+                (!reconciliation || context.ModelRequests == retry + 3));
             if (!nativeTimeout)
             {
                 await UntilAsync(() => context.Clock.NextDelay == context.Timing.AttemptTimeout);

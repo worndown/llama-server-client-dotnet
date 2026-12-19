@@ -5,7 +5,7 @@ using LLamaServerClient.DTO;
 namespace LLamaServerClient;
 
 /// <summary>
-/// Converts supported model lifecycle events and skips other event types.
+/// Converts supported lifecycle, registry, and discovery events and skips other types.
 /// </summary>
 internal sealed class ModelEventJsonConverter : JsonConverter<ModelEventDto>
 {
@@ -15,12 +15,12 @@ internal sealed class ModelEventJsonConverter : JsonConverter<ModelEventDto>
     public override bool HandleNull => true;
 
     /// <summary>
-    /// Reads a lifecycle event and selects its payload type by status.
+    /// Reads registry and discovery events, or selects a lifecycle payload type by status.
     /// </summary>
     /// <param name="reader">The reader.</param>
     /// <param name="typeToConvert">The type to convert.</param>
     /// <param name="options">An object that specifies serialization options to use.</param>
-    /// <returns>The converted lifecycle event, or null for an unsupported event.</returns>
+    /// <returns>The converted supported event, or null for an unsupported event.</returns>
     public override ModelEventDto? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
         using JsonDocument document = JsonDocument.ParseValue(ref reader);
@@ -32,6 +32,16 @@ internal sealed class ModelEventJsonConverter : JsonConverter<ModelEventDto>
         }
 
         string eventType = ReadRequiredString(root, "event");
+        if (eventType is "models_reload" or "download_finished" or "download_failed")
+        {
+            return new ModelEventDto { Event = eventType };
+        }
+
+        if (eventType == "model_remove")
+        {
+            return new ModelEventDto { Event = eventType, Model = ReadModel(root) };
+        }
+
         // llama-server uses model_status for router transitions and status_change
         // for child-process progress and completion notifications.
         if (eventType is not ("model_status" or "status_change"))
@@ -39,7 +49,7 @@ internal sealed class ModelEventJsonConverter : JsonConverter<ModelEventDto>
             return null;
         }
 
-        string model = ReadRequiredString(root, "model");
+        string model = ReadModel(root);
         if (!root.TryGetProperty("data", out JsonElement data) || data.ValueKind != JsonValueKind.Object)
         {
             throw new JsonException("'data' must be a JSON object.");
@@ -68,7 +78,7 @@ internal sealed class ModelEventJsonConverter : JsonConverter<ModelEventDto>
     }
 
     /// <summary>
-    /// Writes a lifecycle event with all concrete payload properties.
+    /// Writes an event, including concrete lifecycle payload properties when present.
     /// </summary>
     /// <param name="writer">The writer to write to.</param>
     /// <param name="value">The value to convert to JSON.</param>
@@ -81,7 +91,7 @@ internal sealed class ModelEventJsonConverter : JsonConverter<ModelEventDto>
             return;
         }
 
-        if (value.Data is null)
+        if (value.Data is null && value.Event is ("model_status" or "status_change"))
         {
             throw new JsonException("'data' cannot be null.");
         }
@@ -89,11 +99,24 @@ internal sealed class ModelEventJsonConverter : JsonConverter<ModelEventDto>
         writer.WriteStartObject();
         writer.WriteString("model", value.Model);
         writer.WriteString("event", value.Event);
-        writer.WritePropertyName("data");
-
-        // Use the concrete type so derived payload properties are included.
-        JsonSerializer.Serialize(writer, value.Data, value.Data.GetType(), options);
+        if (value.Data is { } data)
+        {
+            writer.WritePropertyName("data");
+            // Use the concrete type so derived payload properties are included.
+            JsonSerializer.Serialize(writer, data, data.GetType(), options);
+        }
         writer.WriteEndObject();
+    }
+
+    /// <summary>
+    /// Reads a nonempty model identity for events targeting a registry entry.
+    /// </summary>
+    private static string ReadModel(JsonElement root)
+    {
+        string model = ReadRequiredString(root, "model");
+        return string.IsNullOrWhiteSpace(model)
+            ? throw new JsonException("'model' must be a nonempty model identity.")
+            : model;
     }
 
     /// <summary>

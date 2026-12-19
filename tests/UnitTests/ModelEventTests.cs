@@ -18,9 +18,6 @@ public sealed class ModelEventTests
         """{"model":"test-model","event":"download_progress","data":{"https://example/model.gguf":{"done":195963406,"total":219307424}}}""",
         """{"model":"test-model","event":"model_memory","data":{"status":"measured","min":{},"max":{},"effective":null}}""",
         """{"model":"test-model","event":"model_memory","data":{"status":"loaded"}}""",
-        """{"model":"test-model","event":"model_remove"}""",
-        """{"model":"*","event":"models_reload"}""",
-        """{"event":"models_reload","data":null}""",
         """{"event":"future_event"}""",
         """{"model":"not-listed","event":"future_event","data":{"status":"unloaded","exit_code":0}}""",
         """{"model":42,"event":"future_event","data":"opaque"}""",
@@ -35,6 +32,34 @@ public sealed class ModelEventTests
     public void UnsupportedEventsAreIgnored(string json)
     {
         Assert.IsNull(JsonSerializer.Deserialize<ModelEventDto>(json));
+    }
+
+    [TestMethod]
+    [DataRow("""{"event":"models_reload"}""", "models_reload", "")]
+    [DataRow("""{"event":"models_reload","model":"*","data":null}""", "models_reload", "")]
+    [DataRow("""{"event":"model_remove","model":"test-model"}""", "model_remove", "test-model")]
+    [DataRow("""{"event":"download_finished"}""", "download_finished", "")]
+    [DataRow("""{"event":"download_failed","model":"test-model","data":{"error":"failed"}}""", "download_failed", "")]
+    public void RegistryAndDiscoveryEventsDoNotRequireLifecycleData(string json, string eventType, string model)
+    {
+        ModelEventDto? message = JsonSerializer.Deserialize<ModelEventDto>(json);
+        Assert.IsNotNull(message);
+        Assert.AreEqual(eventType, message.Event);
+        Assert.AreEqual(model, message.Model);
+        Assert.IsNull(message.Data);
+        ModelEventDto? roundTrip = JsonSerializer.Deserialize<ModelEventDto>(JsonSerializer.Serialize(message));
+        Assert.AreEqual(message, roundTrip);
+    }
+
+    [TestMethod]
+    [DataRow("""{"event":"model_remove"}""")]
+    [DataRow("""{"event":"model_remove","model":null}""")]
+    [DataRow("""{"event":"model_remove","model":42}""")]
+    [DataRow("""{"event":"model_remove","model":" "}""")]
+    [DataRow("""{"event":"model_status","model":"","data":{"status":"loaded"}}""")]
+    public void TargetedEventsRequireNonemptyModelIds(string json)
+    {
+        Assert.ThrowsExactly<JsonException>(() => JsonSerializer.Deserialize<ModelEventDto>(json));
     }
 
     [TestMethod]
@@ -107,6 +132,8 @@ public sealed class ModelEventTests
         Assert.IsNotNull(message);
         Assert.AreEqual("test-model", message.Model);
         Assert.AreEqual("model_status", message.Event);
+        Assert.IsNotNull(message.Data);
+        Assert.IsNotNull(original.Data);
         Assert.AreEqual(status, message.Data.Status);
         Assert.AreEqual(original.Data.GetType(), message.Data.GetType());
         switch (message.Data)
@@ -140,7 +167,7 @@ public sealed class ModelEventTests
     [DataRow(false, false, true)]
     public void LoadedEventsAcceptOptionalMetadata(bool includeInfo, bool includeMemory, bool explicitNulls)
     {
-        LoadedDataDto original = (LoadedDataDto)CreateLoadedEvent().Data;
+        LoadedDataDto original = (LoadedDataDto)CreateLoadedEvent().Data!;
         Dictionary<string, object?> data = new() { ["status"] = "loaded" };
         if (includeInfo || explicitNulls)
         {
@@ -457,7 +484,7 @@ public sealed class ModelEventTests
         using RestClient client = new(new Uri("http://localhost/"), null);
         Model model = new ChatCompletionModel("test-model", client);
         model.SetModelStatus(ModelStatus.Loading);
-        LoadedDataDto data = (LoadedDataDto)CreateLoadedEvent().Data;
+        LoadedDataDto data = (LoadedDataDto)CreateLoadedEvent().Data!;
 
         model.UpdateLoadedModel(data);
 
@@ -475,7 +502,7 @@ public sealed class ModelEventTests
     {
         using RestClient client = new(new Uri("http://localhost/"), null);
         Model model = new ChatCompletionModel("test-model", client);
-        LoadedDataDto data = (LoadedDataDto)CreateLoadedEvent().Data;
+        LoadedDataDto data = (LoadedDataDto)CreateLoadedEvent().Data!;
         Assert.IsNotNull(data.Info);
         model.SetModelInfo(new ModelDto
         {
@@ -504,7 +531,7 @@ public sealed class ModelEventTests
     {
         using RestClient client = new(new Uri("http://localhost/"), null);
         Model model = new ChatCompletionModel("test-model", client);
-        LoadedDataDto data = (LoadedDataDto)CreateLoadedEvent().Data;
+        LoadedDataDto data = (LoadedDataDto)CreateLoadedEvent().Data!;
 
         model.UpdateLoadedModel(data with { Info = null, Memory = includeMemory ? data.Memory : null });
 
@@ -529,7 +556,7 @@ public sealed class ModelEventTests
         using RestClient client = new(new Uri("http://localhost/"), null);
         Model model = new ChatCompletionModel("test-model", client);
         model.SetModelStatus(ModelStatus.Loading);
-        LoadedDataDto data = (LoadedDataDto)CreateLoadedEvent().Data;
+        LoadedDataDto data = (LoadedDataDto)CreateLoadedEvent().Data!;
 
         InvalidOperationException error = Assert.ThrowsExactly<InvalidOperationException>(
             () => model.UpdateLoadedModel(data with { Status = "unloaded", Info = includeInfo ? data.Info : null }));

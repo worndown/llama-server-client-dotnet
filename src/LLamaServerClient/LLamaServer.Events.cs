@@ -10,7 +10,9 @@ namespace LLamaServerClient;
 
 public partial class LLamaServer
 {
-    private readonly Dictionary<Model, ModelLifecycle> lifecycle = new();
+    private readonly Dictionary<Model, ModelLifecycle> lifecycle = new(ReferenceEqualityComparer.Instance);
+    private long registryRevision;
+    private long lifecycleSequence;
     private SseTiming timing = new();
     private ExceptionDispatchInfo? eventFailure;
     
@@ -157,7 +159,7 @@ public partial class LLamaServer
         using CancellationTokenSource session = CancellationTokenSource.CreateLinkedTokenSource(token);
         
         List<RefreshWork> refreshes = [];
-        Reconciliation? snapshot = reconcile ? this.StartReconciliation(session.Token, deadline.Token) : null;
+        Dictionary<string, BufferedLifecycle> unknownEvents = new(StringComparer.Ordinal);
         Channel<SseItem<string>> events = Channel.CreateUnbounded<SseItem<string>>(
             new UnboundedChannelOptions
             {
@@ -165,6 +167,8 @@ public partial class LLamaServer
                 SingleWriter = true
             });
         Task reader = ReadEventsAsync(connection, events.Writer, session.Token);
+        // Subscribe before requesting a snapshot to close the initial enumeration gap.
+        Reconciliation? snapshot = this.StartReconciliation(session.Token, reconcile ? deadline.Token : null, initialSubscription: !reconcile);
         Task<bool> available = events.Reader.WaitToReadAsync(session.Token).AsTask();
         bool reconciliationRequested = false;
         if (!reconcile)
@@ -192,9 +196,49 @@ public partial class LLamaServer
                         continue;
                     }
 
-                    if (message is not null && this.models.TryGetValue(message.Model, out Model? model))
+                    if (message is null)
                     {
-                        this.ApplyLifecycle(model, message.Data, refreshes, session.Token);
+                        continue;
+                    }
+
+                    switch (message.Event)
+                    {
+                        case "models_reload":
+                            this.registryRevision++;
+                            reconciliationRequested = true;
+                            break;
+                        case "model_remove":
+                            this.registryRevision++;
+                            unknownEvents.Remove(message.Model);
+                            if (this.models.TryGetValue(message.Model, out Model? removed))
+                            {
+                                this.RemoveModel(message.Model, removed, refreshes);
+                                this.PublishModelsChanged([], [removed]);
+                            }
+
+                            // Only in-flight snapshots need replacement after an explicit removal.
+                            reconciliationRequested |= snapshot is not null;
+                            break;
+                        case "download_finished":
+                        case "download_failed":
+                            reconciliationRequested = true;
+                            break;
+                        default:
+                            if (message.Data is { } data)
+                            {
+                                long sequence = ++this.lifecycleSequence;
+                                if (this.models.TryGetValue(message.Model, out Model? model))
+                                {
+                                    this.ApplyLifecycle(model, data, refreshes, session.Token);
+                                }
+                                else
+                                {
+                                    unknownEvents[message.Model] = new BufferedLifecycle(sequence, data);
+                                    reconciliationRequested = true;
+                                }
+                            }
+
+                            break;
                     }
                 }
 
@@ -207,10 +251,11 @@ public partial class LLamaServer
                 if (snapshot is { Task.IsCompleted: true })
                 {
                     ModelsResponseDto result = await snapshot.Task.ConfigureAwait(false);
-                    this.ApplySnapshot(snapshot, result, refreshes, session.Token);
+                    bool current = this.ApplySnapshot(snapshot, result, refreshes, unknownEvents, session.Token);
+                    reconciliationRequested |= !current;
                     snapshot.Dispose();
                     snapshot = null;
-                    if (reconcile)
+                    if (reconcile && current)
                     {
                         reconcile = false;
                         deadline.CancelAfter(Timeout.InfiniteTimeSpan);
@@ -232,7 +277,7 @@ public partial class LLamaServer
                 if (reconciliationRequested && snapshot is null)
                 {
                     reconciliationRequested = false;
-                    snapshot = this.StartReconciliation(session.Token);
+                    snapshot = this.StartReconciliation(session.Token, reconcile ? deadline.Token : null);
                 }
 
                 if (available.IsCompleted)
@@ -390,7 +435,7 @@ public partial class LLamaServer
         try
         {
             ModelPropsDto props = await work.Task.ConfigureAwait(false);
-            if (this.lifecycle[work.Model].Generation == work.Generation)
+            if (this.IsCurrentRefresh(work))
             {
                 work.Model.UpdateModelProperties(props);
                 work.Model.SetModelStatus(ModelStatus.Loaded);
@@ -398,7 +443,7 @@ public partial class LLamaServer
         }
         catch (Exception error)
         {
-            if (this.lifecycle[work.Model].Generation != work.Generation)
+            if (!this.IsCurrentRefresh(work))
             {
                 return;
             }
@@ -412,16 +457,32 @@ public partial class LLamaServer
     }
 
     /// <summary>
+    /// Rejects refresh results for removed instances or superseded lifecycle generations.
+    /// </summary>
+    private bool IsCurrentRefresh(RefreshWork work) =>
+        this.lifecycle.TryGetValue(work.Model, out ModelLifecycle? state) && state.Generation == work.Generation &&
+        this.models.Values.Any(model => ReferenceEquals(model, work.Model));
+
+    /// <summary>
     /// Reads a model snapshot with captured generations and a recovery deadline.
     /// </summary>
-    private Reconciliation StartReconciliation(CancellationToken token, CancellationToken? attemptDeadline = null)
+    private Reconciliation StartReconciliation(CancellationToken token, CancellationToken? attemptDeadline = null,
+        bool initialSubscription = false)
     {
         CancellationTokenSource timeout = new(this.timing.AttemptTimeout, this.timing.TimeProvider);
         CancellationTokenSource cancellation = CancellationTokenSource.CreateLinkedTokenSource(
             token, attemptDeadline ?? timeout.Token);
-        Dictionary<Model, long> generations = this.lifecycle.ToDictionary(pair => pair.Key, pair => pair.Value.Generation);
+        Dictionary<Model, long> generations = new(ReferenceEqualityComparer.Instance);
+        foreach ((Model model, ModelLifecycle state) in this.lifecycle)
+        {
+            generations.Add(model, state.Generation);
+        }
+
         return new Reconciliation(
             generations,
+            this.registryRevision,
+            this.lifecycleSequence,
+            initialSubscription,
             timeout,
             cancellation,
             WithDeadlineAsync(
@@ -432,41 +493,171 @@ public partial class LLamaServer
     }
 
     /// <summary>
-    /// Reconciles known models whose generations have not changed since the snapshot began.
+    /// Commits validated membership and reconciles models without overwriting newer events.
     /// </summary>
-    private void ApplySnapshot(
+    private bool ApplySnapshot(
         Reconciliation snapshot,
         ModelsResponseDto result,
         List<RefreshWork> refreshes,
+        Dictionary<string, BufferedLifecycle> unknownEvents,
         CancellationToken token)
     {
-        Dictionary<string, ModelDto> listed = ResponseValidation.ValidateModels(result);
-        foreach ((string id, Model model) in this.models)
+        Dictionary<string, ModelDto> listed = this.ValidateModelSnapshot(result);
+        if (snapshot.RegistryRevision != this.registryRevision)
         {
-            if (this.lifecycle[model].Generation != snapshot.Generations[model])
+            return false;
+        }
+
+        bool current = true;
+        List<Model> added = [];
+        List<Model> removed = [];
+        foreach ((string id, Model model) in this.models.ToArray())
+        {
+            bool newerLifecycle = !snapshot.Generations.TryGetValue(model, out long generation) ||
+                                  this.lifecycle[model].Generation != generation;
+            if (!listed.ContainsKey(id))
+            {
+                if (newerLifecycle)
+                {
+                    // A fresh snapshot must confirm absence after the newer lifecycle event.
+                    current = false;
+                    continue;
+                }
+
+                this.RemoveModel(id, model, refreshes);
+                removed.Add(model);
+                continue;
+            }
+
+            if (!newerLifecycle)
+            {
+                this.ApplyListedModel(model, listed[id], refreshes, token, snapshot.InitialSubscription);
+            }
+        }
+
+        foreach ((string id, ModelDto dto) in listed)
+        {
+            if (this.models.ContainsKey(id))
             {
                 continue;
             }
 
-            this.AdvanceLifecycle(model, refreshes);
-            if (!listed.TryGetValue(id, out ModelDto? dto))
-            {
-                model.SetModelStatus(ModelStatus.Unknown);
-                model.FailPendingOperation(new InvalidOperationException($"Model '{model.Id}' is no longer listed by the server."));
-                continue;
-            }
-
-            ModelStatus status = Model.ConvertStatus(dto.Status.Value);
-            if (status == ModelStatus.Loaded)
+            Model model = this.CreateModel(dto);
+            this.models.Add(id, model);
+            this.lifecycle.Add(model, new ModelLifecycle());
+            // Loaded is published only after the existing property refresh succeeds.
+            if (model.Status == ModelStatus.Loaded)
             {
                 model.SetModelStatus(ModelStatus.Loading);
-                model.UpdateModelInfo(dto);
-                this.StartRefresh(model, refreshes, token);
+            }
+
+            if (unknownEvents.TryGetValue(id, out BufferedLifecycle? buffered) &&
+                buffered.Sequence > snapshot.LifecycleSequence)
+            {
+                this.ApplyLifecycle(model, buffered.Data, refreshes, token);
             }
             else
             {
-                model.UpdateModelInfo(dto);
-                model.SetModelStatus(status);
+                this.ApplyListedModel(model, dto, refreshes, token);
+            }
+
+            added.Add(model);
+        }
+
+        // Events predating this request are covered by its snapshot, including absent IDs.
+        foreach ((string id, BufferedLifecycle buffered) in unknownEvents.ToArray())
+        {
+            if (this.models.ContainsKey(id) || buffered.Sequence <= snapshot.LifecycleSequence)
+            {
+                unknownEvents.Remove(id);
+            }
+        }
+
+        this.PublishModelsChanged(added, removed);
+        return current;
+    }
+
+    /// <summary>
+    /// Applies listed metadata and refreshes properties before transitioning to Loaded.
+    /// </summary>
+    private void ApplyListedModel(Model model, ModelDto dto, List<RefreshWork> refreshes, CancellationToken token,
+        bool initialSubscription = false)
+    {
+        this.AdvanceLifecycle(model, refreshes);
+        ModelStatus status = Model.ConvertStatus(dto.Status.Value);
+        bool alreadyLoaded = model.Status == ModelStatus.Loaded;
+        model.UpdateModelInfo(dto);
+        // Properties already initialized during connection need no duplicate startup refresh.
+        // Later snapshots refresh retained loaded models as well as newly loaded models.
+        if (status == ModelStatus.Loaded && !(initialSubscription && alreadyLoaded))
+        {
+            model.SetModelStatus(ModelStatus.Loading);
+            this.StartRefresh(model, refreshes, token);
+        }
+        else if (model.Status != status)
+        {
+            // Unchanged status must not signal an operation started after enumeration.
+            model.SetModelStatus(status);
+        }
+    }
+
+    /// <summary>
+    /// Validates the complete registry snapshot and preserves single-model count requirements.
+    /// </summary>
+    private Dictionary<string, ModelDto> ValidateModelSnapshot(ModelsResponseDto result)
+    {
+        Dictionary<string, ModelDto> listed = ResponseValidation.ValidateModels(result);
+        if (!this.RouterMode && listed.Count != 1)
+        {
+            throw new InvalidOperationException($"Single-model server must list exactly 1 model; actual count: {listed.Count}.");
+        }
+
+        return listed;
+    }
+
+    /// <summary>
+    /// Permanently invalidates a removed instance and cancels its pending property work.
+    /// </summary>
+    private void RemoveModel(string id, Model model, List<RefreshWork> refreshes)
+    {
+        this.AdvanceLifecycle(model, refreshes);
+        this.models.Remove(id);
+        this.lifecycle.Remove(model);
+        model.SetModelStatus(ModelStatus.Unknown);
+        model.FailOperations(new InvalidOperationException($"Model '{model.Id}' is no longer listed by the server."));
+    }
+
+    /// <summary>
+    /// Atomically publishes read-only membership for concurrent readers and shutdown.
+    /// </summary>
+    private void PublishModels() => Volatile.Write(ref this.modelSnapshot, Array.AsReadOnly(this.models.Values.ToArray()));
+
+    /// <summary>
+    /// Publishes committed membership before invoking subscribers outside locks.
+    /// </summary>
+    private void PublishModelsChanged(IReadOnlyList<Model> added, IReadOnlyList<Model> removed)
+    {
+        if (added.Count == 0 && removed.Count == 0)
+        {
+            return;
+        }
+
+        this.PublishModels();
+        ModelsChangedEventArgs args = new(added, removed);
+        if (this.ModelsChanged is not { } handlers)
+        {
+            return;
+        }
+
+        foreach (EventHandler<ModelsChangedEventArgs> handler in handlers.GetInvocationList())
+        {
+            try
+            {
+                handler(this, args);
+            }
+            catch (Exception error)
+            {
+                Trace.TraceError("ModelsChanged subscriber failed: {0}", error);
             }
         }
     }
@@ -517,6 +708,11 @@ public partial class LLamaServer
     }
 
     /// <summary>
+    /// Holds the latest lifecycle event for an undiscovered ID and its arrival sequence.
+    /// </summary>
+    private sealed record BufferedLifecycle(long Sequence, ModelEventDataDto Data);
+
+    /// <summary>
     /// Owns a property refresh and its cancellation sources for one model generation.
     /// </summary>
     /// <param name="Model">The model being refreshed.</param>
@@ -541,10 +737,14 @@ public partial class LLamaServer
     /// Owns a model snapshot request, captured generations, and cancellation sources.
     /// </summary>
     /// <param name="Generations">The model generations when reconciliation started.</param>
+    /// <param name="RegistryRevision">The registry event revision when the request started.</param>
+    /// <param name="LifecycleSequence">The last lifecycle event sequence when the request started.</param>
+    /// <param name="InitialSubscription">Whether this request closes the initial subscription gap.</param>
     /// <param name="Timeout">The reconciliation deadline source.</param>
     /// <param name="Cancellation">The linked request cancellation source.</param>
     /// <param name="Task">The pending model list response.</param>
-    private sealed record Reconciliation(Dictionary<Model, long> Generations, CancellationTokenSource Timeout,
+    private sealed record Reconciliation(Dictionary<Model, long> Generations, long RegistryRevision, long LifecycleSequence,
+        bool InitialSubscription, CancellationTokenSource Timeout,
         CancellationTokenSource Cancellation, Task<ModelsResponseDto> Task) : IDisposable
     {
         /// <summary>

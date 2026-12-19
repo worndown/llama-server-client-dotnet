@@ -4,7 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 
 /// <summary>
-/// Contains a supported model lifecycle event and its typed payload.
+/// Contains a supported lifecycle, registry, or discovery event.
 /// </summary>
 [JsonConverter(typeof(ModelEventJsonConverter))]
 internal sealed record ModelEventDto
@@ -13,7 +13,7 @@ internal sealed record ModelEventDto
     /// The model identity targeted by the event.
     /// </summary>
     [JsonPropertyName("model")]
-    public required string Model { get; init; }
+    public string Model { get; init; } = string.Empty;
 
     /// <summary>
     /// The event discriminator, such as model_status or status_change.
@@ -22,10 +22,10 @@ internal sealed record ModelEventDto
     public required string Event { get; init; }
 
     /// <summary>
-    /// The lifecycle payload selected by status.
+    /// The lifecycle payload selected by status, or null for registry and discovery events.
     /// </summary>
     [JsonPropertyName("data")]
-    public required ModelEventDataDto Data { get; init; }
+    public ModelEventDataDto? Data { get; init; }
 }
 
 /// <summary>

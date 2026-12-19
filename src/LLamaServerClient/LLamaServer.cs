@@ -12,6 +12,7 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
 {
     private readonly RestClient client;
     private readonly Dictionary<string, Model> models = new Dictionary<string, Model>(StringComparer.Ordinal);
+    private IReadOnlyList<Model> modelSnapshot = Array.AsReadOnly(Array.Empty<Model>());
     private readonly CancellationTokenSource cts = new CancellationTokenSource();
     private readonly CancellationToken lifetimeToken;
     private readonly Lock lifetimeLock = new();
@@ -46,9 +47,21 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     public string BuildInfo { get; private set; } = string.Empty;
 
     /// <summary>
-    /// Gets a snapshot of models discovered during connection.
+    /// Gets a read-only snapshot of the server's current model registry.
     /// </summary>
-    public IReadOnlyList<Model> Models => this.models.Values.ToList().AsReadOnly();
+    public IReadOnlyList<Model> Models => Volatile.Read(ref this.modelSnapshot);
+
+    /// <summary>
+    /// Occurs after models are added to or removed from the registry.
+    /// </summary>
+    /// <remarks>
+    /// Handlers run sequentially on the background event-processing task, after
+    /// <see cref="Models"/> is updated. Return promptly and marshal UI work yourself.
+    /// Subscriber exceptions are traced without stopping event processing or other handlers.
+    /// Notifications are not replayed; subscribe first, then read <see cref="Models"/>.
+    /// Initial enumeration and disposal do not raise this event.
+    /// </remarks>
+    public event EventHandler<ModelsChangedEventArgs>? ModelsChanged;
 
     /// <summary>
     /// Connects using LLAMA_SERVER_ENDPOINT and the optional LLAMA_SERVER_API_KEY.
@@ -277,17 +290,14 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
         Response<ModelsResponseDto> response = await this.client.SendWithResponseAsync<ModelsResponseDto>(
             HttpMethod.Get, "models", null, true, cancellationToken).ConfigureAwait(false);
 
-        Dictionary<string, ModelDto> listed = ResponseValidation.ValidateModels(response.Value);
-
-        if (!this.RouterMode && response.Value.Data.Count != 1)
-        {
-            throw new InvalidOperationException($"Single-model server must list exactly 1 model; actual count: {response.Value.Data.Count}.");
-        }
+        Dictionary<string, ModelDto> listed = this.ValidateModelSnapshot(response.Value);
 
         foreach (ModelDto dto in listed.Values)
         {
             this.models.Add(dto.Id, this.CreateModel(dto));
         }
+
+        this.PublishModels();
     }
 
     /// <summary>
@@ -334,7 +344,7 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     {
         try
         {
-            foreach (Model model in this.models.Values)
+            foreach (Model model in this.Models)
             {
                 model.CancelPendingOperation();
             }
