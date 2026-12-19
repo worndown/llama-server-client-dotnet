@@ -8,6 +8,33 @@ namespace UnitTests;
 public sealed partial class SseRecoveryTests
 {
     [TestMethod]
+    public async Task ReconciliationPrioritizesExplicitFlagsForNewModels()
+    {
+        using Context context = new();
+        await using LLamaServer server = await context.ConnectAsync();
+        ConcurrentQueue<ModelsChangedEventArgs> changes = Subscribe(server);
+        ModelDto embeddingNamed = Dto("new-embedding");
+        embeddingNamed.Status.Args = ["--reranking"];
+        ModelDto rerankingNamed = Dto("new-reranking");
+        rerankingNamed.Status.Args = ["--embedding"];
+        context.Snapshot = _ => Task.FromResult(new ModelsResponseDto
+        {
+            Data = [Dto("alpha"), Dto("beta"), embeddingNamed, rerankingNamed]
+        });
+
+        await ReloadAsync(context);
+        await UntilAsync(() => changes.Count == 1);
+
+        Model reranker = server.Models.Single(model => model.Id == "new-embedding");
+        Model embedding = server.Models.Single(model => model.Id == "new-reranking");
+        Assert.IsInstanceOfType<RerankerModel>(reranker);
+        Assert.IsInstanceOfType<EmbeddingModel>(embedding);
+        CollectionAssert.AreEquivalent(new[] { reranker, embedding }, changes.Single().AddedModels.ToArray());
+        Assert.AreEqual(0, changes.Single().RemovedModels.Count);
+        Assert.IsNull(server.EventFailure);
+    }
+
+    [TestMethod]
     public async Task ReloadCommitsAdditionsAndRemovalsTogetherAndPreservesRetainedInstances()
     {
         using Context context = new();

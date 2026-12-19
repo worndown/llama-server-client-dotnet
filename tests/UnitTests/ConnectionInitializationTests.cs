@@ -111,6 +111,66 @@ public sealed class ConnectionInitializationTests
     }
 
     [TestMethod]
+    [DataRow("a&b", "?model=a%26b")]
+    [DataRow("a#b", "?model=a%23b")]
+    [DataRow("a?b", "?model=a%3Fb")]
+    [DataRow("a=b", "?model=a%3Db")]
+    [DataRow("a+b", "?model=a%2Bb")]
+    [DataRow("a%2Fb", "?model=a%252Fb")]
+    [DataRow("a b", "?model=a%20b")]
+    [DataRow("模型", "?model=%E6%A8%A1%E5%9E%8B")]
+    [DataRow("org/model", "?model=org%2Fmodel")]
+    [DataRow("a&model=beta#fragment", "?model=a%26model%3Dbeta%23fragment")]
+    public async Task InitialPropertyQueriesPreserveModelIdentity(string id, string expectedQuery)
+    {
+        using Context context = new();
+        context.Models.Data = [ModelDto(id, "loaded"), ModelDto("beta", "loaded")];
+        context.Properties = (requestedId, _) => Task.FromResult(context.JsonResponse(
+            requestedId == id ? "{\"total_slots\":3}" : "{\"total_slots\":7}"));
+
+        await using LLamaServer server = await context.ConnectAsync(internalOverload: false);
+
+        Model model = server.Models.Single(candidate => candidate.Id == id);
+        Assert.AreEqual(ModelStatus.Loaded, model.Status);
+        Assert.AreEqual(3, model.TotalSlots);
+        Assert.AreEqual(7, server.Models.Single(candidate => candidate.Id == "beta").TotalSlots);
+        CollectionAssert.AreEqual(new[] { id, "beta" }, context.PropertyRequests.ToArray());
+        Uri requestUri = context.PropertyRequestUris[0];
+        Assert.AreEqual("/props", requestUri.AbsolutePath);
+        Assert.AreEqual(expectedQuery, requestUri.Query);
+        Assert.AreEqual(string.Empty, requestUri.Fragment);
+        Assert.AreEqual(id, Uri.UnescapeDataString(requestUri.Query[7..]));
+    }
+
+    [TestMethod]
+    [DataRow("embedding-model", "--reranking", null, typeof(RerankerModel))]
+    [DataRow("EMBED-model", "--rerank", null, typeof(RerankerModel))]
+    [DataRow("reranking-model", "--embedding", null, typeof(EmbeddingModel))]
+    [DataRow("RERANK-model", "--embeddings", null, typeof(EmbeddingModel))]
+    [DataRow("embedding-model", "--embedding", "--rerank", typeof(RerankerModel))]
+    [DataRow("reranking-model", "--reranking", "--embeddings", typeof(RerankerModel))]
+    [DataRow("EMBED-model", null, null, typeof(EmbeddingModel))]
+    [DataRow("RERANK-model", null, null, typeof(RerankerModel))]
+    [DataRow("eMbEd-ReRaNk-model", null, null, typeof(EmbeddingModel))]
+    [DataRow("chat-model", null, null, typeof(ChatCompletionModel))]
+    [DataRow("chat-model", "--reranking-extra", null, typeof(ChatCompletionModel))]
+    [DataRow("chat-model", "--EMBEDDING", null, typeof(ChatCompletionModel))]
+    public async Task DiscoveryPrioritizesExplicitFlagsBeforeModelNames(
+        string id, string? firstArgument, string? secondArgument, Type expectedType)
+    {
+        using Context context = new();
+        ModelDto dto = ModelDto(id, "unloaded");
+        dto.Status.Args = new[] { firstArgument, secondArgument }.OfType<string>().ToList();
+        context.Models.Data = [dto];
+
+        await using LLamaServer server = await context.ConnectAsync(internalOverload: false);
+
+        Model model = server.Models.Single();
+        Assert.AreEqual(id, model.Id);
+        Assert.AreEqual(expectedType, model.GetType());
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task OnlyInitiallyLoadedRouterModelsReceivePropertyRequests(bool internalOverload)
@@ -306,7 +366,8 @@ public sealed class ConnectionInitializationTests
                     case "/models":
                         return Task.FromResult(this.JsonResponse(JsonSerializer.Serialize(this.Models)));
                     case "/props":
-                        string id = request.RequestUri.Query[7..];
+                        string id = Uri.UnescapeDataString(request.RequestUri.Query[7..]);
+                        this.PropertyRequestUris.Add(request.RequestUri);
                         this.PropertyRequests.Add(id);
                         return this.Properties(id, token);
                     case "/models/sse":
@@ -325,6 +386,7 @@ public sealed class ConnectionInitializationTests
         public HttpClient HttpClient { get; }
         public ControlledEventStream Events { get; } = new();
         public List<string> PropertyRequests { get; } = [];
+        public List<Uri> PropertyRequestUris { get; } = [];
         public List<TrackingContent> Contents { get; } = [];
         public int SseRequests { get; private set; }
         public Func<string, CancellationToken, Task<HttpResponseMessage>> Properties { get; set; }

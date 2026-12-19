@@ -205,7 +205,7 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     {
         return this.Client.SendAsync<ModelPropsDto>(
             HttpMethod.Get,
-            $"props?model={this.Id}",
+            $"props?model={Uri.EscapeDataString(this.Id)}",
             null,
             ensureSuccess: true,
             cancellationToken);

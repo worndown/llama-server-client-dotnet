@@ -74,6 +74,47 @@ public sealed partial class SseRecoveryTests
     }
 
     [TestMethod]
+    public async Task LoadedEventRefreshesPropertiesForEncodedModelId()
+    {
+        const string id = "org/model&model=beta#fragment+%2F";
+        using Context context = new();
+        context.Initial.Data[0].Id = id;
+        Uri? propertyRequest = null;
+        context.BeforeRequest = (request, _) =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/props" && request.RequestUri.Query.Length != 0)
+            {
+                propertyRequest = request.RequestUri;
+            }
+
+            return Task.CompletedTask;
+        };
+        context.Properties = (requestedId, _) => Task.FromResult(JsonResponse(requestedId == id
+            ? "{\"total_slots\":4,\"model_ftype\":\"target\"}"
+            : "{\"total_slots\":7,\"model_ftype\":\"other\"}"));
+        await using LLamaServer server = await context.ConnectAsync();
+        Model model = server.Models.Single(candidate => candidate.Id == id);
+        Model beta = server.Models.Single(candidate => candidate.Id == "beta");
+
+        Task load = model.LoadAsync();
+        context.Streams[0].Lifecycle(id, "loaded");
+        await load.WaitAsync(Watchdog);
+
+        Assert.AreEqual(id, model.Id);
+        Assert.AreEqual(ModelStatus.Loaded, model.Status);
+        Assert.AreEqual(4, model.TotalSlots);
+        Assert.AreEqual("target", model.FType);
+        Assert.AreEqual(ModelStatus.Unloaded, beta.Status);
+        Assert.IsNull(beta.SamplingSettings);
+        Assert.AreEqual(1, context.PropertyRequests);
+        Assert.IsNotNull(propertyRequest);
+        Assert.AreEqual("?model=org%2Fmodel%26model%3Dbeta%23fragment%2B%252F", propertyRequest.Query);
+        Assert.AreEqual(string.Empty, propertyRequest.Fragment);
+        Assert.AreEqual(id, Uri.UnescapeDataString(propertyRequest.Query[7..]));
+        Assert.IsNull(server.EventFailure);
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task ConnectionAwaitsStreamAcquisitionAndCanCancelIt(bool cancel)
@@ -743,7 +784,7 @@ public sealed partial class SseRecoveryTests
                         Interlocked.Increment(ref this.propertyRequests);
                         return this.OpenCount == 0
                             ? JsonResponse("{}")
-                            : await this.Properties(request.RequestUri.Query[7..], token);
+                            : await this.Properties(Uri.UnescapeDataString(request.RequestUri.Query[7..]), token);
                     case "/models/load":
                     case "/models/unload":
                         Interlocked.Increment(ref this.operationRequests);

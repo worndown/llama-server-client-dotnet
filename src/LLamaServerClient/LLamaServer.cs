@@ -407,33 +407,32 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
-    /// Classifies a model from server arguments, then applies name heuristics.
+    /// Classifies a model from explicit server arguments, falling back to name heuristics.
     /// </summary>
     private static ModelType GetModelType(ModelDto dto)
     {
-        ModelType modelType = ModelType.Completion;
-
-        // We are in router mode
         if (dto.Status.Args.Contains("--reranking") || dto.Status.Args.Contains("--rerank"))
         {
-            modelType = ModelType.Reranking;
+            return ModelType.Reranking;
         }
-        else if (dto.Status.Args.Contains("--embeddings") || dto.Status.Args.Contains("--embedding"))
+
+        if (dto.Status.Args.Contains("--embeddings") || dto.Status.Args.Contains("--embedding"))
         {
-            modelType = ModelType.Embedding;
+            return ModelType.Embedding;
         }
 
         // Try to figure out model type from model name/path
         if (dto.Id.Contains("embed", StringComparison.OrdinalIgnoreCase))
         {
-            modelType = ModelType.Embedding;
-        }
-        else if (dto.Id.Contains("rerank", StringComparison.OrdinalIgnoreCase))
-        {
-            modelType = ModelType.Reranking;
+            return ModelType.Embedding;
         }
 
-        return modelType;
+        if (dto.Id.Contains("rerank", StringComparison.OrdinalIgnoreCase))
+        {
+            return ModelType.Reranking;
+        }
+
+        return ModelType.Completion;
     }
 
     /// <summary>
