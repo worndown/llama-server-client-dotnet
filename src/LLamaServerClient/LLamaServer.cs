@@ -1,5 +1,4 @@
 ﻿using System.Net;
-using System.Net.ServerSentEvents;
 using System.Text.Json;
 using LLamaServerClient.DTO;
 
@@ -8,13 +7,14 @@ namespace LLamaServerClient;
 /// <summary>
 /// Represents llama-server endpoint
 /// </summary>
-public class LLamaServer : IDisposable
+public partial class LLamaServer : IDisposable
 {
     private readonly RestClient client;
     private readonly Dictionary<string, Model> models = new Dictionary<string, Model>(StringComparer.Ordinal);
     private readonly CancellationTokenSource cts = new CancellationTokenSource();
-    private Task sseProcessingTask = Task.CompletedTask;
-    private bool initialized;
+    private readonly Lock lifetimeLock = new();
+    private bool supervisorStarted;
+    private bool lifetimeEnded;
     private bool disposed;
 
     /// <summary>
@@ -78,20 +78,41 @@ public class LLamaServer : IDisposable
         CancellationToken cancellationToken = default)
     {
         LLamaServer server = new LLamaServer(baseUri, apiKey, httClient);
-        await server.InitializeAsync().ConfigureAwait(false);
-        return server;
+        try
+        {
+            await server.InitializeAsync(cancellationToken).ConfigureAwait(false);
+            return server;
+        }
+        catch
+        {
+            server.Dispose();
+            throw;
+        }
     }
 
     /// <summary>
-    /// Performs application-defined tasks associated with freeing, releasing, or resetting unmanaged resources.
+    /// Releases resources and ends the server client's lifetime.
     /// </summary>
     public void Dispose()
     {
-        if (!this.disposed)
+        lock (this.lifetimeLock)
         {
+            if (this.disposed)
+            {
+                return;
+            }
+
             this.disposed = true;
-            this.cts.Cancel();
-            this.cts.Dispose();
+            if (!this.lifetimeEnded)
+            {
+                this.cts.Cancel();
+                if (!this.supervisorStarted)
+                {
+                    this.cts.Dispose();
+                    this.lifetimeEnded = true;
+                }
+            }
+
             this.client.Dispose();
         }
     }
@@ -99,8 +120,6 @@ public class LLamaServer : IDisposable
     /// <summary>
     /// Returns server health check result.
     /// </summary>
-    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
-    /// <returns>The health check result.</returns>
     public async Task<CheckHealthResult> CheckHealthAsync(CancellationToken cancellationToken = default)
     {
         try
@@ -140,77 +159,21 @@ public class LLamaServer : IDisposable
     }
 
     /// <summary>
-    /// Initializes server internal state by enumerating models and wiring notification hooks.
-    /// This method must be called first, after creating this instance, before accessing models.
+    /// Discovers models and establishes stream readiness before exposing the server.
     /// </summary>
-    /// <returns>Task representing async operations.</returns>
-    private async Task InitializeAsync()
+    private async Task InitializeAsync(CancellationToken cancellationToken)
     {
-        if (this.initialized)
+        await this.ReadServerPropsAsync(cancellationToken).ConfigureAwait(false);
+        await this.EnumerateModelsAsync(cancellationToken).ConfigureAwait(false);
+        ServerEventConnection connection = await this.client.OpenServerEventsAsync(
+            HttpMethod.Get, "models/sse", cancellationToken: cancellationToken).ConfigureAwait(false);
+        foreach (Model model in this.models.Values)
         {
-            return;
+            this.lifecycle.Add(model, new ModelLifecycle());
         }
 
-        await this.ReadServerPropsAsync().ConfigureAwait(false);
-        await this.EnumerateModelsAsync().ConfigureAwait(false);
-        this.sseProcessingTask = Task.Run(() => this.ProcessModelEvents(this.cts.Token));
-        this.initialized = true;
-    }
-
-    /// <summary>
-    /// Model SSE event handler.
-    /// </summary>
-    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
-    /// <returns>Task representing async operation.</returns>
-    private async Task ProcessModelEvents(CancellationToken cancellationToken)
-    {
-        await foreach (SseItem<string> item in this.client.StreamServerEventsAsync(
-                           HttpMethod.Get, "models/sse", null, cancellationToken).ConfigureAwait(false))
-        {
-            if (cancellationToken.IsCancellationRequested)
-            {
-                break;
-            }
-
-            ModelEventDto? message = JsonSerializer.Deserialize<ModelEventDto>(item.Data);
-            if (message is null)
-            {
-                continue;
-            }
-
-            // TODO: fire load progress events instead of console print
-            switch (message.Data)
-            {
-                case LoadingDataDto { Progress: { Current: { } current, Value: { } fraction } }:
-                    this.models[message.Model].SetModelStatus(ModelStatus.Loading);
-                    Console.WriteLine($"{message.Model}: {current} {fraction:P1}");
-                    break;
-
-                case LoadingDataDto { Progress: { Stage: { } stage } }:
-                    this.models[message.Model].SetModelStatus(ModelStatus.Loading);
-                    Console.WriteLine($"{message.Model}: starting stage {stage}");
-                    break;
-
-                case LoadingDataDto:
-                    this.models[message.Model].SetModelStatus(ModelStatus.Loading);
-                    break;
-
-                case LoadedDataDto loaded:
-                    this.models[message.Model].SetModelStatus(ModelStatus.Loading);
-                    this.models[message.Model].UpdateLoadedModel(loaded);
-                    await this.models[message.Model].RefreshModelPropsAsync(cancellationToken).ConfigureAwait(false);
-                    this.models[message.Model].SetModelStatus(ModelStatus.Loaded);
-                    break;
-
-                case UnloadedDataDto unloaded:
-                    this.models[message.Model].SetModelStatus(ModelStatus.Unloaded);
-                    break;
-
-                case UnknownDataDto unknown:
-                    this.models[message.Model].SetModelStatus(ModelStatus.Unknown);
-                    break;
-            }
-        }
+        this.supervisorStarted = true;
+        this.EventProcessingTask = Task.Run(() => this.SuperviseModelEventsAsync(connection, this.cts.Token));
     }
 
     /// <summary>
@@ -227,7 +190,7 @@ public class LLamaServer : IDisposable
         }
 
         ModelType modelType = GetModelType(dto);
-        
+
         Model model = modelType switch
         {
             ModelType.Embedding => new EmbeddingModel(id, this.client),
@@ -270,8 +233,6 @@ public class LLamaServer : IDisposable
     /// <summary>
     /// Enumerates available models and populates internal model map.
     /// </summary>
-    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
-    /// <returns>Task representing async operation.</returns>
     private async Task EnumerateModelsAsync(CancellationToken cancellationToken = default)
     {
         JsonResponse<ModelsResponseDto> response = await this.client.SendWithJsonAsync<ModelsResponseDto>(
@@ -300,10 +261,8 @@ public class LLamaServer : IDisposable
     }
 
     /// <summary>
-    /// Determines model type from model response object.
+    /// Determines model type from /models response object.
     /// </summary>
-    /// <param name="dto">Model DTO.</param>
-    /// <returns>Model type.</returns>
     private static ModelType GetModelType(ModelDto dto)
     {
         ModelType modelType = ModelType.Completion;

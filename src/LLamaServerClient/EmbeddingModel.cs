@@ -1,5 +1,4 @@
-﻿using System.Text.Json;
-using LLamaServerClient.DTO;
+﻿using LLamaServerClient.DTO;
 
 namespace LLamaServerClient;
 

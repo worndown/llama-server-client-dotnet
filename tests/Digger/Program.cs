@@ -14,20 +14,18 @@ internal class Program
         try
         {
             server = await LLamaServer.ConnectAsync();
-            Model? model = server.Models.FirstOrDefault(x => x.Id == "Qwen3.8-27B");
+            CheckHealthResult check = await server.CheckHealthAsync();
+            Console.WriteLine($"Health: {check.Success}");
+            IReadOnlyList<Model> models = server.Models;
+            PrintModels(models);
+
+            Model? model = models.FirstOrDefault(x => x.Id == "meta/Llama-3.2-1B-Instruct");
             if (model is not null)
             {
-                if (model.Status == ModelStatus.Loaded)
-                {
-                    await model.UnloadAsync(cts.Token).ConfigureAwait(false);
-                    Console.WriteLine("Unloaded");
-                }
-
                 while (!cts.IsCancellationRequested)
                 {
                     await model.LoadAsync(cts.Token).ConfigureAwait(false);
                     Console.WriteLine("Loaded");
-                    await Task.Delay(TimeSpan.FromSeconds(1), cts.Token).ConfigureAwait(false);
                     await model.UnloadAsync(cts.Token).ConfigureAwait(false);
                     Console.WriteLine("Unloaded");
                 }
@@ -43,6 +41,16 @@ internal class Program
         finally
         {
             server?.Dispose();
+        }
+    }
+
+    private static void PrintModels(IReadOnlyList<Model> models)
+    {
+        int width = models.Max(x => x.Id.Length);
+
+        foreach (Model m in models)
+        {
+            Console.WriteLine($"{m.Id.PadRight(width)} {m.Status} {m.MaxContextLength:N0} {m.ContextLength:N0}");
         }
     }
 

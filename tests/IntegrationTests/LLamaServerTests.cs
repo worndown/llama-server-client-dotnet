@@ -6,32 +6,20 @@ namespace IntegrationTests;
 public sealed class LLamaServerTests : TestBase
 {
     [TestMethod]
-    public async Task HealthCheck()
+    public async Task ReproTest()
     {
-        LLamaServer server = await LLamaServer.ConnectAsync(this.LLamaServerEndpoint, this.LLamaServerApiKey);
-        CheckHealthResult result = await server.CheckHealthAsync();
-        IReadOnlyList<Model> models = server.Models;
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(30));
+        using LLamaServer server = await LLamaServer.ConnectAsync(
+            this.LLamaServerEndpoint, this.LLamaServerApiKey, cancellationToken: timeout.Token);
+        CheckHealthResult result = await server.CheckHealthAsync(timeout.Token);
+        Assert.IsTrue(result.Success);
 
-        Model? model = models.FirstOrDefault(x => x.Id == "meta/Llama-3.2-1B-Instruct");
+        Model? model = server.Models.FirstOrDefault(x => x.Id == "meta/Llama-3.2-1B-Instruct");
         Assert.IsNotNull(model);
 
-        await model.LoadAsync().ConfigureAwait(false);
+        await model.LoadAsync(timeout.Token).ConfigureAwait(false);
         Assert.IsTrue(model.Status == ModelStatus.Loaded);
-        await model.UnloadAsync().ConfigureAwait(false);
+        await model.UnloadAsync(timeout.Token).ConfigureAwait(false);
         Assert.IsTrue(model.Status == ModelStatus.Unloaded);
-
-
-
-        //foreach (Model model in models)
-        //{
-        //    try
-        //    {
-        //        await model.LoadAsync();
-        //    }
-        //    catch (Exception ex)
-        //    {
-        //        Console.WriteLine(ex.ToString());
-        //    }
-        //}
     }
 }

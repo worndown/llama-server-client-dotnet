@@ -32,7 +32,9 @@ internal sealed class ModelEventJsonConverter : JsonConverter<ModelEventDto>
         }
 
         string eventType = ReadRequiredString(root, "event");
-        if (eventType != "model_status")
+        // llama-server uses model_status for router transitions and status_change
+        // for child-process progress and completion notifications.
+        if (eventType is not ("model_status" or "status_change"))
         {
             return null;
         }

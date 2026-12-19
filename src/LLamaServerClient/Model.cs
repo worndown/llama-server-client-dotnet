@@ -9,7 +9,9 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
 {
     private readonly Lock statusLock = new();
     private ModelStatus status;
-    private TaskCompletionSource<ModelStatus>? statusCompletionSource;
+    private OperationRegistration? operation;
+    private readonly CancellationTokenSource terminalFailureCancellation = new();
+    private LLamaServerException? terminalFailure;
 
     /// <summary>
     /// Initializes a new instance of the Model class.
@@ -183,26 +185,24 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
             this.status = status;
             if (status is ModelStatus.Loaded or ModelStatus.Unloaded)
             {
-                this.statusCompletionSource?.TrySetResult(status);
+                this.operation?.Completion.TrySetResult(status);
             }
         }
     }
 
     /// <summary>
-    /// Refreshes loaded model properties.
+    /// Reads loaded model properties without applying a potentially superseded result.
     /// </summary>
     /// <param name="cancellationToken">Token to monitor for cancellation requests.</param>
     /// <returns>Task representing async operation.</returns>
-    internal async Task RefreshModelPropsAsync(CancellationToken cancellationToken = default)
+    internal Task<ModelPropsDto> ReadModelPropsAsync(CancellationToken cancellationToken = default)
     {
-        ModelPropsDto props = await this.Client.SendAsync<ModelPropsDto>(
+        return this.Client.SendAsync<ModelPropsDto>(
             HttpMethod.Get,
             $"props?model={this.Id}",
             null,
             ensureSuccess: true,
-            cancellationToken).ConfigureAwait(false);
-
-        this.UpdateModelProperties(props);
+            cancellationToken);
     }
 
     /// <summary>
@@ -211,17 +211,21 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     /// <param name="dto">Model DTO.</param>
     internal void SetModelInfo(ModelDto dto)
     {
+        this.UpdateModelInfo(dto);
+        this.SetModelStatus(ConvertStatus(dto.Status.Value));
+    }
+
+    internal void UpdateModelInfo(ModelDto dto)
+    {
         this.InputModalities = ConvertModalities(dto.Architecture.InputModalities);
         this.OutputModalities = ConvertModalities(dto.Architecture.OutputModalities);
-        this.MaxContextLength = dto.ContextLength ?? 0;
+        this.MaxContextLength = dto.ContextLength ?? this.MaxContextLength;
 
         // Metadata is populated on loaded models
         if (dto.Metadata is { } meta)
         {
             this.UpdateModelMetadata(meta);
         }
-
-        this.SetModelStatus(ConvertStatus(dto.Status.Value));
     }
 
     /// <summary>
@@ -280,7 +284,7 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     /// </summary>
     /// <param name="status">Status string to convert.</param>
     /// <returns>Model status enum value.</returns>
-    private static ModelStatus ConvertStatus(string status)
+    internal static ModelStatus ConvertStatus(string status)
     {
         return Enum.TryParse(status, true, out ModelStatus result)
             ? result

@@ -338,6 +338,43 @@ public sealed class ModelLifecycleTests
         await AssertSubsequentOperationAsync(context);
     }
 
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ConcurrentFailureAndNotificationsCannotCancelDisposedRegistration(bool load)
+    {
+        using OperationContext context = new(load);
+        LLamaServerException failure = new("refresh failed", new IOException("original cause"));
+        for (int trial = 0; trial < 32; trial++)
+        {
+            context.Model.SetModelStatus(ModelStatus.Loading);
+            Task operation = await context.StartAsync();
+            TaskCompletionSource start = NewSignal();
+            Task fail = Task.Run(async () =>
+            {
+                await start.Task;
+                context.Model.FailPendingOperation(failure, context.Target);
+            });
+            Task notify = Task.Run(async () =>
+            {
+                await start.Task;
+                context.Model.SetModelStatus(context.Target);
+            });
+            start.SetResult();
+            await Task.WhenAll(fail, notify).WaitAsync(Watchdog);
+            try
+            {
+                await operation.WaitAsync(Watchdog);
+            }
+            catch (LLamaServerException error)
+            {
+                Assert.AreSame(failure, error);
+            }
+        }
+
+        await AssertSubsequentOperationAsync(context);
+    }
+
     private static async Task AssertResponseAsync(OperationContext context, Task operation, int responseKind)
     {
         if (responseKind == 0)
