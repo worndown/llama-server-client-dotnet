@@ -9,8 +9,9 @@ public class EmbeddingModel : Model
     /// </summary>
     /// <param name="id">Model id.</param>
     /// <param name="client">REST client.</param>
-    internal EmbeddingModel(string id, RestClient client)
-        : base(id, client)
+    /// <param name="lifetimeToken">Server lifetime cancellation token.</param>
+    internal EmbeddingModel(string id, RestClient client, CancellationToken lifetimeToken = default)
+        : base(id, client, lifetimeToken)
     {
     }
 

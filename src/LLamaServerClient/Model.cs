@@ -8,6 +8,7 @@ namespace LLamaServerClient;
 public abstract partial class Model : IEquatable<Model>, IComparable<Model>
 {
     private readonly Lock statusLock = new();
+    private readonly CancellationToken lifetimeToken;
     private ModelStatus status;
     private OperationRegistration? operation;
     private readonly CancellationTokenSource terminalFailureCancellation = new();
@@ -18,10 +19,12 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     /// </summary>
     /// <param name="id">Model id.</param>
     /// <param name="client">REST client.</param>
-    internal Model(string id, RestClient client)
+    /// <param name="lifetimeToken">Server lifetime cancellation token.</param>
+    internal Model(string id, RestClient client, CancellationToken lifetimeToken = default)
     {
         this.Id = id;
         this.Client = client;
+        this.lifetimeToken = lifetimeToken;
     }
 
     /// <summary>

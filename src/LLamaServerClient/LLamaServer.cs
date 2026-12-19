@@ -1,4 +1,5 @@
-﻿using System.Net;
+﻿using System.Diagnostics;
+using System.Net;
 using System.Text.Json;
 using LLamaServerClient.DTO;
 
@@ -7,15 +8,14 @@ namespace LLamaServerClient;
 /// <summary>
 /// Represents llama-server endpoint
 /// </summary>
-public partial class LLamaServer : IDisposable
+public partial class LLamaServer : IDisposable, IAsyncDisposable
 {
     private readonly RestClient client;
     private readonly Dictionary<string, Model> models = new Dictionary<string, Model>(StringComparer.Ordinal);
     private readonly CancellationTokenSource cts = new CancellationTokenSource();
+    private readonly CancellationToken lifetimeToken;
     private readonly Lock lifetimeLock = new();
-    private bool supervisorStarted;
-    private bool lifetimeEnded;
-    private bool disposed;
+    private Task? shutdownTask;
 
     /// <summary>
     /// Private constructor.
@@ -27,6 +27,7 @@ public partial class LLamaServer : IDisposable
     {
         this.BaseUri = NormalizeEndpoint(baseUri);
         this.client = new RestClient(this.BaseUri, apiKey, httClient);
+        this.lifetimeToken = this.cts.Token;
     }
 
     /// <summary>
@@ -85,35 +86,105 @@ public partial class LLamaServer : IDisposable
         }
         catch
         {
-            server.Dispose();
+            await server.CleanupFailedInitializationAsync().ConfigureAwait(false);
             throw;
         }
     }
 
     /// <summary>
-    /// Releases resources and ends the server client's lifetime.
+    /// Initiates shutdown without waiting for background processing and resource cleanup.
     /// </summary>
+    /// <remarks>Use <see cref="DisposeAsync"/> to wait for shutdown to finish.</remarks>
     public void Dispose()
     {
+        _ = ObserveShutdownAsync(this.BeginShutdown());
+    }
+
+    /// <summary>
+    /// Ends the server client's lifetime and waits for background processing and resource cleanup.
+    /// </summary>
+    public ValueTask DisposeAsync()
+    {
+        return new ValueTask(this.BeginShutdown());
+    }
+
+    private Task BeginShutdown()
+    {
+        TaskCompletionSource completion;
+        Task cancellation;
         lock (this.lifetimeLock)
         {
-            if (this.disposed)
+            if (this.shutdownTask is { } shutdown)
             {
-                return;
+                return shutdown;
             }
 
-            this.disposed = true;
-            if (!this.lifetimeEnded)
+            completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            this.shutdownTask = completion.Task;
+            // CancelAsync marks the token canceled immediately, without running callbacks here.
+            cancellation = this.cts.CancelAsync();
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
             {
-                this.cts.Cancel();
-                if (!this.supervisorStarted)
-                {
-                    this.cts.Dispose();
-                    this.lifetimeEnded = true;
-                }
+                await this.ShutdownAsync(cancellation).ConfigureAwait(false);
+                completion.SetResult();
+            }
+            catch (Exception error)
+            {
+                completion.SetException(error);
+            }
+        });
+        return completion.Task;
+    }
+
+    private async Task ShutdownAsync(Task cancellation)
+    {
+        try
+        {
+            foreach (Model model in this.models.Values)
+            {
+                model.CancelPendingOperation();
             }
 
-            this.client.Dispose();
+            await Task.WhenAll(cancellation, this.EventProcessingTask).ConfigureAwait(false);
+        }
+        finally
+        {
+            try
+            {
+                this.client.Dispose();
+            }
+            finally
+            {
+                this.cts.Dispose();
+            }
+        }
+    }
+
+    private static async Task ObserveShutdownAsync(Task shutdown)
+    {
+        try
+        {
+            await shutdown.ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            Trace.TraceError("Server shutdown failed: {0}", error);
+        }
+    }
+
+    private async Task CleanupFailedInitializationAsync()
+    {
+        try
+        {
+            await this.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            Trace.TraceError("Server initialization cleanup failed: {0}", error);
         }
     }
 
@@ -172,8 +243,8 @@ public partial class LLamaServer : IDisposable
             this.lifecycle.Add(model, new ModelLifecycle());
         }
 
-        this.supervisorStarted = true;
-        this.EventProcessingTask = Task.Run(() => this.SuperviseModelEventsAsync(connection, this.cts.Token));
+        CancellationToken token = this.lifetimeToken;
+        this.EventProcessingTask = Task.Run(() => this.SuperviseModelEventsAsync(connection, token));
     }
 
     /// <summary>
@@ -193,9 +264,9 @@ public partial class LLamaServer : IDisposable
 
         Model model = modelType switch
         {
-            ModelType.Embedding => new EmbeddingModel(id, this.client),
-            ModelType.Reranking => new RerankerModel(id, this.client),
-            _ => new ChatCompletionModel(id, this.client)
+            ModelType.Embedding => new EmbeddingModel(id, this.client, this.lifetimeToken),
+            ModelType.Reranking => new RerankerModel(id, this.client, this.lifetimeToken),
+            _ => new ChatCompletionModel(id, this.client, this.lifetimeToken)
         };
 
         model.SetModelInfo(dto);

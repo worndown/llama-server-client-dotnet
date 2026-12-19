@@ -10,6 +10,8 @@ internal sealed class ControlledEventStream : Stream
     private int position;
     public TaskCompletionSource ReadStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public TaskCompletionSource Stopped { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource CancellationObserved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public Task? CancellationCleanup { get; set; }
     public bool Disposed { get; private set; }
     public void Publish(string json) => Assert.IsTrue(this.chunks.Writer.TryWrite(Encoding.UTF8.GetBytes(
         $"data: {json.Replace("\r\n", "\n").Replace("\n", "\ndata: ")}\n\n")));
@@ -35,6 +37,16 @@ internal sealed class ControlledEventStream : Stream
                 }
 
                 return 0;
+            }
+            catch (OperationCanceledException)
+            {
+                this.CancellationObserved.TrySetResult();
+                if (this.CancellationCleanup is { } cleanup)
+                {
+                    await cleanup;
+                }
+
+                throw;
             }
         }
 

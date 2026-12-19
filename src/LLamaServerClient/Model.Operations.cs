@@ -32,9 +32,22 @@ public abstract partial class Model
         }
     }
 
+    internal void CancelPendingOperation()
+    {
+        lock (this.statusLock)
+        {
+            this.operation?.Completion.TrySetCanceled(this.lifetimeToken);
+        }
+    }
+
     private async Task RunOperationAsync(ModelStatus target, CancellationToken callerToken)
     {
         callerToken.ThrowIfCancellationRequested();
+        if (this.lifetimeToken.IsCancellationRequested)
+        {
+            throw new ObjectDisposedException(nameof(LLamaServer));
+        }
+
         lock (this.statusLock)
         {
             if (this.terminalFailure is { } failure)
@@ -44,7 +57,7 @@ public abstract partial class Model
         }
 
         using CancellationTokenSource cancellation = CancellationTokenSource.CreateLinkedTokenSource(
-            callerToken, this.terminalFailureCancellation.Token);
+            callerToken, this.lifetimeToken, this.terminalFailureCancellation.Token);
         OperationRegistration? registration = null;
         bool acquired = false;
         try
@@ -54,6 +67,8 @@ public abstract partial class Model
             lock (this.statusLock)
             {
                 cancellation.Token.ThrowIfCancellationRequested();
+                // CancelAsync can release the active waiter before linked-token callbacks run.
+                this.lifetimeToken.ThrowIfCancellationRequested();
                 registration = new OperationRegistration(target);
                 this.operation = registration;
             }
@@ -66,6 +81,7 @@ public abstract partial class Model
                 HttpMethod.Post, load ? "models/load" : "models/unload", new { model = this.Id },
                 ensureSuccess: false, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
+            this.lifetimeToken.ThrowIfCancellationRequested();
 
             if (response.Status == HttpStatusCode.OK)
             {
@@ -123,6 +139,13 @@ public abstract partial class Model
                     callerToken.ThrowIfCancellationRequested();
                     throw failure;
                 }
+            }
+
+            if (this.lifetimeToken.IsCancellationRequested &&
+                error is HttpRequestException or IOException or ObjectDisposedException)
+            {
+                callerToken.ThrowIfCancellationRequested();
+                throw new OperationCanceledException("The server is shutting down.", error, this.lifetimeToken);
             }
 
             throw;

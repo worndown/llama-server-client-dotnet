@@ -9,8 +9,9 @@ public class RerankerModel : Model
     /// </summary>
     /// <param name="id">Model id.</param>
     /// <param name="client">REST client.</param>
-    internal RerankerModel(string id, RestClient client)
-        : base(id, client)
+    /// <param name="lifetimeToken">Server lifetime cancellation token.</param>
+    internal RerankerModel(string id, RestClient client, CancellationToken lifetimeToken = default)
+        : base(id, client, lifetimeToken)
     {
     }
 

@@ -7,7 +7,7 @@ using LLamaServerClient.DTO;
 namespace UnitTests;
 
 [TestClass]
-public sealed class SseRecoveryTests
+public sealed partial class SseRecoveryTests
 {
     private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
 

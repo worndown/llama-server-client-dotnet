@@ -27,7 +27,7 @@ public partial class LLamaServer
         }
         catch
         {
-            server.Dispose();
+            await server.CleanupFailedInitializationAsync().ConfigureAwait(false);
             throw;
         }
     }
@@ -95,8 +95,14 @@ public partial class LLamaServer
                 }
             }
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        catch (Exception error) when (token.IsCancellationRequested &&
+            error is OperationCanceledException or HttpRequestException or IOException or ObjectDisposedException)
         {
+        }
+        catch (Exception) when (token.IsCancellationRequested)
+        {
+            // Unexpected cleanup failures belong to the shared shutdown task.
+            throw;
         }
         catch (Exception error)
         {
@@ -110,11 +116,6 @@ public partial class LLamaServer
         finally
         {
             connection?.Dispose();
-            lock (this.lifetimeLock)
-            {
-                this.cts.Dispose();
-                this.lifetimeEnded = true;
-            }
         }
     }
 
@@ -234,20 +235,32 @@ public partial class LLamaServer
             stopped();
             // Invalidate before observing canceled work; no stale result can publish Loaded.
             this.InvalidateModelStates();
-            await session.CancelAsync();
-            connection.Dispose();
-            await ObserveStoppedTaskAsync(reader).ConfigureAwait(false);
-            await ObserveStoppedTaskAsync(available).ConfigureAwait(false);
-            if (snapshot is not null)
+            try
             {
-                await ObserveStoppedTaskAsync(snapshot.Task).ConfigureAwait(false);
-                snapshot.Dispose();
+                await session.CancelAsync().ConfigureAwait(false);
             }
-
-            foreach (RefreshWork work in refreshes)
+            finally
             {
-                await ObserveStoppedTaskAsync(work.Task).ConfigureAwait(false);
-                work.Dispose();
+                try
+                {
+                    connection.Dispose();
+                }
+                finally
+                {
+                    await ObserveStoppedTaskAsync(reader).ConfigureAwait(false);
+                    await ObserveStoppedTaskAsync(available).ConfigureAwait(false);
+                    if (snapshot is not null)
+                    {
+                        await ObserveStoppedTaskAsync(snapshot.Task).ConfigureAwait(false);
+                        snapshot.Dispose();
+                    }
+
+                    foreach (RefreshWork work in refreshes)
+                    {
+                        await ObserveStoppedTaskAsync(work.Task).ConfigureAwait(false);
+                        work.Dispose();
+                    }
+                }
             }
         }
     }
