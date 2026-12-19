@@ -459,6 +459,7 @@ public sealed partial class SseRecoveryTests
         TaskCompletionSource<ModelsResponseDto> snapshot = NewCompletion<ModelsResponseDto>();
         context.Snapshot = token => snapshot.Task.WaitAsync(token);
         using LLamaServer server = await context.ConnectAsync();
+        int initialPropertyRequests = context.PropertyRequests;
         Task unload = server.Models[0].UnloadAsync();
         ControlledEventStream stream = context.Streams[0];
         stream.Publish("{");
@@ -468,7 +469,7 @@ public sealed partial class SseRecoveryTests
         stream.Lifecycle("unfamiliar", "loaded");
         stream.Lifecycle("alpha", "unloaded");
         await unload.WaitAsync(Watchdog);
-        Assert.AreEqual(0, context.PropertyRequests);
+        Assert.AreEqual(initialPropertyRequests, context.PropertyRequests);
         Assert.AreEqual(2, context.ModelRequests);
         snapshot.SetResult(Models("loading"));
         await UntilAsync(() => context.ModelRequests == 3);
@@ -505,6 +506,7 @@ public sealed partial class SseRecoveryTests
         context.Properties = (id, token) => id == "alpha"
             ? alphaProperties.Task.WaitAsync(token) : Task.FromResult(JsonResponse("{}"));
         using LLamaServer server = await context.ConnectAsync();
+        int initialPropertyRequests = context.PropertyRequests;
         Task alpha = server.Models[0].LoadAsync();
         Task beta = server.Models[1].UnloadAsync();
         context.Streams[0].Publish("""
@@ -513,7 +515,7 @@ public sealed partial class SseRecoveryTests
             "architecture":{},"meta":{"vocab_type":1,"n_vocab":32000,"n_ctx":4096,"n_ctx_train":8192,
             "n_embd":1024,"n_params":1000000,"size":2000000,"ftype":"known"}}}}
             """);
-        await UntilAsync(() => context.PropertyRequests == 1);
+        await UntilAsync(() => context.PropertyRequests == initialPropertyRequests + 1);
         if (timeout)
         {
             context.Clock.Advance(TimeSpan.FromSeconds(10));
@@ -721,7 +723,9 @@ public sealed partial class SseRecoveryTests
                         return await this.Open(Interlocked.Increment(ref this.openCount), token);
                     case "/props":
                         Interlocked.Increment(ref this.propertyRequests);
-                        return await this.Properties(request.RequestUri.Query[7..], token);
+                        return this.OpenCount == 0
+                            ? JsonResponse("{}")
+                            : await this.Properties(request.RequestUri.Query[7..], token);
                     case "/models/load":
                     case "/models/unload":
                         Interlocked.Increment(ref this.operationRequests);

@@ -55,6 +55,9 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     /// </summary>
     /// <param name="cancellationToken">The token to monitor for cancellation events.</param>
     /// <returns>llama-server client instance.</returns>
+    /// <remarks>
+    /// Successful connection includes property initialization for already-loaded models.
+    /// </remarks>
     public static Task<LLamaServer> ConnectAsync(CancellationToken cancellationToken = default)
     {
         return ConnectAsync(
@@ -65,13 +68,16 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
-    /// Creates llama-server client by connection to existing endpoint.
+    /// Creates llama-server client by connecting to existing endpoint.
     /// </summary>
     /// <param name="baseUri">Server's base URI.</param>
     /// <param name="apiKey">API key or null.</param>
     /// <param name="httClient">HTTP client to use or null.</param>
     /// <param name="cancellationToken">The token to monitor for cancellation events.</param>
     /// <returns>llama-server client instance.</returns>
+    /// <remarks>
+    /// Successful connection includes property initialization for already-loaded models.
+    /// </remarks>
     public static async Task<LLamaServer> ConnectAsync(
         Uri baseUri,
         string? apiKey = null,
@@ -94,7 +100,9 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     /// <summary>
     /// Initiates shutdown without waiting for background processing and resource cleanup.
     /// </summary>
-    /// <remarks>Use <see cref="DisposeAsync"/> to wait for shutdown to finish.</remarks>
+    /// <remarks>
+    /// Use <see cref="DisposeAsync"/> to wait for shutdown to finish.
+    /// </remarks>
     public void Dispose()
     {
         _ = ObserveShutdownAsync(this.BeginShutdown());
@@ -106,86 +114,6 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     public ValueTask DisposeAsync()
     {
         return new ValueTask(this.BeginShutdown());
-    }
-
-    private Task BeginShutdown()
-    {
-        TaskCompletionSource completion;
-        Task cancellation;
-        lock (this.lifetimeLock)
-        {
-            if (this.shutdownTask is { } shutdown)
-            {
-                return shutdown;
-            }
-
-            completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            this.shutdownTask = completion.Task;
-            // CancelAsync marks the token canceled immediately, without running callbacks here.
-            cancellation = this.cts.CancelAsync();
-        }
-
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await this.ShutdownAsync(cancellation).ConfigureAwait(false);
-                completion.SetResult();
-            }
-            catch (Exception error)
-            {
-                completion.SetException(error);
-            }
-        });
-        return completion.Task;
-    }
-
-    private async Task ShutdownAsync(Task cancellation)
-    {
-        try
-        {
-            foreach (Model model in this.models.Values)
-            {
-                model.CancelPendingOperation();
-            }
-
-            await Task.WhenAll(cancellation, this.EventProcessingTask).ConfigureAwait(false);
-        }
-        finally
-        {
-            try
-            {
-                this.client.Dispose();
-            }
-            finally
-            {
-                this.cts.Dispose();
-            }
-        }
-    }
-
-    private static async Task ObserveShutdownAsync(Task shutdown)
-    {
-        try
-        {
-            await shutdown.ConfigureAwait(false);
-        }
-        catch (Exception error)
-        {
-            Trace.TraceError("Server shutdown failed: {0}", error);
-        }
-    }
-
-    private async Task CleanupFailedInitializationAsync()
-    {
-        try
-        {
-            await this.DisposeAsync().ConfigureAwait(false);
-        }
-        catch (Exception error)
-        {
-            Trace.TraceError("Server initialization cleanup failed: {0}", error);
-        }
     }
 
     /// <summary>
@@ -230,12 +158,21 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
-    /// Discovers models and establishes stream readiness before exposing the server.
+    /// Discovers models, initializes loaded model properties, and establishes stream readiness before exposing the server.
     /// </summary>
     private async Task InitializeAsync(CancellationToken cancellationToken)
     {
         await this.ReadServerPropsAsync(cancellationToken).ConfigureAwait(false);
         await this.EnumerateModelsAsync(cancellationToken).ConfigureAwait(false);
+        foreach (Model model in this.models.Values)
+        {
+            if (model.Status == ModelStatus.Loaded)
+            {
+                ModelPropsDto props = await model.ReadModelPropsAsync(cancellationToken).ConfigureAwait(false);
+                model.UpdateModelProperties(props);
+            }
+        }
+
         ServerEventConnection connection = await this.client.OpenServerEventsAsync(
             HttpMethod.Get, "models/sse", cancellationToken: cancellationToken).ConfigureAwait(false);
         foreach (Model model in this.models.Values)
@@ -317,6 +254,86 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
         foreach (ModelDto dto in response.Value.Data)
         {
             this.models.Add(dto.Id, this.CreateModel(dto));
+        }
+    }
+
+    private Task BeginShutdown()
+    {
+        TaskCompletionSource completion;
+        Task cancellation;
+        lock (this.lifetimeLock)
+        {
+            if (this.shutdownTask is { } shutdown)
+            {
+                return shutdown;
+            }
+
+            completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            this.shutdownTask = completion.Task;
+            // CancelAsync marks the token canceled immediately, without running callbacks here.
+            cancellation = this.cts.CancelAsync();
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await this.ShutdownAsync(cancellation).ConfigureAwait(false);
+                completion.SetResult();
+            }
+            catch (Exception error)
+            {
+                completion.SetException(error);
+            }
+        });
+        return completion.Task;
+    }
+
+    private async Task ShutdownAsync(Task cancellation)
+    {
+        try
+        {
+            foreach (Model model in this.models.Values)
+            {
+                model.CancelPendingOperation();
+            }
+
+            await Task.WhenAll(cancellation, this.EventProcessingTask).ConfigureAwait(false);
+        }
+        finally
+        {
+            try
+            {
+                this.client.Dispose();
+            }
+            finally
+            {
+                this.cts.Dispose();
+            }
+        }
+    }
+
+    private static async Task ObserveShutdownAsync(Task shutdown)
+    {
+        try
+        {
+            await shutdown.ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            Trace.TraceError("Server shutdown failed: {0}", error);
+        }
+    }
+
+    private async Task CleanupFailedInitializationAsync()
+    {
+        try
+        {
+            await this.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            Trace.TraceError("Server initialization cleanup failed: {0}", error);
         }
     }
 

@@ -102,6 +102,11 @@ internal static class Extensions
             result |= ModelModalities.Video;
         }
 
+        if (dto.Decisions)
+        {
+            result |= ModelModalities.Decisions;
+        }
+
         return result;
     }
 }

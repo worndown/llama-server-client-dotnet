@@ -10,7 +10,8 @@ public enum ModelModalities
     Text = 1,
     Image = 2,
     Video = 4,
-    Audio = 8
+    Audio = 8,
+    Decisions = 16
 }
 
 /// <summary>

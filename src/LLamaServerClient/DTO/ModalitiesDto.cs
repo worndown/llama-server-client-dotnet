@@ -12,4 +12,7 @@ internal sealed class ModalitiesDto
 
     [JsonPropertyName("audio")]
     public bool Audio { get; set; }
+
+    [JsonPropertyName("decisions")]
+    public bool Decisions { get; set; }
 }

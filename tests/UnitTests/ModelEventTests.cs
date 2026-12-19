@@ -267,6 +267,7 @@ public sealed class ModelEventTests
 
         using LLamaServer server = await LLamaServer.ConnectAsync(
             new Uri("http://localhost/"), httClient: httpClient).WaitAsync(Watchdog);
+        int initialModelPropsRequests = Volatile.Read(ref modelPropsRequests);
         Model model = server.Models.Single(model => model.Id == "test-model");
         ModelStatus initialStatus = load ? ModelStatus.Unloaded : ModelStatus.Loaded;
         await events.ReadStarted.Task.WaitAsync(Watchdog);
@@ -284,7 +285,7 @@ public sealed class ModelEventTests
         await barrierPropsRequested.Task.WaitAsync(Watchdog);
 
         Assert.AreEqual(initialStatus, model.Status);
-        Assert.AreEqual(0, Volatile.Read(ref modelPropsRequests));
+        Assert.AreEqual(initialModelPropsRequests, Volatile.Read(ref modelPropsRequests));
         Assert.AreEqual(1, Volatile.Read(ref operationRequests));
         Assert.IsFalse(operation.IsCompleted);
 
@@ -298,7 +299,7 @@ public sealed class ModelEventTests
         await operation.WaitAsync(Watchdog);
 
         Assert.AreEqual(load ? ModelStatus.Loaded : ModelStatus.Unloaded, model.Status);
-        Assert.AreEqual(load ? 1 : 0, Volatile.Read(ref modelPropsRequests));
+        Assert.AreEqual(initialModelPropsRequests + (load ? 1 : 0), Volatile.Read(ref modelPropsRequests));
         events.Complete();
         await events.EndOfStreamReached.Task.WaitAsync(Watchdog);
     }
@@ -318,6 +319,7 @@ public sealed class ModelEventTests
         TaskCompletionSource propsRequested = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource<HttpResponseMessage> propsResponse = new(TaskCreationOptions.RunContinuationsAsynchronously);
         int loadRequests = 0;
+        int modelPropsRequests = 0;
         using HttpClient httpClient = new(new TestHttpMessageHandler((request, token) =>
         {
             switch (request.RequestUri!.AbsolutePath)
@@ -346,6 +348,11 @@ public sealed class ModelEventTests
                     return Task.FromResult(JsonResponse("{\"success\":true}"));
                 case "/props":
                     Assert.AreEqual("?model=test-model", request.RequestUri.Query);
+                    if (Interlocked.Increment(ref modelPropsRequests) == 1 && initiallyLoaded)
+                    {
+                        return Task.FromResult(JsonResponse("{}"));
+                    }
+
                     propsRequested.SetResult();
                     return propsResponse.Task.WaitAsync(token);
                 default:
@@ -355,7 +362,9 @@ public sealed class ModelEventTests
 
         using LLamaServer server = await LLamaServer.ConnectAsync(
             new Uri("http://localhost/"), httClient: httpClient).WaitAsync(Watchdog);
+        int initialModelPropsRequests = Volatile.Read(ref modelPropsRequests);
         Model model = server.Models.Single();
+        SamplingSettings? initialSamplingSettings = model.SamplingSettings;
         Assert.AreEqual(initiallyLoaded ? ModelStatus.Loaded : ModelStatus.Unloaded, model.Status);
         await events.ReadStarted.Task.WaitAsync(Watchdog);
         string loadedEvent = includeMetadata
@@ -386,7 +395,8 @@ public sealed class ModelEventTests
         Assert.AreEqual(includeMetadata ? 4096 : 0, model.ContextLength);
         Assert.AreEqual(includeMetadata ? 8192 : 0, model.MaxContextLength);
         Assert.AreEqual(includeMetadata ? "metadata-type" : string.Empty, model.FType);
-        Assert.IsNull(model.SamplingSettings);
+        Assert.AreSame(initialSamplingSettings, model.SamplingSettings);
+        Assert.AreEqual(initialModelPropsRequests + 1, Volatile.Read(ref modelPropsRequests));
         Assert.IsFalse(operation.IsCompleted);
 
         propsResponse.SetResult(JsonResponse("""

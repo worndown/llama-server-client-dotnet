@@ -102,7 +102,8 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     public string FType { get; private set; } = string.Empty;
 
     /// <summary>
-    /// Media marker.
+    /// Randomized, per-instance placeholder generated at startup to mark
+    /// where multimodal inputs (like images or audio) belong inside a prompt.
     /// </summary>
     public string MediaMarker { get; private set; } = string.Empty;
 
@@ -110,6 +111,11 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     /// Number of server slots (--parallel parameter).
     /// </summary>
     public int TotalSlots { get; private set; }
+
+    /// <summary>
+    /// Whether server has entered its idle sleep and unloaded the model from GPU memory.
+    /// </summary>
+    public bool IsSleeping { get; private set; }
 
     /// <summary>
     /// Effective sampling settings.
@@ -264,6 +270,7 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
         this.MediaMarker = props.MediaMarker;
         this.FType = props.ModelFtype;
         this.TotalSlots = props.TotalSlots;
+        this.IsSleeping = props.IsSleeping;
     }
 
     /// <summary>
