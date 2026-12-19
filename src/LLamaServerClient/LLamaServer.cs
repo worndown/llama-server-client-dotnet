@@ -55,10 +55,23 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     /// <remarks>
     /// Successful connection includes property initialization for already-loaded models.
     /// </remarks>
+    /// <exception cref="InvalidOperationException">LLAMA_SERVER_ENDPOINT is missing or invalid, or the single-model server lists an invalid number of models.</exception>
+    /// <exception cref="HttpRequestException">A request fails; unsuccessful HTTP responses retain their status code.</exception>
+    /// <exception cref="IOException">A response stream fails.</exception>
+    /// <exception cref="JsonException">A required server response is malformed or unusable.</exception>
+    /// <exception cref="OperationCanceledException">The caller cancels or HttpClient reaches its native timeout.</exception>
     public static Task<LLamaServer> ConnectAsync(CancellationToken cancellationToken = default)
     {
+        string? setting = Environment.GetEnvironmentVariable("LLAMA_SERVER_ENDPOINT");
+        if (!Uri.TryCreate(setting, UriKind.Absolute, out Uri? endpoint) ||
+            (endpoint.Scheme != Uri.UriSchemeHttp && endpoint.Scheme != Uri.UriSchemeHttps) ||
+            endpoint.UserInfo.Length != 0)
+        {
+            throw new InvalidOperationException("LLAMA_SERVER_ENDPOINT must be set to an absolute HTTP or HTTPS URI without user information.");
+        }
+
         return ConnectAsync(
-            new Uri(Environment.GetEnvironmentVariable("LLAMA_SERVER_ENDPOINT") ?? throw new LLamaServerException("LLAMA_SERVER_ENDPOINT is not set.")),
+            endpoint,
             Environment.GetEnvironmentVariable("LLAMA_SERVER_API_KEY"),
             httClient: null,
             cancellationToken);
@@ -75,6 +88,13 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     /// <remarks>
     /// Successful connection includes property initialization for already-loaded models.
     /// </remarks>
+    /// <exception cref="ArgumentNullException">baseUri is null.</exception>
+    /// <exception cref="ArgumentException">baseUri is not an absolute HTTP or HTTPS URI without user information.</exception>
+    /// <exception cref="InvalidOperationException">The single-model server lists an invalid number of models.</exception>
+    /// <exception cref="HttpRequestException">A request fails; unsuccessful HTTP responses retain their status code.</exception>
+    /// <exception cref="IOException">A response stream fails.</exception>
+    /// <exception cref="JsonException">A required server response is malformed or unusable.</exception>
+    /// <exception cref="OperationCanceledException">The caller cancels or HttpClient reaches its native timeout.</exception>
     public static async Task<LLamaServer> ConnectAsync(
         Uri baseUri,
         string? apiKey = null,
@@ -125,7 +145,7 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     {
         try
         {
-            JsonResponse<StatusResponseDto> response = await this.client.SendWithJsonAsync<StatusResponseDto>(
+            Response<StatusResponseDto> response = await this.client.SendWithResponseAsync<StatusResponseDto>(
                 HttpMethod.Get, "health", null, false, cancellationToken).ConfigureAwait(false);
 
             if (response is { Status: HttpStatusCode.OK, Value: { Status: "ok", Error: null } })
@@ -212,6 +232,19 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     {
         // TODO: check if --props is set and set flag allowing using POST /prop
         using JsonDocument doc = await this.client.SendAsync(HttpMethod.Get, "props", null, true, cancellationToken).ConfigureAwait(false);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object)
+        {
+            throw new JsonException("Server properties must be a JSON object.");
+        }
+
+        foreach (string property in new[] { "role", "build_info" })
+        {
+            if (doc.RootElement.TryGetProperty(property, out JsonElement field) && field.ValueKind != JsonValueKind.String)
+            {
+                throw new JsonException($"Server properties.{property} must be a string.");
+            }
+        }
+
         if (doc.RootElement.TryGetProperty("role", out JsonElement value) &&
             value.ValueKind == JsonValueKind.String &&
             value.GetString() == "router")
@@ -238,15 +271,17 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     /// </summary>
     private async Task EnumerateModelsAsync(CancellationToken cancellationToken = default)
     {
-        JsonResponse<ModelsResponseDto> response = await this.client.SendWithJsonAsync<ModelsResponseDto>(
+        Response<ModelsResponseDto> response = await this.client.SendWithResponseAsync<ModelsResponseDto>(
             HttpMethod.Get, "models", null, true, cancellationToken).ConfigureAwait(false);
+
+        Dictionary<string, ModelDto> listed = ResponseValidation.ValidateModels(response.Value);
 
         if (!this.RouterMode && response.Value.Data.Count != 1)
         {
-            throw new LLamaServerException($"Expected 1 model, actual: {response.Value.Data.Count}.", response.Json);
+            throw new InvalidOperationException($"Single-model server must list exactly 1 model; actual count: {response.Value.Data.Count}.");
         }
 
-        foreach (ModelDto dto in response.Value.Data)
+        foreach (ModelDto dto in listed.Values)
         {
             this.models.Add(dto.Id, this.CreateModel(dto));
         }
@@ -337,11 +372,12 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     /// <summary>
     /// Returns an endpoint URI whose path ends with a single slash.
     /// </summary>
-    private static Uri NormalizeEndpoint(Uri endpoint)
+    private static Uri NormalizeEndpoint(Uri baseUri)
     {
-        return new UriBuilder(endpoint)
+        RestClient.ValidateBaseUri(baseUri);
+        return new UriBuilder(baseUri)
         {
-            Path = endpoint.AbsolutePath.TrimEnd('/') + "/"
+            Path = baseUri.AbsolutePath.TrimEnd('/') + "/"
         }.Uri;
     }
 

@@ -13,7 +13,7 @@ internal class Program
 
         try
         {
-            server = await LLamaServer.ConnectAsync();
+            server = await LLamaServer.ConnectAsync(cts.Token);
             CheckHealthResult check = await server.CheckHealthAsync();
             Console.WriteLine($"Health: {check.Success}");
             IReadOnlyList<Model> models = server.Models;
@@ -31,7 +31,7 @@ internal class Program
                 }
             }
         }
-        catch (TaskCanceledException)
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
         }
         catch (Exception ex)

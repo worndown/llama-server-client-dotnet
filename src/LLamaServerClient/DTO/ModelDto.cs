@@ -5,6 +5,7 @@ namespace LLamaServerClient.DTO;
 internal sealed class ModelsResponseDto
 {
     [JsonPropertyName("data")]
+    [JsonRequired]
     public List<ModelDto> Data { get; set; } = [];
 }
 

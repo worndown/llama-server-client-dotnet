@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using LLamaServerClient;
 using LLamaServerClient.DTO;
@@ -53,6 +54,25 @@ public sealed class ModelEventTests
     public void InvalidLifecycleEnvelopesAreRejected(string json)
     {
         Assert.ThrowsExactly<JsonException>(() => JsonSerializer.Deserialize<ModelEventDto>(json));
+    }
+
+    [TestMethod]
+    [DataRow("id")]
+    [DataRow("architecture")]
+    [DataRow("architecture.input_modalities")]
+    [DataRow("architecture.output_modalities")]
+    [DataRow("meta")]
+    [DataRow("meta.ftype")]
+    public void LoadedEventsRejectNullMembersUsedByUpdates(string field)
+    {
+        JsonNode message = JsonNode.Parse(JsonSerializer.Serialize(CreateLoadedEvent()))!;
+        JsonNode info = message["data"]!["info"]!;
+        string[] path = field.Split('.');
+        JsonNode parent = path.Length == 1 ? info : info[path[0]]!;
+        parent[path[^1]] = null;
+
+        JsonException error = Assert.ThrowsExactly<JsonException>(() => JsonSerializer.Deserialize<ModelEventDto>(message.ToJsonString()));
+        StringAssert.Contains(error.Message, $"info.{field}");
     }
 
     [TestMethod]

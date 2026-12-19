@@ -105,6 +105,7 @@ public sealed partial class SseRecoveryTests
     {
         using Context context = new();
         ControlledEventStream stream = context.NewStream();
+        stream.Complete();
         context.Open = (_, _) => Task.FromResult(StreamResponse(stream, HttpStatusCode.ServiceUnavailable));
 
         HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => context.ConnectAsync());
@@ -224,11 +225,12 @@ public sealed partial class SseRecoveryTests
         context.Streams[0].Complete();
         await AdvanceRetryAsync(context, 0);
         await server.EventProcessingTask.WaitAsync(Watchdog);
-        LLamaServerException failure = await Assert.ThrowsExactlyAsync<LLamaServerException>(() => active.WaitAsync(Watchdog));
-        await Assert.ThrowsExactlyAsync<LLamaServerException>(() => queued.WaitAsync(Watchdog));
-        await Assert.ThrowsExactlyAsync<LLamaServerException>(() => model.LoadAsync());
-        await Assert.ThrowsExactlyAsync<LLamaServerException>(() => model.UnloadAsync());
-        Assert.IsInstanceOfType<HttpRequestException>(failure.InnerException);
+        HttpRequestException failure = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => active.WaitAsync(Watchdog));
+        Assert.AreSame(failure, await Assert.ThrowsExactlyAsync<HttpRequestException>(() => queued.WaitAsync(Watchdog)));
+        Assert.AreSame(failure, await Assert.ThrowsExactlyAsync<HttpRequestException>(() => model.LoadAsync()));
+        Assert.AreSame(failure, await Assert.ThrowsExactlyAsync<HttpRequestException>(() => model.UnloadAsync()));
+        Assert.AreEqual(HttpStatusCode.Unauthorized, failure.StatusCode);
+        StringAssert.Contains(failure.StackTrace!, "OpenServerEventsAsync");
         Assert.AreEqual(1, context.OperationRequests);
         Assert.AreEqual(2, context.OpenCount);
         Assert.AreEqual(0, context.Clock.ActiveTimers);
@@ -252,11 +254,11 @@ public sealed partial class SseRecoveryTests
 
         context.Streams[5].Complete();
         await server.EventProcessingTask.WaitAsync(Watchdog);
-        LLamaServerException failure = await Assert.ThrowsExactlyAsync<LLamaServerException>(() => active.WaitAsync(Watchdog));
-        StringAssert.Contains(failure.Message, "exhausted");
-        Assert.IsInstanceOfType<IOException>(failure.InnerException);
-        await Assert.ThrowsExactlyAsync<LLamaServerException>(() => queued.WaitAsync(Watchdog));
-        await Assert.ThrowsExactlyAsync<LLamaServerException>(() => server.Models[0].LoadAsync());
+        IOException failure = await Assert.ThrowsExactlyAsync<IOException>(() => active.WaitAsync(Watchdog));
+        StringAssert.Contains(failure.Message, "SSE stream ended");
+        StringAssert.Contains(failure.StackTrace!, "RunEventSessionAsync");
+        Assert.AreSame(failure, await Assert.ThrowsExactlyAsync<IOException>(() => queued.WaitAsync(Watchdog)));
+        Assert.AreSame(failure, await Assert.ThrowsExactlyAsync<IOException>(() => server.Models[0].LoadAsync()));
         Assert.AreEqual(6, context.OpenCount);
         Assert.AreEqual(1, context.OperationRequests);
     }
@@ -370,7 +372,7 @@ public sealed partial class SseRecoveryTests
         // Finish with a fatal response so the pending default-token operation is observed.
         context.Open = (_, _) => Task.FromResult(JsonResponse("{}", HttpStatusCode.Forbidden));
         await AdvanceRetryAsync(context, 1);
-        await Assert.ThrowsExactlyAsync<LLamaServerException>(() => pending.WaitAsync(Watchdog));
+        await Assert.ThrowsExactlyAsync<HttpRequestException>(() => pending.WaitAsync(Watchdog));
     }
 
     [TestMethod]
@@ -381,9 +383,9 @@ public sealed partial class SseRecoveryTests
         Task load = server.Models[0].LoadAsync();
         InvalidOperationException cause = new("reader bug");
         context.Streams[0].Complete(cause);
-        LLamaServerException failure = await Assert.ThrowsExactlyAsync<LLamaServerException>(() => load.WaitAsync(Watchdog));
+        InvalidOperationException failure = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => load.WaitAsync(Watchdog));
         await server.EventProcessingTask.WaitAsync(Watchdog);
-        Assert.AreSame(cause, failure.InnerException);
+        Assert.AreSame(cause, failure);
         Assert.AreEqual(1, context.OpenCount);
     }
 
@@ -406,7 +408,8 @@ public sealed partial class SseRecoveryTests
         await AdvanceRetryAsync(context, 0);
         foreach (Task operation in operations)
         {
-            await Assert.ThrowsExactlyAsync<LLamaServerException>(() => operation.WaitAsync(Watchdog));
+            HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => operation.WaitAsync(Watchdog));
+            Assert.AreEqual(status, error.StatusCode);
         }
 
         await server.EventProcessingTask.WaitAsync(Watchdog);
@@ -419,13 +422,14 @@ public sealed partial class SseRecoveryTests
     public async Task ReconciliationHttpFailureIsSupervisedAndTerminal()
     {
         using Context context = new();
-        context.Snapshot = _ => Task.FromException<ModelsResponseDto>(
-            new HttpRequestException("snapshot forbidden", null, HttpStatusCode.Forbidden));
+        context.Snapshot = _ => ThrowSnapshotFailure();
         using LLamaServer server = await context.ConnectAsync();
         Task load = server.Models[0].LoadAsync();
         context.Streams[0].Complete();
         await AdvanceRetryAsync(context, 0);
-        await Assert.ThrowsExactlyAsync<LLamaServerException>(() => load.WaitAsync(Watchdog));
+        HttpRequestException failure = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => load.WaitAsync(Watchdog));
+        Assert.AreEqual(HttpStatusCode.Forbidden, failure.StatusCode);
+        StringAssert.Contains(failure.StackTrace!, nameof(ThrowSnapshotFailure));
         await server.EventProcessingTask.WaitAsync(Watchdog);
         Assert.AreEqual(2, context.OpenCount);
         Assert.IsTrue(context.Streams[1].Disposed);
@@ -447,8 +451,8 @@ public sealed partial class SseRecoveryTests
         Task load = server.Models[0].LoadAsync();
         context.Streams[0].Complete();
         await AdvanceRetryAsync(context, 0);
-        LLamaServerException failure = await Assert.ThrowsExactlyAsync<LLamaServerException>(() => load.WaitAsync(Watchdog));
-        Assert.IsInstanceOfType<HttpRequestException>(failure.InnerException);
+        HttpRequestException failure = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => load.WaitAsync(Watchdog));
+        Assert.AreEqual(HttpStatusCode.Forbidden, failure.StatusCode);
     }
 
     [TestMethod]
@@ -525,8 +529,17 @@ public sealed partial class SseRecoveryTests
             alphaProperties.SetResult(JsonResponse("{}", HttpStatusCode.ServiceUnavailable));
         }
 
-        LLamaServerException error = await Assert.ThrowsExactlyAsync<LLamaServerException>(() => alpha.WaitAsync(Watchdog));
-        Assert.IsInstanceOfType(error.InnerException, timeout ? typeof(TimeoutException) : typeof(HttpRequestException));
+        if (timeout)
+        {
+            TimeoutException error = await Assert.ThrowsExactlyAsync<TimeoutException>(() => alpha.WaitAsync(Watchdog));
+            StringAssert.Contains(error.StackTrace!, "WithDeadlineAsync");
+        }
+        else
+        {
+            HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => alpha.WaitAsync(Watchdog));
+            Assert.AreEqual(HttpStatusCode.ServiceUnavailable, error.StatusCode);
+            StringAssert.Contains(error.StackTrace!, "SendWithResponseAsync");
+        }
         Assert.AreEqual(ModelStatus.Unknown, server.Models[0].Status);
         Assert.AreEqual("known", server.Models[0].FType);
         Assert.IsFalse(beta.IsCompleted);
@@ -604,7 +617,7 @@ public sealed partial class SseRecoveryTests
         Task load = model.LoadAsync();
         context.Streams[0].Complete();
         await AdvanceRetryAsync(context, 0);
-        LLamaServerException failure = await Assert.ThrowsExactlyAsync<LLamaServerException>(() => load.WaitAsync(Watchdog));
+        InvalidOperationException failure = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => load.WaitAsync(Watchdog));
         StringAssert.Contains(failure.Message, "no longer listed");
         Assert.AreSame(model, server.Models[0]);
         Assert.AreEqual(2, server.Models.Count);
@@ -682,6 +695,8 @@ public sealed partial class SseRecoveryTests
     }
 
     private static TaskCompletionSource<T> NewCompletion<T>() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static Task<ModelsResponseDto> ThrowSnapshotFailure()
+        => throw new HttpRequestException("snapshot forbidden", null, HttpStatusCode.Forbidden);
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static ModelsResponseDto Models(string alphaStatus = "unloaded") => new()
     {

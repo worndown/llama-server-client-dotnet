@@ -114,9 +114,10 @@ public sealed class ModelLifecycleTests
 
         response.SetResult(ErrorResponse(status, message));
 
-        LLamaServerException error = await Assert.ThrowsExactlyAsync<LLamaServerException>(
+        HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(
             () => operation.WaitAsync(Watchdog));
-        Assert.AreEqual($"Error unloading 'test-model'. HTTP/{(int)status}: {message}.", error.Message);
+        Assert.AreEqual(status, error.StatusCode);
+        StringAssert.Contains(error.Message, message);
         await AssertSubsequentOperationAsync(context);
         Assert.AreEqual(2, context.RequestCount);
     }
@@ -177,9 +178,9 @@ public sealed class ModelLifecycleTests
         Assert.IsFalse(operation.IsCompleted);
         response.SetResult(Response());
 
-        LLamaServerException error = await Assert.ThrowsExactlyAsync<LLamaServerException>(
+        InvalidOperationException error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
             () => operation.WaitAsync(Watchdog));
-        Assert.AreEqual($"Unexpected model status: {context.Opposite}.", error.Message);
+        StringAssert.Contains(error.Message, $"expected {context.Target}, received {context.Opposite}");
         await AssertSubsequentOperationAsync(context);
     }
 
@@ -209,9 +210,9 @@ public sealed class ModelLifecycleTests
         }
         else
         {
-            LLamaServerException error = await Assert.ThrowsExactlyAsync<LLamaServerException>(
+            InvalidOperationException error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
                 () => operation.WaitAsync(Watchdog));
-            Assert.AreEqual($"Unexpected model status: {first}.", error.Message);
+            StringAssert.Contains(error.Message, $"expected {context.Target}, received {first}");
         }
 
         Assert.AreEqual(last, context.Model.Status);
@@ -344,7 +345,7 @@ public sealed class ModelLifecycleTests
     public async Task ConcurrentFailureAndNotificationsCannotCancelDisposedRegistration(bool load)
     {
         using OperationContext context = new(load);
-        LLamaServerException failure = new("refresh failed", new IOException("original cause"));
+        IOException failure = new("refresh failed");
         for (int trial = 0; trial < 32; trial++)
         {
             context.Model.SetModelStatus(ModelStatus.Loading);
@@ -366,7 +367,7 @@ public sealed class ModelLifecycleTests
             {
                 await operation.WaitAsync(Watchdog);
             }
-            catch (LLamaServerException error)
+            catch (IOException error)
             {
                 Assert.AreSame(failure, error);
             }
@@ -383,15 +384,17 @@ public sealed class ModelLifecycleTests
             return;
         }
 
-        LLamaServerException error = await Assert.ThrowsExactlyAsync<LLamaServerException>(
-            () => operation.WaitAsync(Watchdog));
-        string message = responseKind == 1
-            ? $"Error {(context.Load ? "loading" : "unloading")} 'test-model'. HTTP/503: rejected."
-            : context.Load ? "Unexpected HTTP/200 response." : "Error unloading model 'test-model'.";
-        Assert.AreEqual(message, error.Message);
-        if (responseKind == 2 && context.Load)
+        if (responseKind == 1)
         {
-            Assert.AreEqual("{\"success\":false}", error.RawJsonResponse);
+            HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => operation.WaitAsync(Watchdog));
+            Assert.AreEqual(HttpStatusCode.ServiceUnavailable, error.StatusCode);
+            StringAssert.Contains(error.Message, "rejected");
+        }
+        else
+        {
+            InvalidOperationException error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => operation.WaitAsync(Watchdog));
+            StringAssert.Contains(error.Message, "success: false");
+            StringAssert.Contains(error.Message, "test-model");
         }
     }
 

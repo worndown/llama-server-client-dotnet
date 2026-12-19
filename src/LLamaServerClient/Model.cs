@@ -1,10 +1,8 @@
-﻿using LLamaServerClient.DTO;
+﻿using System.Runtime.ExceptionServices;
+using LLamaServerClient.DTO;
 
 namespace LLamaServerClient;
 
-/// <summary>
-/// Represents LLaMA model.
-/// </summary>
 public abstract partial class Model : IEquatable<Model>, IComparable<Model>
 {
     private readonly Lock statusLock = new();
@@ -12,7 +10,7 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     private ModelStatus status;
     private OperationRegistration? operation;
     private readonly CancellationTokenSource terminalFailureCancellation = new();
-    private LLamaServerException? terminalFailure;
+    private ExceptionDispatchInfo? terminalFailure;
 
     /// <summary>
     /// Initializes a new instance of the Model class.
@@ -226,6 +224,7 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
 
     internal void UpdateModelInfo(ModelDto dto)
     {
+        ResponseValidation.ValidateModel(dto, $"Model '{this.Id}'");
         this.InputModalities = ConvertModalities(dto.Architecture.InputModalities);
         this.OutputModalities = ConvertModalities(dto.Architecture.OutputModalities);
         this.MaxContextLength = dto.ContextLength ?? this.MaxContextLength;
@@ -243,6 +242,7 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     /// <param name="data">Model loaded event data.</param>
     internal void UpdateLoadedModel(LoadedDataDto data)
     {
+        ResponseValidation.ValidateLoadedData(data, $"Loaded event for '{this.Id}'");
         ModelStatus status = ConvertStatus(data.Status);
         if (status != ModelStatus.Loaded)
         {
@@ -263,6 +263,7 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     /// <param name="props">Response returned by the /props endpoint.</param>
     internal virtual void UpdateModelProperties(ModelPropsDto props)
     {
+        ResponseValidation.ValidateProperties(props, $"Properties for '{this.Id}'");
         this.SamplingSettings = props.DefaultGenerationSettings.Params.Convert();
         this.Capabilities = props.ChatTemplateCaps.AsFlags();
         this.ReasoningEfforts = props.ChatTemplateCaps.ReasoningEffortLevels.AsReadOnly();
@@ -311,13 +312,9 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
         ModelModalities result = ModelModalities.Unknown;
         foreach (string modality in modalities)
         {
-            if (Enum.TryParse(modality, true, out ModelModalities value))
+            if (Enum.TryParse(modality, true, out ModelModalities value) && Enum.IsDefined(value))
             {
                 result |= value;
-            }
-            else
-            {
-                throw new ArgumentException($"Unsupported modality '{modality}'.", nameof(modalities));
             }
         }
 

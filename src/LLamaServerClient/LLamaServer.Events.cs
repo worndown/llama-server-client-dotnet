@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.ServerSentEvents;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Threading.Channels;
 using LLamaServerClient.DTO;
@@ -11,10 +12,11 @@ public partial class LLamaServer
 {
     private readonly Dictionary<Model, ModelLifecycle> lifecycle = new();
     private SseTiming timing = new();
+    private ExceptionDispatchInfo? eventFailure;
+    
+    internal Exception? EventFailure => this.eventFailure?.SourceException;
 
     internal Task EventProcessingTask { get; private set; } = Task.CompletedTask;
-    
-    internal LLamaServerException? EventFailure { get; private set; }
 
     internal static async Task<LLamaServer> ConnectAsync(
         Uri baseUri, HttpClient httpClient, SseTiming timing, CancellationToken cancellationToken = default)
@@ -35,7 +37,7 @@ public partial class LLamaServer
     private async Task SuperviseModelEventsAsync(ServerEventConnection initialConnection, CancellationToken token)
     {
         int attempts = 0;
-        Exception? lastDisconnect = null;
+        ExceptionDispatchInfo? lastDisconnect = null;
         ServerEventConnection? connection = initialConnection;
         try
         {
@@ -43,6 +45,11 @@ public partial class LLamaServer
             {
                 token.ThrowIfCancellationRequested();
                 bool reconnect = connection is null;
+                if (reconnect && attempts == this.timing.RetryDelays.Count)
+                {
+                    lastDisconnect!.Throw();
+                }
+
                 using CancellationTokenSource deadline = new(this.timing.AttemptTimeout, this.timing.TimeProvider);
                 using CancellationTokenSource attempt = CancellationTokenSource.CreateLinkedTokenSource(token, deadline.Token);
                 long? healthySince = null;
@@ -52,34 +59,26 @@ public partial class LLamaServer
                 {
                     if (reconnect)
                     {
-                        if (attempts == this.timing.RetryDelays.Count)
-                        {
-                            throw new LLamaServerException("SSE recovery exhausted its reconnect attempts.",
-                                lastDisconnect!);
-                        }
-
                         // The delay is outside the establishment/reconciliation deadline.
                         deadline.CancelAfter(Timeout.InfiniteTimeSpan);
                         await Task.Delay(this.timing.RetryDelays[attempts++], this.timing.TimeProvider, token).ConfigureAwait(false);
                         deadline.CancelAfter(this.timing.AttemptTimeout);
-                        connection = await this.client.OpenServerEventsAsync(
-                            HttpMethod.Get,
-                            "models/sse",
-                            cancellationToken: attempt.Token).ConfigureAwait(false);
+                        connection = await WithDeadlineAsync(
+                            () => this.client.OpenServerEventsAsync(HttpMethod.Get, "models/sse", cancellationToken: attempt.Token),
+                            token, deadline.Token, "SSE connection establishment timed out.").ConfigureAwait(false);
                     }
 
                     await this.RunEventSessionAsync(
                         connection!,
                         reconnect,
                         deadline,
-                        attempt.Token,
                         token,
                         () => healthySince = this.timing.TimeProvider.GetTimestamp(),
                         () => stoppedAt = this.timing.TimeProvider.GetTimestamp()).ConfigureAwait(false);
                 }
                 catch (Exception error) when (!token.IsCancellationRequested && IsRecoverable(error))
                 {
-                    lastDisconnect = error;
+                    lastDisconnect = ExceptionDispatchInfo.Capture(error);
                     Trace.TraceError("SSE disconnected: {0}", error);
                     if (healthySince is { } started &&
                         this.timing.TimeProvider.GetElapsedTime(started, stoppedAt) >= this.timing.HealthyPeriod)
@@ -106,11 +105,11 @@ public partial class LLamaServer
         }
         catch (Exception error)
         {
-            this.EventFailure = error as LLamaServerException ?? new LLamaServerException("SSE processing failed.", error);
+            this.eventFailure = ExceptionDispatchInfo.Capture(error);
             Trace.TraceError("SSE processing terminated: {0}", this.EventFailure);
             foreach (Model model in this.models.Values)
             {
-                model.FailOperations(this.EventFailure);
+                model.FailOperations(this.eventFailure);
             }
         }
         finally
@@ -123,7 +122,7 @@ public partial class LLamaServer
     {
         HttpRequestException { StatusCode: { } status } =>
             status is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests || (int)status >= 500,
-        HttpRequestException or IOException or OperationCanceledException => true,
+        HttpRequestException or IOException or OperationCanceledException or TimeoutException => true,
         _ => false
     };
 
@@ -133,16 +132,20 @@ public partial class LLamaServer
         ServerEventConnection connection,
         bool reconcile,
         CancellationTokenSource deadline,
-        CancellationToken attemptToken,
         CancellationToken token,
         Action ready,
         Action stopped)
     {
         using CancellationTokenSource session = CancellationTokenSource.CreateLinkedTokenSource(token);
-        Channel<SseItem<string>> events = Channel.CreateUnbounded<SseItem<string>>(
-            new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+        
         List<RefreshWork> refreshes = [];
-        Reconciliation? snapshot = reconcile ? this.StartReconciliation(session.Token, attemptToken) : null;
+        Reconciliation? snapshot = reconcile ? this.StartReconciliation(session.Token, deadline.Token) : null;
+        Channel<SseItem<string>> events = Channel.CreateUnbounded<SseItem<string>>(
+            new UnboundedChannelOptions
+            {
+                SingleReader = true,
+                SingleWriter = true
+            });
         Task reader = ReadEventsAsync(connection, events.Writer, session.Token);
         Task<bool> available = events.Reader.WaitToReadAsync(session.Token).AsTask();
         bool reconciliationRequested = false;
@@ -233,8 +236,10 @@ public partial class LLamaServer
         finally
         {
             stopped();
+
             // Invalidate before observing canceled work; no stale result can publish Loaded.
             this.InvalidateModelStates();
+
             try
             {
                 await session.CancelAsync().ConfigureAwait(false);
@@ -265,10 +270,7 @@ public partial class LLamaServer
         }
     }
 
-    private static async Task ReadEventsAsync(
-        ServerEventConnection connection,
-        ChannelWriter<SseItem<string>> writer,
-        CancellationToken token)
+    private static async Task ReadEventsAsync(ServerEventConnection connection, ChannelWriter<SseItem<string>> writer, CancellationToken token)
     {
         try
         {
@@ -343,7 +345,8 @@ public partial class LLamaServer
                 this.lifecycle[model].Generation,
                 timeout,
                 cancellation,
-                model.ReadModelPropsAsync(cancellation.Token)));
+                WithDeadlineAsync(() => model.ReadModelPropsAsync(cancellation.Token), token, timeout.Token,
+                    $"Property refresh for model '{model.Id}' timed out.")));
     }
 
     private async Task CompleteRefreshAsync(RefreshWork work)
@@ -364,28 +367,29 @@ public partial class LLamaServer
                 return;
             }
 
-            Exception cause = error is OperationCanceledException && work.Timeout.IsCancellationRequested
-                ? new TimeoutException("Model property refresh timed out.", error)
-                : error;
-            Trace.TraceError("Property refresh failed for '{0}': {1}", work.Model.Id, cause);
+            Trace.TraceError("Property refresh failed for '{0}': {1}", work.Model.Id, error);
             work.Model.SetModelStatus(ModelStatus.Unknown);
             work.Model.FailPendingOperation(
-                new LLamaServerException($"Error refreshing properties for '{work.Model.Id}'.", cause),
+                error,
                 ModelStatus.Loaded);
         }
     }
 
-    private Reconciliation StartReconciliation(CancellationToken token, CancellationToken? attemptToken = null)
+    private Reconciliation StartReconciliation(CancellationToken token, CancellationToken? attemptDeadline = null)
     {
         CancellationTokenSource timeout = new(this.timing.AttemptTimeout, this.timing.TimeProvider);
         CancellationTokenSource cancellation = CancellationTokenSource.CreateLinkedTokenSource(
-            token, attemptToken ?? timeout.Token);
+            token, attemptDeadline ?? timeout.Token);
         Dictionary<Model, long> generations = this.lifecycle.ToDictionary(pair => pair.Key, pair => pair.Value.Generation);
         return new Reconciliation(
             generations,
             timeout,
             cancellation,
-            this.client.SendAsync<ModelsResponseDto>(HttpMethod.Get, "models", cancellationToken: cancellation.Token));
+            WithDeadlineAsync(
+                () => this.client.SendAsync<ModelsResponseDto>(HttpMethod.Get, "models", cancellationToken: cancellation.Token),
+                token,
+                attemptDeadline ?? timeout.Token,
+                "Model reconciliation timed out."));
     }
 
     private void ApplySnapshot(
@@ -394,7 +398,7 @@ public partial class LLamaServer
         List<RefreshWork> refreshes,
         CancellationToken token)
     {
-        Dictionary<string, ModelDto> listed = result.Data.ToDictionary(dto => dto.Id, StringComparer.Ordinal);
+        Dictionary<string, ModelDto> listed = ResponseValidation.ValidateModels(result);
         foreach ((string id, Model model) in this.models)
         {
             if (this.lifecycle[model].Generation != snapshot.Generations[model])
@@ -406,7 +410,7 @@ public partial class LLamaServer
             if (!listed.TryGetValue(id, out ModelDto? dto))
             {
                 model.SetModelStatus(ModelStatus.Unknown);
-                model.FailPendingOperation(new LLamaServerException($"Model '{model.Id}' is no longer listed by the server."));
+                model.FailPendingOperation(new InvalidOperationException($"Model '{model.Id}' is no longer listed by the server."));
                 continue;
             }
 
@@ -422,6 +426,19 @@ public partial class LLamaServer
                 model.UpdateModelInfo(dto);
                 model.SetModelStatus(status);
             }
+        }
+    }
+
+    private static async Task<T> WithDeadlineAsync<T>(Func<Task<T>> operation, CancellationToken token,
+        CancellationToken deadline, string message)
+    {
+        try
+        {
+            return await operation().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException error) when (deadline.IsCancellationRequested && !token.IsCancellationRequested)
+        {
+            throw new TimeoutException(message, error);
         }
     }
 

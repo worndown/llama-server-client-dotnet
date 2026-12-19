@@ -1,16 +1,16 @@
 ﻿using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Net.ServerSentEvents;
-using System.Text;
 using System.Text.Json;
 
 namespace LLamaServerClient;
 
 /// <summary>
-/// Contains deserialized response value, the original response JSON, and HTTP status code.
+/// Contains a deserialized response value and HTTP status code.
 /// </summary>
-internal sealed record JsonResponse<TResponse>(TResponse Value, string Json, HttpStatusCode Status);
+internal sealed record Response<TResponse>(TResponse Value, HttpStatusCode Status);
+
+internal sealed record ServerError(int? Code, string? Message);
 
 /// <summary>
 /// Sends authenticated REST requests and deserializes JSON responses.
@@ -29,6 +29,16 @@ internal sealed class RestClient : IDisposable
     /// </summary>
     public RestClient(Uri baseUri, string? apiKey, HttpClient? httpClient = null)
     {
+        ValidateBaseUri(baseUri);
+
+        this.baseUri = baseUri;
+        this.apiKey = apiKey;
+        this.httpClient = httpClient ?? new HttpClient();
+        this.ownsHttpClient = httpClient is null;
+    }
+
+    internal static void ValidateBaseUri(Uri baseUri)
+    {
         ArgumentNullException.ThrowIfNull(baseUri);
         if (!baseUri.IsAbsoluteUri ||
             (baseUri.Scheme != Uri.UriSchemeHttp && baseUri.Scheme != Uri.UriSchemeHttps) ||
@@ -36,11 +46,6 @@ internal sealed class RestClient : IDisposable
         {
             throw new ArgumentException("The base URI must be an absolute HTTP or HTTPS URI without user information.", nameof(baseUri));
         }
-
-        this.baseUri = baseUri;
-        this.apiKey = apiKey;
-        this.httpClient = httpClient ?? new HttpClient();
-        this.ownsHttpClient = httpClient is null;
     }
 
     /// <summary>
@@ -84,18 +89,19 @@ internal sealed class RestClient : IDisposable
         bool ensureSuccess = true,
         CancellationToken cancellationToken = default)
     {
-        return (await this.SendWithJsonAsync<TResponse>(method, endpoint, body, ensureSuccess, cancellationToken).ConfigureAwait(false)).Value;
+        return (await this.SendWithResponseAsync<TResponse>(method, endpoint, body, ensureSuccess, cancellationToken).ConfigureAwait(false)).Value;
     }
 
     /// <summary>
-    /// Sends an authenticated request and returns both the deserialized response and its original JSON text.
+    /// Sends an authenticated request and returns the deserialized response and HTTP status.
     /// </summary>
-    public async Task<JsonResponse<TResponse>> SendWithJsonAsync<TResponse>(
+    public async Task<Response<TResponse>> SendWithResponseAsync<TResponse>(
         HttpMethod method,
         string endpoint,
         object? body = null,
         bool ensureSuccess = true,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Func<HttpStatusCode, ServerError?, bool>? tolerateError = null)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
         ArgumentNullException.ThrowIfNull(method);
@@ -118,17 +124,19 @@ internal sealed class RestClient : IDisposable
             HttpCompletionOption.ResponseHeadersRead,
             cancellationToken).ConfigureAwait(false);
 
-        if (ensureSuccess)
+        if (ensureSuccess && !response.IsSuccessStatusCode)
         {
-            response.EnsureSuccessStatusCode();
+            ServerError? error = await ReadErrorAsync(response, cancellationToken).ConfigureAwait(false);
+            if (tolerateError?.Invoke(response.StatusCode, error) == true)
+            {
+                return new Response<TResponse>(default!, response.StatusCode);
+            }
+
+            throw CreateHttpException(response, error);
         }
 
         await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        using MemoryStream buffer = new();
-        await stream.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
-        buffer.Position = 0;
-
-        TResponse? result = await JsonSerializer.DeserializeAsync<TResponse>(buffer, JsonOptions, cancellationToken).ConfigureAwait(false);
+        TResponse? result = await JsonSerializer.DeserializeAsync<TResponse>(stream, JsonOptions, cancellationToken).ConfigureAwait(false);
         if (result is null ||
             result is JsonElement { ValueKind: JsonValueKind.Null } ||
             result is JsonDocument { RootElement.ValueKind: JsonValueKind.Null })
@@ -141,13 +149,7 @@ internal sealed class RestClient : IDisposable
             throw new JsonException("The server returned a JSON-null response.");
         }
 
-        return new JsonResponse<TResponse>(
-            result,
-            Encoding.UTF8.GetString(
-                buffer.GetBuffer(),
-                0,
-                checked((int)buffer.Length)),
-            response.StatusCode);
+        return new Response<TResponse>(result, response.StatusCode);
     }
 
     public async Task<ServerEventConnection> OpenServerEventsAsync(
@@ -180,7 +182,11 @@ internal sealed class RestClient : IDisposable
                 request,
                 HttpCompletionOption.ResponseHeadersRead,
                 cancellationToken).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            if (!response.IsSuccessStatusCode)
+            {
+                ServerError? error = await ReadErrorAsync(response, cancellationToken).ConfigureAwait(false);
+                throw CreateHttpException(response, error);
+            }
 
             Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
             return new ServerEventConnection(request, response, stream);
@@ -191,6 +197,50 @@ internal sealed class RestClient : IDisposable
             request.Dispose();
             throw;
         }
+    }
+
+    private static async Task<ServerError?> ReadErrorAsync(HttpResponseMessage response, CancellationToken token)
+    {
+        try
+        {
+            await using Stream stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+            using JsonDocument document = await JsonDocument.ParseAsync(stream, cancellationToken: token).ConfigureAwait(false);
+            if (document.RootElement.ValueKind != JsonValueKind.Object ||
+                !document.RootElement.TryGetProperty("error", out JsonElement error) ||
+                error.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            int? code = error.TryGetProperty("code", out JsonElement codeValue) &&
+                codeValue.ValueKind == JsonValueKind.Number &&
+                codeValue.TryGetInt32(out int number) ? number : null;
+
+            string? message = error.TryGetProperty("message", out JsonElement messageValue) &&
+                messageValue.ValueKind == JsonValueKind.String ? messageValue.GetString() : null;
+
+            return new ServerError(code, message);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static HttpRequestException CreateHttpException(HttpResponseMessage response, ServerError? error)
+    {
+        string message = $"HTTP/{(int)response.StatusCode} ({response.ReasonPhrase}).";
+        if (error?.Code is { } code)
+        {
+            message += $" Server error code: {code}.";
+        }
+
+        if (!string.IsNullOrWhiteSpace(error?.Message))
+        {
+            message += $" {error.Message}";
+        }
+
+        return new HttpRequestException(message, null, response.StatusCode);
     }
 
     /// <summary>
@@ -209,25 +259,5 @@ internal sealed class RestClient : IDisposable
         }
 
         return uri;
-    }
-}
-
-/// <summary>
-/// Owns an established SSE request until its reader stops.
-/// </summary>
-internal sealed class ServerEventConnection(HttpRequestMessage request, HttpResponseMessage response, Stream stream) : IDisposable
-{
-    private int disposed;
-
-    public IAsyncEnumerable<SseItem<string>> ReadAsync(CancellationToken cancellationToken)
-        => SseParser.Create(stream).EnumerateAsync(cancellationToken);
-
-    public void Dispose()
-    {
-        if (Interlocked.Exchange(ref this.disposed, 1) == 0)
-        {
-            response.Dispose();
-            request.Dispose();
-        }
     }
 }

@@ -54,6 +54,11 @@ internal sealed class ModelEventJsonConverter : JsonConverter<ModelEventDto>
             _ => ReadPayload<UnknownDataDto>(data, options)
         };
 
+        if (payload is LoadedDataDto loaded)
+        {
+            ResponseValidation.ValidateLoadedData(loaded, $"Loaded event for '{model}'");
+        }
+
         return new ModelEventDto
         {
             Model = model,
@@ -98,8 +103,7 @@ internal sealed class ModelEventJsonConverter : JsonConverter<ModelEventDto>
         if (!element.TryGetProperty(propertyName, out JsonElement property) ||
             property.ValueKind != JsonValueKind.String)
         {
-            throw new JsonException(
-                $"'{propertyName}' must be present and must be a JSON string.");
+            throw new JsonException($"'{propertyName}' must be present and must be a JSON string.");
         }
 
         return property.GetString()!;
@@ -110,9 +114,8 @@ internal sealed class ModelEventJsonConverter : JsonConverter<ModelEventDto>
         JsonSerializerOptions options)
         where T : ModelEventDataDto
     {
-        return data.Deserialize<T>(options)
-               ?? throw new JsonException(
-                   $"Could not deserialize payload as {typeof(T).Name}.");
+        return data.Deserialize<T>(options) ??
+               throw new JsonException($"Could not deserialize payload as {typeof(T).Name}.");
     }
 }
 

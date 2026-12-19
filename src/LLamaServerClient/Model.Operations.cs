@@ -1,6 +1,6 @@
 using System.Net;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
-using LLamaServerClient.DTO;
 
 namespace LLamaServerClient;
 
@@ -10,7 +10,9 @@ public abstract partial class Model
 
     // Cancellation and registration cleanup share statusLock, so a failure cannot
     // cancel a source that the operation has already disposed.
-    internal void FailOperations(LLamaServerException failure)
+    internal void FailOperations(Exception failure) => this.FailOperations(ExceptionDispatchInfo.Capture(failure));
+
+    internal void FailOperations(ExceptionDispatchInfo failure)
     {
         lock (this.statusLock)
         {
@@ -19,14 +21,14 @@ public abstract partial class Model
         }
     }
 
-    internal void FailPendingOperation(LLamaServerException failure, ModelStatus? target = null)
+    internal void FailPendingOperation(Exception failure, ModelStatus? target = null)
     {
         lock (this.statusLock)
         {
             if (this.operation is { } current && !current.Completion.Task.IsCompleted &&
                 (target is null || current.Target == target))
             {
-                current.Failure ??= failure;
+                current.Failure ??= ExceptionDispatchInfo.Capture(failure);
                 current.FailureCancellation.Cancel();
             }
         }
@@ -52,7 +54,7 @@ public abstract partial class Model
         {
             if (this.terminalFailure is { } failure)
             {
-                throw failure;
+                failure.Throw();
             }
         }
 
@@ -60,6 +62,7 @@ public abstract partial class Model
             callerToken, this.lifetimeToken, this.terminalFailureCancellation.Token);
         OperationRegistration? registration = null;
         bool acquired = false;
+
         try
         {
             await this.gate.WaitAsync(cancellation.Token).ConfigureAwait(false);
@@ -77,22 +80,36 @@ public abstract partial class Model
                 cancellation.Token, registration.FailureCancellation.Token);
             CancellationToken token = requestCancellation.Token;
             bool load = target == ModelStatus.Loaded;
-            JsonResponse<JsonElement> response = await this.Client.SendWithJsonAsync<JsonElement>(
-                HttpMethod.Post, load ? "models/load" : "models/unload", new { model = this.Id },
-                ensureSuccess: false, token).ConfigureAwait(false);
+            
+            Response<JsonElement> response = await this.Client.SendWithResponseAsync<JsonElement>(
+                HttpMethod.Post,
+                load ? "models/load" : "models/unload",
+                new { model = this.Id },
+                ensureSuccess: true,
+                token,
+                tolerateError: (code, error)
+                    => !load &&
+                       code == HttpStatusCode.BadRequest &&
+                       error is { Code: 400 } &&
+                       string.Equals(error.Message, "model is not running", StringComparison.OrdinalIgnoreCase))
+                .ConfigureAwait(false);
+            
             token.ThrowIfCancellationRequested();
             this.lifetimeToken.ThrowIfCancellationRequested();
 
-            if (response.Status == HttpStatusCode.OK)
+            if ((int)response.Status is >= 200 and <= 299)
             {
-                bool success = load
-                    ? response.Value.Deserialize<SuccessResponseDto>() is { Success: true }
-                    : response.Value.TryGetProperty("success", out JsonElement value) && value.GetBoolean();
-                if (!success)
+                string operationName = load ? "loading" : "unloading";
+                if (response.Value.ValueKind != JsonValueKind.Object ||
+                    !response.Value.TryGetProperty("success", out JsonElement value) ||
+                    value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                 {
-                    throw load
-                        ? new LLamaServerException("Unexpected HTTP/200 response.", response.Json)
-                        : new LLamaServerException($"Error unloading model '{this.Id}'.");
+                    throw new JsonException($"Response for {operationName} model '{this.Id}' must be an object containing boolean 'success'.");
+                }
+
+                if (!value.GetBoolean())
+                {
+                    throw new InvalidOperationException($"Server reported success: false when {operationName} model '{this.Id}'.");
                 }
 
                 lock (this.statusLock)
@@ -106,23 +123,10 @@ public abstract partial class Model
                 ModelStatus result = await registration.Completion.Task.WaitAsync(token).ConfigureAwait(false);
                 if (result != target)
                 {
-                    throw new LLamaServerException($"Unexpected model status: {result}.");
+                    throw new InvalidOperationException($"Error {operationName} model '{this.Id}': expected {target}, received {result}.");
                 }
 
                 return;
-            }
-
-            ErrorResponseDto? error = response.Value.Deserialize<ErrorResponseDto>();
-            if (error is null)
-            {
-                throw new LLamaServerException("Unexpected response JSON.", response.Json);
-            }
-
-            if (load || error.Error.Code != 400 ||
-                !error.Error.Message.Equals("model is not running", StringComparison.OrdinalIgnoreCase))
-            {
-                throw new LLamaServerException(
-                    $"Error {(load ? "loading" : "unloading")} '{this.Id}'. HTTP/{error.Error.Code}: {error.Error.Message}.");
             }
         }
         catch (Exception error)
@@ -137,7 +141,7 @@ public abstract partial class Model
                 if ((this.terminalFailure ?? registration?.Failure) is { } failure)
                 {
                     callerToken.ThrowIfCancellationRequested();
-                    throw failure;
+                    failure.Throw();
                 }
             }
 
@@ -174,6 +178,6 @@ public abstract partial class Model
         public ModelStatus Target { get; } = target;
         public TaskCompletionSource<ModelStatus> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public CancellationTokenSource FailureCancellation { get; } = new();
-        public LLamaServerException? Failure { get; set; }
+        public ExceptionDispatchInfo? Failure { get; set; }
     }
 }

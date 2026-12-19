@@ -254,7 +254,7 @@ public sealed class ConnectionInitializationTests
                 await Assert.ThrowsExactlyAsync<JsonException>(connect);
                 break;
             case "application":
-                await Assert.ThrowsExactlyAsync<NullReferenceException>(connect);
+                await Assert.ThrowsExactlyAsync<JsonException>(connect);
                 break;
             default:
                 IOException error = await Assert.ThrowsExactlyAsync<IOException>(connect);

@@ -374,7 +374,7 @@ public sealed partial class SseRecoveryTests
         using CancellationTokenSource caller = new();
         Model model = server.Models[0];
         Task operation = model.LoadAsync(caller.Token);
-        LLamaServerException cause = new("recorded failure");
+        IOException cause = new("recorded failure");
         try
         {
             if (terminal) { model.FailOperations(cause); }
@@ -389,7 +389,7 @@ public sealed partial class SseRecoveryTests
             }
             else
             {
-                LLamaServerException error = await Assert.ThrowsExactlyAsync<LLamaServerException>(() => operation.WaitAsync(Watchdog));
+                IOException error = await Assert.ThrowsExactlyAsync<IOException>(() => operation.WaitAsync(Watchdog));
                 Assert.AreSame(cause, error);
             }
 
