@@ -14,10 +14,19 @@ public partial class LLamaServer
     private SseTiming timing = new();
     private ExceptionDispatchInfo? eventFailure;
     
+    /// <summary>
+    /// The terminal event-processing failure, or null while processing remains available.
+    /// </summary>
     internal Exception? EventFailure => this.eventFailure?.SourceException;
 
+    /// <summary>
+    /// The supervised event-processing task awaited during shutdown.
+    /// </summary>
     internal Task EventProcessingTask { get; private set; } = Task.CompletedTask;
 
+    /// <summary>
+    /// Connects with a supplied HTTP client and recovery timing configuration.
+    /// </summary>
     internal static async Task<LLamaServer> ConnectAsync(
         Uri baseUri, HttpClient httpClient, SseTiming timing, CancellationToken cancellationToken = default)
     {
@@ -34,6 +43,9 @@ public partial class LLamaServer
         }
     }
 
+    /// <summary>
+    /// Retries recoverable event failures and propagates terminal failures to model operations.
+    /// </summary>
     private async Task SuperviseModelEventsAsync(ServerEventConnection initialConnection, CancellationToken token)
     {
         int attempts = 0;
@@ -118,6 +130,9 @@ public partial class LLamaServer
         }
     }
 
+    /// <summary>
+    /// Identifies transient HTTP, transport, cancellation, and deadline failures eligible for retry.
+    /// </summary>
     private static bool IsRecoverable(Exception error) => error switch
     {
         HttpRequestException { StatusCode: { } status } =>
@@ -128,6 +143,9 @@ public partial class LLamaServer
 
     // Only this loop applies lifecycle changes, snapshots and refresh results.
     // The reader and HTTP tasks run concurrently and are all awaited on shutdown.
+    /// <summary>
+    /// Processes one event session, applying lifecycle events, reconciliation, and refresh results in order.
+    /// </summary>
     private async Task RunEventSessionAsync(
         ServerEventConnection connection,
         bool reconcile,
@@ -270,6 +288,9 @@ public partial class LLamaServer
         }
     }
 
+    /// <summary>
+    /// Reads events into the session channel and completes the writer when reading stops.
+    /// </summary>
     private static async Task ReadEventsAsync(ServerEventConnection connection, ChannelWriter<SseItem<string>> writer, CancellationToken token)
     {
         try
@@ -285,6 +306,9 @@ public partial class LLamaServer
         }
     }
 
+    /// <summary>
+    /// Invalidates refresh generations and marks all model states unknown after a session ends.
+    /// </summary>
     private void InvalidateModelStates()
     {
         foreach ((Model model, ModelLifecycle state) in this.lifecycle)
@@ -294,6 +318,9 @@ public partial class LLamaServer
         }
     }
 
+    /// <summary>
+    /// Applies a lifecycle event, refreshing properties before publishing loaded status.
+    /// </summary>
     private void ApplyLifecycle(Model model, ModelEventDataDto data, List<RefreshWork> refreshes, CancellationToken token)
     {
         this.AdvanceLifecycle(model, refreshes);
@@ -326,6 +353,9 @@ public partial class LLamaServer
         }
     }
 
+    /// <summary>
+    /// Advances the model generation and cancels superseded property refreshes.
+    /// </summary>
     private void AdvanceLifecycle(Model model, List<RefreshWork> refreshes)
     {
         this.lifecycle[model].Generation++;
@@ -335,6 +365,9 @@ public partial class LLamaServer
         }
     }
 
+    /// <summary>
+    /// Starts a property refresh tied to the current model generation and refresh deadline.
+    /// </summary>
     private void StartRefresh(Model model, List<RefreshWork> refreshes, CancellationToken token)
     {
         CancellationTokenSource timeout = new(this.timing.RefreshTimeout, this.timing.TimeProvider);
@@ -349,6 +382,9 @@ public partial class LLamaServer
                     $"Property refresh for model '{model.Id}' timed out.")));
     }
 
+    /// <summary>
+    /// Applies a current refresh or fails the pending load; ignores superseded results.
+    /// </summary>
     private async Task CompleteRefreshAsync(RefreshWork work)
     {
         try
@@ -375,6 +411,9 @@ public partial class LLamaServer
         }
     }
 
+    /// <summary>
+    /// Reads a model snapshot with captured generations and a recovery deadline.
+    /// </summary>
     private Reconciliation StartReconciliation(CancellationToken token, CancellationToken? attemptDeadline = null)
     {
         CancellationTokenSource timeout = new(this.timing.AttemptTimeout, this.timing.TimeProvider);
@@ -392,6 +431,9 @@ public partial class LLamaServer
                 "Model reconciliation timed out."));
     }
 
+    /// <summary>
+    /// Reconciles known models whose generations have not changed since the snapshot began.
+    /// </summary>
     private void ApplySnapshot(
         Reconciliation snapshot,
         ModelsResponseDto result,
@@ -429,6 +471,9 @@ public partial class LLamaServer
         }
     }
 
+    /// <summary>
+    /// Converts library deadline cancellation to a timeout while preserving caller cancellation.
+    /// </summary>
     private static async Task<T> WithDeadlineAsync<T>(Func<Task<T>> operation, CancellationToken token,
         CancellationToken deadline, string message)
     {
@@ -442,6 +487,9 @@ public partial class LLamaServer
         }
     }
 
+    /// <summary>
+    /// Awaits stopped session work, ignoring cancellation and tracing other failures.
+    /// </summary>
     private static async Task ObserveStoppedTaskAsync(Task task)
     {
         try
@@ -457,14 +505,31 @@ public partial class LLamaServer
         }
     }
 
+    /// <summary>
+    /// Tracks the generation used to reject stale model updates.
+    /// </summary>
     private sealed class ModelLifecycle
     {
+        /// <summary>
+        /// The current lifecycle generation.
+        /// </summary>
         public long Generation { get; set; }
     }
 
+    /// <summary>
+    /// Owns a property refresh and its cancellation sources for one model generation.
+    /// </summary>
+    /// <param name="Model">The model being refreshed.</param>
+    /// <param name="Generation">The model generation when the refresh started.</param>
+    /// <param name="Timeout">The property refresh deadline source.</param>
+    /// <param name="Cancellation">The linked refresh cancellation source.</param>
+    /// <param name="Task">The pending model properties response.</param>
     private sealed record RefreshWork(Model Model, long Generation, CancellationTokenSource Timeout,
         CancellationTokenSource Cancellation, Task<ModelPropsDto> Task) : IDisposable
     {
+        /// <summary>
+        /// Disposes the refresh cancellation sources after work has stopped.
+        /// </summary>
         public void Dispose()
         {
             this.Cancellation.Dispose();
@@ -472,9 +537,19 @@ public partial class LLamaServer
         }
     }
 
+    /// <summary>
+    /// Owns a model snapshot request, captured generations, and cancellation sources.
+    /// </summary>
+    /// <param name="Generations">The model generations when reconciliation started.</param>
+    /// <param name="Timeout">The reconciliation deadline source.</param>
+    /// <param name="Cancellation">The linked request cancellation source.</param>
+    /// <param name="Task">The pending model list response.</param>
     private sealed record Reconciliation(Dictionary<Model, long> Generations, CancellationTokenSource Timeout,
         CancellationTokenSource Cancellation, Task<ModelsResponseDto> Task) : IDisposable
     {
+        /// <summary>
+        /// Disposes the snapshot cancellation sources after work has stopped.
+        /// </summary>
         public void Dispose()
         {
             this.Cancellation.Dispose();

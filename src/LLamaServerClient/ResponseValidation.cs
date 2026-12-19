@@ -3,8 +3,14 @@ using LLamaServerClient.DTO;
 
 namespace LLamaServerClient;
 
+/// <summary>
+/// Rejects unusable server responses with JSON exceptions.
+/// </summary>
 internal static class ResponseValidation
 {
+    /// <summary>
+    /// Validates listed models and indexes them by unique, nonempty identity.
+    /// </summary>
     internal static Dictionary<string, ModelDto> ValidateModels(ModelsResponseDto response)
     {
         Require(response, "Models response");
@@ -23,6 +29,9 @@ internal static class ResponseValidation
         return models;
     }
 
+    /// <summary>
+    /// Validates model identity, status, architecture, and supplied metadata.
+    /// </summary>
     internal static void ValidateModel(ModelDto dto, string context)
     {
         Require(dto, context);
@@ -37,6 +46,9 @@ internal static class ResponseValidation
         }
     }
 
+    /// <summary>
+    /// Validates loaded event data, allowing model information to be absent.
+    /// </summary>
     internal static void ValidateLoadedData(LoadedDataDto data, string context)
     {
         Require(data, context);
@@ -50,6 +62,9 @@ internal static class ResponseValidation
         }
     }
 
+    /// <summary>
+    /// Validates properties needed to update a loaded model.
+    /// </summary>
     internal static void ValidateProperties(ModelPropsDto props, string context)
     {
         Require(props, context);
@@ -63,6 +78,9 @@ internal static class ResponseValidation
         Require(props.ModelFtype, $"{context}.model_ftype");
     }
 
+    /// <summary>
+    /// Requires architecture data and modality lists without null entries.
+    /// </summary>
     private static void ValidateArchitecture(ModelArchitectureDto architecture, string context)
     {
         Require(architecture, context);
@@ -70,6 +88,9 @@ internal static class ResponseValidation
         ValidateStrings(architecture.OutputModalities, $"{context}.output_modalities");
     }
 
+    /// <summary>
+    /// Rejects an empty or whitespace-only model identity.
+    /// </summary>
     private static void ValidateIdentity(string identity, string context)
     {
         if (string.IsNullOrWhiteSpace(identity))
@@ -78,6 +99,9 @@ internal static class ResponseValidation
         }
     }
 
+    /// <summary>
+    /// Rejects a null string collection or null entries.
+    /// </summary>
     private static void ValidateStrings(IEnumerable<string> values, string context)
     {
         Require(values, context);
@@ -87,6 +111,9 @@ internal static class ResponseValidation
         }
     }
 
+    /// <summary>
+    /// Rejects a null value and identifies it in the error message.
+    /// </summary>
     private static void Require(object? value, string context)
     {
         if (value is null)

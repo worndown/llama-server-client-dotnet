@@ -5,7 +5,7 @@ using LLamaServerClient.DTO;
 namespace LLamaServerClient;
 
 /// <summary>
-/// Model SSE json converter.
+/// Converts supported model lifecycle events and skips other event types.
 /// </summary>
 internal sealed class ModelEventJsonConverter : JsonConverter<ModelEventDto>
 {
@@ -15,7 +15,7 @@ internal sealed class ModelEventJsonConverter : JsonConverter<ModelEventDto>
     public override bool HandleNull => true;
 
     /// <summary>
-    /// Reads and converts the JSON to type model SSE.
+    /// Reads a lifecycle event and selects its payload type by status.
     /// </summary>
     /// <param name="reader">The reader.</param>
     /// <param name="typeToConvert">The type to convert.</param>
@@ -68,7 +68,7 @@ internal sealed class ModelEventJsonConverter : JsonConverter<ModelEventDto>
     }
 
     /// <summary>
-    /// Writes a specified value as JSON.
+    /// Writes a lifecycle event with all concrete payload properties.
     /// </summary>
     /// <param name="writer">The writer to write to.</param>
     /// <param name="value">The value to convert to JSON.</param>
@@ -96,6 +96,9 @@ internal sealed class ModelEventJsonConverter : JsonConverter<ModelEventDto>
         writer.WriteEndObject();
     }
 
+    /// <summary>
+    /// Reads a required JSON string or throws a JSON exception.
+    /// </summary>
     private static string ReadRequiredString(
         JsonElement element,
         string propertyName)
@@ -109,6 +112,9 @@ internal sealed class ModelEventJsonConverter : JsonConverter<ModelEventDto>
         return property.GetString()!;
     }
 
+    /// <summary>
+    /// Deserializes a lifecycle payload and rejects a null result.
+    /// </summary>
     private static T ReadPayload<T>(
         JsonElement data,
         JsonSerializerOptions options)

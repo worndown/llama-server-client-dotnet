@@ -8,10 +8,14 @@ public abstract partial class Model
 {
     private readonly SemaphoreSlim gate = new(1, 1);
 
-    // Cancellation and registration cleanup share statusLock, so a failure cannot
-    // cancel a source that the operation has already disposed.
+    /// <summary>
+    /// Captures a terminal failure and fails active, queued, and future operations.
+    /// </summary>
     internal void FailOperations(Exception failure) => this.FailOperations(ExceptionDispatchInfo.Capture(failure));
 
+    /// <summary>
+    /// Retains the first terminal failure and cancels all operations.
+    /// </summary>
     internal void FailOperations(ExceptionDispatchInfo failure)
     {
         lock (this.statusLock)
@@ -21,6 +25,9 @@ public abstract partial class Model
         }
     }
 
+    /// <summary>
+    /// Fails an incomplete operation, optionally limiting the failure to a target status.
+    /// </summary>
     internal void FailPendingOperation(Exception failure, ModelStatus? target = null)
     {
         lock (this.statusLock)
@@ -34,6 +41,9 @@ public abstract partial class Model
         }
     }
 
+    /// <summary>
+    /// Cancels the pending completion using the server lifetime token.
+    /// </summary>
     internal void CancelPendingOperation()
     {
         lock (this.statusLock)
@@ -42,6 +52,9 @@ public abstract partial class Model
         }
     }
 
+    /// <summary>
+    /// Serializes a load or unload request and awaits the target status with linked cancellation.
+    /// </summary>
     private async Task RunOperationAsync(ModelStatus target, CancellationToken callerToken)
     {
         callerToken.ThrowIfCancellationRequested();
@@ -173,11 +186,30 @@ public abstract partial class Model
         }
     }
 
+    /// <summary>
+    /// Tracks the target, completion, and failure of one model operation.
+    /// </summary>
+    /// <param name="target">The status expected when the operation completes.</param>
     private sealed class OperationRegistration(ModelStatus target)
     {
+        /// <summary>
+        /// The status required for successful completion.
+        /// </summary>
         public ModelStatus Target { get; } = target;
+
+        /// <summary>
+        /// The completion signaled by a loaded or unloaded transition.
+        /// </summary>
         public TaskCompletionSource<ModelStatus> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        
+        /// <summary>
+        /// The cancellation source used to interrupt a failed operation.
+        /// </summary>
         public CancellationTokenSource FailureCancellation { get; } = new();
+        
+        /// <summary>
+        /// The first operation failure, preserved for rethrowing.
+        /// </summary>
         public ExceptionDispatchInfo? Failure { get; set; }
     }
 }

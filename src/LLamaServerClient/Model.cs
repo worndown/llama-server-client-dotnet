@@ -3,6 +3,9 @@ using LLamaServerClient.DTO;
 
 namespace LLamaServerClient;
 
+/// <summary>
+/// Represents a discovered model with metadata, settings, and lifecycle operations.
+/// </summary>
 public abstract partial class Model : IEquatable<Model>, IComparable<Model>
 {
     private readonly Lock statusLock = new();
@@ -26,7 +29,7 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     }
 
     /// <summary>
-    /// Gets rest client instance.
+    /// Gets the REST client shared with the owning server.
     /// </summary>
     internal RestClient Client { get; }
 
@@ -46,7 +49,7 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     public ModelModalities OutputModalities { get; private set; }
 
     /// <summary>
-    /// Current model status;
+    /// The most recently confirmed model status.
     /// </summary>
     public ModelStatus Status
     {
@@ -60,7 +63,7 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     }
 
     /// <summary>
-    /// Trained/maximum supported context length.
+    /// The training context length, or the discovered context length when metadata is absent.
     /// </summary>
     public int MaxContextLength { get; private set; }
 
@@ -75,7 +78,7 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     public int EmbeddingDimensions { get; private set; }
 
     /// <summary>
-    /// Model's total parameters.
+    /// The model's total parameter count.
     /// </summary>
     public long TotalParameters { get; private set; }
 
@@ -85,7 +88,7 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     public long Size { get; private set; }
 
     /// <summary>
-    /// The total number of unique tokens a loaded model recognizes and can generate.
+    /// The number of tokens in the model's vocabulary.
     /// </summary>
     public int VocabSize { get; private set; }
 
@@ -100,8 +103,7 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     public string FType { get; private set; } = string.Empty;
 
     /// <summary>
-    /// Randomized, per-instance placeholder generated at startup to mark
-    /// where multimodal inputs (like images or audio) belong inside a prompt.
+    /// The server placeholder marking multimodal inputs in a prompt.
     /// </summary>
     public string MediaMarker { get; private set; } = string.Empty;
 
@@ -111,12 +113,12 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     public int TotalSlots { get; private set; }
 
     /// <summary>
-    /// Whether server has entered its idle sleep and unloaded the model from GPU memory.
+    /// Whether the latest model properties report that the model is sleeping.
     /// </summary>
     public bool IsSleeping { get; private set; }
 
     /// <summary>
-    /// Effective sampling settings.
+    /// The sampling settings from the latest property refresh, or null before initialization.
     /// </summary>
     public SamplingSettings? SamplingSettings { get; private set; }
 
@@ -131,40 +133,37 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     public IReadOnlyList<string> ReasoningEfforts { get; private set; } = [];
 
     /// <summary>
-    /// Indicates whether the current object is equal to another object of the same type.
+    /// Compares model identities using ordinal equality.
     /// </summary>
     /// <param name="other">An object to compare with this object.</param>
-    /// <returns>
-    /// <see langword="true" /> if the current object is equal to the <paramref name="other" /> parameter; otherwise, <see langword="false" />.</returns>
+    /// <returns>True when the other model has the same identity.</returns>
     public bool Equals(Model? other)
     {
         return this.CompareTo(other) == 0;
     }
 
     /// <summary>
-    /// Compares the current instance with another object of the same type and returns
-    /// an integer that indicates whether the current instance precedes, follows, or
-    /// occurs in the same position in the sort order as the other object.
+    /// Orders models by identity using ordinal comparison; null sorts first.
     /// </summary>
     /// <param name="other">An object to compare with this instance.</param>
-    /// <returns>A value that indicates the relative order of the objects being compared.</returns>
+    /// <returns>A negative, zero, or positive value for an earlier, equal, or later identity.</returns>
     public int CompareTo(Model? other)
     {
         return other is null ? 1 : this.Id.CompareTo(other.Id, StringComparison.Ordinal);
     }
 
     /// <summary>
-    /// Determines whether the specified object is equal to the current object.
+    /// Tests whether the object is a model with the same ordinal identity.
     /// </summary>
     /// <param name="obj">The object to compare with the current object.</param>
-    /// <returns><see langword="true" /> if the specified object  is equal to the current object; otherwise, <see langword="false" />.</returns>
+    /// <returns>True when the object is a model with the same identity.</returns>
     public override bool Equals(object? obj)
     {
         return this.Equals(obj as Model);
     }
 
     /// <summary>
-    /// Serves as the default hash function.
+    /// Returns the ordinal hash code of the model identity.
     /// </summary>
     /// <returns>A hash code for the current object.</returns>
     public override int GetHashCode()
@@ -173,16 +172,16 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     }
 
     /// <summary>
-    /// Returns a string that represents the current object.
+    /// Returns the model identity.
     /// </summary>
-    /// <returns>A string that represents the current object.</returns>
+    /// <returns>The model identity.</returns>
     public override string ToString()
     {
         return this.Id;
     }
 
     /// <summary>
-    /// Sets model status.
+    /// Sets the status and signals a pending operation on loaded or unloaded transitions.
     /// </summary>
     /// <param name="status">The status to set.</param>
     internal void SetModelStatus(ModelStatus status)
@@ -201,7 +200,7 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     /// Reads loaded model properties without applying a potentially superseded result.
     /// </summary>
     /// <param name="cancellationToken">Token to monitor for cancellation requests.</param>
-    /// <returns>Task representing async operation.</returns>
+    /// <returns>The model properties returned by /props.</returns>
     internal Task<ModelPropsDto> ReadModelPropsAsync(CancellationToken cancellationToken = default)
     {
         return this.Client.SendAsync<ModelPropsDto>(
@@ -222,6 +221,9 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
         this.SetModelStatus(ConvertStatus(dto.Status.Value));
     }
 
+    /// <summary>
+    /// Updates discovered modalities and available metadata without changing status.
+    /// </summary>
     internal void UpdateModelInfo(ModelDto dto)
     {
         ResponseValidation.ValidateModel(dto, $"Model '{this.Id}'");
@@ -237,7 +239,7 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     }
 
     /// <summary>
-    /// Updates loaded model from model loaded event data.
+    /// Applies supplied metadata from a loaded event without changing status.
     /// </summary>
     /// <param name="data">Model loaded event data.</param>
     internal void UpdateLoadedModel(LoadedDataDto data)
@@ -258,7 +260,7 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     }
 
     /// <summary>
-    /// Update loaded model properties.
+    /// Applies validated sampling settings, capabilities, and runtime properties.
     /// </summary>
     /// <param name="props">Response returned by the /props endpoint.</param>
     internal virtual void UpdateModelProperties(ModelPropsDto props)
@@ -275,7 +277,7 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     }
 
     /// <summary>
-    /// Updates model from model metadata DTO.
+    /// Applies context, vocabulary, size, and quantization metadata.
     /// </summary>
     /// <param name="meta">Metadata to set.</param>
     private void UpdateModelMetadata(ModelMetadataDto meta)
@@ -291,7 +293,7 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     }
 
     /// <summary>
-    /// Converts model status string to enum value.
+    /// Converts a status name without regard to case, using Unknown for unrecognized names.
     /// </summary>
     /// <param name="status">Status string to convert.</param>
     /// <returns>Model status enum value.</returns>
@@ -303,7 +305,7 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     }
 
     /// <summary>
-    /// Converts list of modality strings to modality flags.
+    /// Combines recognized modality names into flags and skips unfamiliar names.
     /// </summary>
     /// <param name="modalities">List of modality strings.</param>
     /// <returns>Modalities flag.</returns>

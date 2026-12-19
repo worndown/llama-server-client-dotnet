@@ -2,6 +2,9 @@
 
 using LLamaServerClient.DTO;
 
+/// <summary>
+/// Represents a model classified for chat completion.
+/// </summary>
 public class ChatCompletionModel : Model
 {
     /// <summary>

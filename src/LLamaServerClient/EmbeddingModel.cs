@@ -2,6 +2,9 @@
 
 namespace LLamaServerClient;
 
+/// <summary>
+/// Represents a model classified for embedding generation.
+/// </summary>
 public class EmbeddingModel : Model
 {
     /// <summary>

@@ -2,6 +2,9 @@
 
 using LLamaServerClient.DTO;
 
+/// <summary>
+/// Represents a model classified for document reranking.
+/// </summary>
 public class RerankerModel : Model
 {
     /// <summary>

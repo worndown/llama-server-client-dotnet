@@ -8,8 +8,16 @@ namespace LLamaServerClient;
 /// <summary>
 /// Contains a deserialized response value and HTTP status code.
 /// </summary>
+/// <typeparam name="TResponse">The deserialized response type.</typeparam>
+/// <param name="Value">The response value, or its default for a tolerated HTTP error.</param>
+/// <param name="Status">The HTTP status code.</param>
 internal sealed record Response<TResponse>(TResponse Value, HttpStatusCode Status);
 
+/// <summary>
+/// Contains optional server error details from an unsuccessful HTTP response.
+/// </summary>
+/// <param name="Code">The server error code, when available.</param>
+/// <param name="Message">The server error message, when available.</param>
 internal sealed record ServerError(int? Code, string? Message);
 
 /// <summary>
@@ -37,6 +45,9 @@ internal sealed class RestClient : IDisposable
         this.ownsHttpClient = httpClient is null;
     }
 
+    /// <summary>
+    /// Requires an absolute HTTP or HTTPS URI without embedded user information.
+    /// </summary>
     internal static void ValidateBaseUri(Uri baseUri)
     {
         ArgumentNullException.ThrowIfNull(baseUri);
@@ -80,8 +91,9 @@ internal sealed class RestClient : IDisposable
     }
 
     /// <summary>
-    /// Sends an authenticated request with an optional JSON body and deserializes a successful JSON response.
+    /// Sends an authenticated request and deserializes its JSON response.
     /// </summary>
+    /// <remarks>HTTP errors throw when ensureSuccess is true.</remarks>
     public async Task<TResponse> SendAsync<TResponse>(
         HttpMethod method,
         string endpoint,
@@ -95,6 +107,9 @@ internal sealed class RestClient : IDisposable
     /// <summary>
     /// Sends an authenticated request and returns the deserialized response and HTTP status.
     /// </summary>
+    /// <remarks>
+    /// When ensureSuccess is true, HTTP errors throw unless tolerateError accepts them; accepted errors return a default value.
+    /// </remarks>
     public async Task<Response<TResponse>> SendWithResponseAsync<TResponse>(
         HttpMethod method,
         string endpoint,
@@ -152,6 +167,10 @@ internal sealed class RestClient : IDisposable
         return new Response<TResponse>(result, response.StatusCode);
     }
 
+    /// <summary>
+    /// Opens an authenticated SSE request and verifies HTTP success before returning.
+    /// </summary>
+    /// <remarks>The caller must dispose the returned connection after reading stops.</remarks>
     public async Task<ServerEventConnection> OpenServerEventsAsync(
         HttpMethod method,
         string endpoint,
@@ -199,6 +218,9 @@ internal sealed class RestClient : IDisposable
         }
     }
 
+    /// <summary>
+    /// Reads server error details, returning null for malformed or missing error objects.
+    /// </summary>
     private static async Task<ServerError?> ReadErrorAsync(HttpResponseMessage response, CancellationToken token)
     {
         try
@@ -227,6 +249,9 @@ internal sealed class RestClient : IDisposable
         }
     }
 
+    /// <summary>
+    /// Creates an HTTP exception retaining the status code and available server details.
+    /// </summary>
     private static HttpRequestException CreateHttpException(HttpResponseMessage response, ServerError? error)
     {
         string message = $"HTTP/{(int)response.StatusCode} ({response.ReasonPhrase}).";

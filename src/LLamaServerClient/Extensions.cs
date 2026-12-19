@@ -2,8 +2,14 @@
 
 using LLamaServerClient.DTO;
 
+/// <summary>
+/// Converts server DTOs to sampling settings and model flags.
+/// </summary>
 internal static class Extensions
 {
+    /// <summary>
+    /// Copies supported sampling parameters into the public settings record.
+    /// </summary>
     public static SamplingSettings Convert(this GenerationParametersDto dto)
     {
         return new SamplingSettings
@@ -31,6 +37,9 @@ internal static class Extensions
         };
     }
 
+    /// <summary>
+    /// Converts chat template support flags to model capabilities.
+    /// </summary>
     public static ModelCapabilities AsFlags(this ChatTemplateCapabilitiesDto dto)
     {
         ModelCapabilities capabilities = ModelCapabilities.None;
@@ -84,6 +93,9 @@ internal static class Extensions
         return capabilities;
     }
 
+    /// <summary>
+    /// Converts input modality support to flags, always including text.
+    /// </summary>
     public static ModelModalities AsFlags(this ModalitiesDto dto)
     {
         ModelModalities result = ModelModalities.Text;

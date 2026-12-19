@@ -4,9 +4,11 @@ namespace LLamaServerClient;
 
 public abstract partial class Model
 {
-    /// <summary>Loads model.</summary>
+    /// <summary>
+    /// Requests loading and waits for loaded status with refreshed properties.
+    /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>Task representing async operation.</returns>
+    /// <returns>A task that completes when loading is confirmed.</returns>
     /// <exception cref="HttpRequestException">The request or event connection fails; unsuccessful HTTP responses retain their status code.</exception>
     /// <exception cref="IOException">A response or event stream fails.</exception>
     /// <exception cref="JsonException">A required server response is malformed or unusable.</exception>

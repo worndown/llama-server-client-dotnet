@@ -5,6 +5,9 @@ using LLamaServerClient.DTO;
 
 namespace LLamaServerClient;
 
+/// <summary>
+/// Connects to llama-server and manages model discovery, lifecycle events, and shutdown.
+/// </summary>
 public partial class LLamaServer : IDisposable, IAsyncDisposable
 {
     private readonly RestClient client;
@@ -15,7 +18,7 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     private Task? shutdownTask;
 
     /// <summary>
-    /// Private constructor.
+    /// Creates an uninitialized server client for the normalized endpoint.
     /// </summary>
     /// <param name="baseUri">Base URI.</param>
     /// <param name="apiKey">API key or null.</param>
@@ -33,27 +36,27 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     public Uri BaseUri { get; }
 
     /// <summary>
-    /// Whether server is functioning as router.
+    /// Whether the server routes requests to multiple models.
     /// </summary>
     public bool RouterMode { get; private set; }
 
     /// <summary>
-    /// llama.cpp build information.
+    /// The server's llama.cpp build information, or "unknown" when absent.
     /// </summary>
     public string BuildInfo { get; private set; } = string.Empty;
 
     /// <summary>
-    /// Gets the list of models.
+    /// Gets a snapshot of models discovered during connection.
     /// </summary>
     public IReadOnlyList<Model> Models => this.models.Values.ToList().AsReadOnly();
 
     /// <summary>
-    /// Creates llama-server client by connecting to existing endpoint.
+    /// Connects using LLAMA_SERVER_ENDPOINT and the optional LLAMA_SERVER_API_KEY.
     /// </summary>
     /// <param name="cancellationToken">The token to monitor for cancellation events.</param>
     /// <returns>llama-server client instance.</returns>
     /// <remarks>
-    /// Successful connection includes property initialization for already-loaded models.
+    /// Initializes already-loaded model properties and establishes the event stream before returning.
     /// </remarks>
     /// <exception cref="InvalidOperationException">LLAMA_SERVER_ENDPOINT is missing or invalid, or the single-model server lists an invalid number of models.</exception>
     /// <exception cref="HttpRequestException">A request fails; unsuccessful HTTP responses retain their status code.</exception>
@@ -78,15 +81,15 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
-    /// Creates llama-server client by connecting to existing endpoint.
+    /// Connects to the endpoint, initializes models, and establishes the event stream.
     /// </summary>
     /// <param name="baseUri">Server's base URI.</param>
     /// <param name="apiKey">API key or null.</param>
-    /// <param name="httClient">HTTP client to use or null.</param>
+    /// <param name="httClient">An HTTP client owned by the caller, or null to create an owned client.</param>
     /// <param name="cancellationToken">The token to monitor for cancellation events.</param>
     /// <returns>llama-server client instance.</returns>
     /// <remarks>
-    /// Successful connection includes property initialization for already-loaded models.
+    /// Initializes already-loaded model properties before returning. A supplied HTTP client remains owned by the caller.
     /// </remarks>
     /// <exception cref="ArgumentNullException">baseUri is null.</exception>
     /// <exception cref="ArgumentException">baseUri is not an absolute HTTP or HTTPS URI without user information.</exception>
@@ -200,7 +203,7 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
-    /// Creates model instance from model DTO.
+    /// Creates a classified model and applies its discovered information and status.
     /// </summary>
     private Model CreateModel(ModelDto dto)
     {
@@ -226,7 +229,7 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
-    /// Determines whether llama-server is running in router mode or hosting single model.
+    /// Reads the server role and build information from /props.
     /// </summary>
     private async Task ReadServerPropsAsync(CancellationToken cancellationToken = default)
     {
@@ -287,6 +290,9 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Cancels the server lifetime and starts or returns the shared shutdown task.
+    /// </summary>
     private Task BeginShutdown()
     {
         TaskCompletionSource completion;
@@ -321,6 +327,9 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
         return completion.Task;
     }
 
+    /// <summary>
+    /// Cancels pending operations, awaits event processing, and disposes owned resources.
+    /// </summary>
     private async Task ShutdownAsync(Task cancellation)
     {
         try
@@ -345,6 +354,9 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Observes asynchronous shutdown and traces any failure.
+    /// </summary>
     private static async Task ObserveShutdownAsync(Task shutdown)
     {
         try
@@ -357,6 +369,9 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Cleans up failed initialization without replacing the original exception.
+    /// </summary>
     private async Task CleanupFailedInitializationAsync()
     {
         try
@@ -382,7 +397,7 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
-    /// Determines model type from /models response object.
+    /// Classifies a model from server arguments, then applies name heuristics.
     /// </summary>
     private static ModelType GetModelType(ModelDto dto)
     {
@@ -411,11 +426,26 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
         return modelType;
     }
 
+    /// <summary>
+    /// Selects the model subclass created during discovery.
+    /// </summary>
     private enum ModelType
     {
+        /// <summary>
+        /// No model type is known.
+        /// </summary>
         Unknown,
+        /// <summary>
+        /// A model for chat completion.
+        /// </summary>
         Completion,
+        /// <summary>
+        /// A model for embedding generation.
+        /// </summary>
         Embedding,
+        /// <summary>
+        /// A model for document reranking.
+        /// </summary>
         Reranking
     }
 }

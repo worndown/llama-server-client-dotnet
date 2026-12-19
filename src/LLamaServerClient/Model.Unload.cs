@@ -4,9 +4,11 @@ namespace LLamaServerClient;
 
 public abstract partial class Model
 {
-    /// <summary>Unloads model.</summary>
+    /// <summary>
+    /// Requests unloading and waits for unloaded status, or accepts an already-stopped model.
+    /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>Task representing async operation.</returns>
+    /// <returns>A task that completes when unloading is confirmed or the model is already stopped.</returns>
     /// <exception cref="HttpRequestException">The request or event connection fails; unsuccessful HTTP responses retain their status code.</exception>
     /// <exception cref="IOException">A response or event stream fails.</exception>
     /// <exception cref="JsonException">A required server response is malformed or unusable.</exception>
@@ -15,6 +17,7 @@ public abstract partial class Model
     /// <exception cref="ObjectDisposedException">The operation starts after server disposal.</exception>
     /// <exception cref="TimeoutException">A library-owned event recovery deadline expires.</exception>
     /// <remarks>
+    /// An HTTP 400 with server code 400 and message "model is not running" is accepted without waiting for an event.
     /// Terminal event processing failures propagate to active, queued, and future operations with their original types.
     /// Establish a new server connection after a terminal failure. Check the caller token to distinguish caller cancellation from a native HTTP timeout.
     /// </remarks>
