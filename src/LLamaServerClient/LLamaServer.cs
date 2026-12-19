@@ -114,8 +114,13 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
-    /// Returns server health check result.
+    /// Checks server health without throwing exceptions.
     /// </summary>
+    /// <param name="cancellationToken">The token to monitor for cancellation events.</param>
+    /// <returns>A health check result with null code and message on success.</returns>
+    /// <remarks>
+    /// Request failures, invalid responses, cancellation, and use after disposal are returned as failed results.
+    /// </remarks>
     public async Task<CheckHealthResult> CheckHealthAsync(CancellationToken cancellationToken = default)
     {
         try
@@ -128,28 +133,21 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
                 return new CheckHealthResult { Success = true };
             }
 
+            string? message = response.Value.Error?.Message;
             return new CheckHealthResult
             {
                 Success = false,
-                Error = new ErrorDetails
-                {
-                    Code = response.Value.Error?.Code ?? (int)response.Status,
-                    Message = response.Value.Error?.Message ?? "Unknown error",
-                    Type = response.Value.Error?.Type ?? string.Empty
-                }
+                Code = response.Value.Error?.Code ?? (int)response.Status,
+                Message = string.IsNullOrWhiteSpace(message) ? "Unknown error" : message
             };
         }
-        catch (HttpRequestException ex)
+        catch (Exception ex)
         {
             return new CheckHealthResult
             {
                 Success = false,
-                Error = new ErrorDetails
-                {
-                    Code = (int)(ex.StatusCode ?? HttpStatusCode.NotFound),
-                    Message = ex.Message,
-                    Type = "http_request_error"
-                }
+                Code = ex is HttpRequestException { StatusCode: { } statusCode } ? (int)statusCode : null,
+                Message = string.IsNullOrWhiteSpace(ex.Message) ? "Health check failed." : ex.Message
             };
         }
     }

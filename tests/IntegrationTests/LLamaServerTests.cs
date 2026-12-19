@@ -13,6 +13,8 @@ public sealed class LLamaServerTests : TestBase
             this.LLamaServerEndpoint, this.LLamaServerApiKey, cancellationToken: timeout.Token);
         CheckHealthResult result = await server.CheckHealthAsync(timeout.Token);
         Assert.IsTrue(result.Success);
+        Assert.IsNull(result.Code);
+        Assert.IsNull(result.Message);
 
         Model? model = server.Models.FirstOrDefault(x => x.Id == "meta/Llama-3.2-1B-Instruct");
         Assert.IsNotNull(model);
