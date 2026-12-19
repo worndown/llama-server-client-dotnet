@@ -60,7 +60,7 @@ public abstract partial class Model
                 throw new LLamaServerException("Unexpected response JSON.", response.Json);
             }
 
-            if (error.Error.Code != 400 && !error.Error.Message.Equals("model is not running", StringComparison.OrdinalIgnoreCase))
+            if (error.Error.Code != 400 || !error.Error.Message.Equals("model is not running", StringComparison.OrdinalIgnoreCase))
             {
                 throw new LLamaServerException($"Error unloading '{this.Id}'. HTTP/{error.Error.Code}: {error.Error.Message}.");
             }

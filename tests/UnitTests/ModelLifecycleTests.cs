@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using LLamaServerClient;
 
 namespace UnitTests;
@@ -70,6 +71,54 @@ public sealed class ModelLifecycleTests
 
         await AssertResponseAsync(context, operation, responseKind);
         await AssertSubsequentOperationAsync(context);
+    }
+
+    [TestMethod]
+    [DataRow("model is not running")]
+    [DataRow("MoDeL Is NoT RuNnInG")]
+    public async Task UnloadNotRunningErrorSucceedsWithoutNotification(string message)
+    {
+        using OperationContext context = new(load: false);
+        context.Respond = _ => Task.FromResult(ErrorResponse(HttpStatusCode.BadRequest, message));
+
+        await (await context.StartAsync()).WaitAsync(Watchdog);
+
+        Assert.AreEqual(1, context.RequestCount);
+        Assert.AreEqual(ModelStatus.Loaded, context.Model.Status);
+        await AssertSubsequentOperationAsync(context);
+        Assert.AreEqual(2, context.RequestCount);
+    }
+
+    [TestMethod]
+    [DataRow(HttpStatusCode.BadRequest, "model is not found", false)]
+    [DataRow(HttpStatusCode.BadRequest, "model is not found", true)]
+    [DataRow(HttpStatusCode.ServiceUnavailable, "model is not running", false)]
+    [DataRow(HttpStatusCode.ServiceUnavailable, "model is not running", true)]
+    [DataRow(HttpStatusCode.ServiceUnavailable, "rejected", false)]
+    [DataRow(HttpStatusCode.ServiceUnavailable, "rejected", true)]
+    public async Task UnloadOtherErrorsFailDespiteEarlyNotification(
+        HttpStatusCode status, string message, bool notifyEarly)
+    {
+        using OperationContext context = new(load: false);
+        TaskCompletionSource<HttpResponseMessage> response = NewCompletion<HttpResponseMessage>();
+        context.Respond = token => response.Task.WaitAsync(token);
+
+        Task operation = await context.StartAsync();
+        Assert.AreEqual(1, context.RequestCount);
+        Assert.IsFalse(operation.IsCompleted);
+        if (notifyEarly)
+        {
+            context.Model.SetModelStatus(context.Target);
+            Assert.IsFalse(operation.IsCompleted);
+        }
+
+        response.SetResult(ErrorResponse(status, message));
+
+        LLamaServerException error = await Assert.ThrowsExactlyAsync<LLamaServerException>(
+            () => operation.WaitAsync(Watchdog));
+        Assert.AreEqual($"Error unloading 'test-model'. HTTP/{(int)status}: {message}.", error.Message);
+        await AssertSubsequentOperationAsync(context);
+        Assert.AreEqual(2, context.RequestCount);
     }
 
     [TestMethod]
@@ -332,6 +381,17 @@ public sealed class ModelLifecycleTests
                 1 => "{\"error\":{\"code\":503,\"message\":\"rejected\"}}",
                 _ => "{\"success\":false}"
             })
+        };
+    }
+
+    private static HttpResponseMessage ErrorResponse(HttpStatusCode status, string message)
+    {
+        return new HttpResponseMessage(status)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new
+            {
+                error = new { code = (int)status, message }
+            }))
         };
     }
 
