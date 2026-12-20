@@ -309,14 +309,17 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     internal void UpdateModelInfo(ModelDto dto)
     {
         ResponseValidation.ValidateModel(dto, $"Model '{this.Id}'");
-        this.InputModalities = ConvertModalities(dto.Architecture.InputModalities);
-        this.OutputModalities = ConvertModalities(dto.Architecture.OutputModalities);
-        this.MaxContextLength = dto.ContextLength ?? this.MaxContextLength;
-
-        // Metadata is populated on loaded models
-        if (dto.Metadata is { } meta)
+        lock (this.statusLock)
         {
-            this.UpdateModelMetadata(meta);
+            this.InputModalities = ConvertModalities(dto.Architecture.InputModalities);
+            this.OutputModalities = ConvertModalities(dto.Architecture.OutputModalities);
+            this.MaxContextLength = dto.ContextLength ?? this.MaxContextLength;
+
+            // Metadata is populated on loaded models
+            if (dto.Metadata is { } meta)
+            {
+                this.UpdateModelMetadata(meta);
+            }
         }
     }
 
@@ -335,9 +338,12 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
 
         if (data.Info is { } info)
         {
-            this.InputModalities = ConvertModalities(info.Architecture.InputModalities);
-            this.OutputModalities = ConvertModalities(info.Architecture.OutputModalities);
-            this.UpdateModelMetadata(info.Meta);
+            lock (this.statusLock)
+            {
+                this.InputModalities = ConvertModalities(info.Architecture.InputModalities);
+                this.OutputModalities = ConvertModalities(info.Architecture.OutputModalities);
+                this.UpdateModelMetadata(info.Meta);
+            }
         }
     }
 
