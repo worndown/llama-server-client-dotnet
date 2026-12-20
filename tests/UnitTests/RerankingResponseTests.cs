@@ -21,13 +21,16 @@ public sealed class RerankingResponseTests
     public async Task SenderUsesAuthenticatedNativeEndpointAndExactModelIdentity(bool images)
     {
         using Context context = new("org/model&model=other#fragment+%2F");
-        context.Model.InitializeModelProperties(new ModelPropsDto { ModelAlias = "different-alias" });
+        context.Model.InitializeModelProperties(new ModelPropsDto
+        {
+            ModelAlias = "different-alias", MediaMarker = "<media>", Modalities = new ModalitiesDto { Vision = true }
+        });
         RerankingContent content = images
             ? RerankingContent.Image(new byte[] { 0, 255, 251 }, " text\n")
             : RerankingContent.Text(" text\n");
         RerankingRequest request = new(content, [content]);
 
-        RerankingResponse response = await context.Model.SendRerankingRequestAsync(request).WaitAsync(Watchdog);
+        RerankingResponse response = await context.Model.RerankAsync(request).WaitAsync(Watchdog);
 
         CollectionAssert.AreEquivalent(new[] { "model", "query", "documents" },
             context.Payload.EnumerateObject().Select(property => property.Name).ToArray());
@@ -61,7 +64,7 @@ public sealed class RerankingResponseTests
              "results":[{"index":3,"relevance_score":1.5},{"index":1,"relevance_score":1.5},{"index":2,"relevance_score":-2.5}]}
             """;
 
-        RerankingResponse response = await context.Model.SendRerankingRequestAsync(Request(5, 3)).WaitAsync(Watchdog);
+        RerankingResponse response = await context.Model.RerankAsync(Request(5, 3)).WaitAsync(Watchdog);
 
         Assert.AreEqual(3, context.Payload.GetProperty("top_n").GetInt32());
         Assert.AreEqual(5, context.Payload.GetProperty("documents").GetArrayLength());
@@ -84,7 +87,7 @@ public sealed class RerankingResponseTests
              "results":[{"index":1,"relevance_score":0.9},{"index":0,"relevance_score":0.1}]}
             """;
 
-        RerankingResponse response = await context.Model.SendRerankingRequestAsync(Request(2, topN)).WaitAsync(Watchdog);
+        RerankingResponse response = await context.Model.RerankAsync(Request(2, topN)).WaitAsync(Watchdog);
 
         Assert.AreEqual(topN is not null, context.Payload.TryGetProperty("top_n", out _));
         CollectionAssert.AreEqual(new[] { 1, 0 }, response.Results.Select(result => result.Index).ToArray());
@@ -100,7 +103,7 @@ public sealed class RerankingResponseTests
             {"model":"server-model","object":"list","usage":{"prompt_tokens":7,"total_tokens":12},"results":[]}
             """;
 
-        RerankingResponse response = await context.Model.SendRerankingRequestAsync(Request(3, 0)).WaitAsync(Watchdog);
+        RerankingResponse response = await context.Model.RerankAsync(Request(3, 0)).WaitAsync(Watchdog);
 
         Assert.AreEqual(0, context.Payload.GetProperty("top_n").GetInt32());
         Assert.AreEqual(3, context.Payload.GetProperty("documents").GetArrayLength());
@@ -120,7 +123,7 @@ public sealed class RerankingResponseTests
                         {"index":2,"relevance_score":-3.4028234663852886e38},{"index":0,"relevance_score":-1.7976931348623157e308}]}
             """;
 
-        RerankingResponse response = await context.Model.SendRerankingRequestAsync(Request(6)).WaitAsync(Watchdog);
+        RerankingResponse response = await context.Model.RerankAsync(Request(6)).WaitAsync(Watchdog);
 
         double[] expected = [double.MaxValue, 1.5, double.Epsilon, -0.0, -(double)float.MaxValue, double.MinValue];
         CollectionAssert.AreEqual(expected.Select(BitConverter.DoubleToInt64Bits).ToArray(),
@@ -141,7 +144,8 @@ public sealed class RerankingResponseTests
         using Context context = new() { Body = body };
 
         await Assert.ThrowsExactlyAsync<JsonException>(
-            () => context.Model.SendRerankingRequestAsync(Request(1)).WaitAsync(Watchdog));
+            () => context.Model.RerankAsync(Request(1)).WaitAsync(Watchdog));
+        await context.VerifySemaphoreReleasedAsync();
     }
 
     [TestMethod]
@@ -178,7 +182,8 @@ public sealed class RerankingResponseTests
         context.Body = envelope.ToJsonString();
 
         await Assert.ThrowsExactlyAsync<JsonException>(
-            () => context.Model.SendRerankingRequestAsync(Request(1)).WaitAsync(Watchdog));
+            () => context.Model.RerankAsync(Request(1)).WaitAsync(Watchdog));
+        await context.VerifySemaphoreReleasedAsync();
     }
 
     [TestMethod]
@@ -202,7 +207,8 @@ public sealed class RerankingResponseTests
             """;
 
         await Assert.ThrowsExactlyAsync<JsonException>(
-            () => context.Model.SendRerankingRequestAsync(Request(1)).WaitAsync(Watchdog));
+            () => context.Model.RerankAsync(Request(1)).WaitAsync(Watchdog));
+        await context.VerifySemaphoreReleasedAsync();
     }
 
     [TestMethod]
@@ -240,7 +246,8 @@ public sealed class RerankingResponseTests
             """;
 
         await Assert.ThrowsExactlyAsync<JsonException>(
-            () => context.Model.SendRerankingRequestAsync(Request(count, topN)).WaitAsync(Watchdog));
+            () => context.Model.RerankAsync(Request(count, topN)).WaitAsync(Watchdog));
+        await context.VerifySemaphoreReleasedAsync();
     }
 
     private static RerankingRequest Request(int count, int? topN = null)
@@ -268,12 +275,20 @@ public sealed class RerankingResponseTests
             }));
             this.client = new RestClient(new Uri("http://localhost/api/"), "test-key", this.httpClient);
             this.Model = new RerankerModel(id, this.client);
+            this.Model.InitializeModelProperties(new ModelPropsDto());
         }
 
         public RerankerModel Model { get; }
         public JsonElement Payload { get; private set; }
         public int RequestCount => Volatile.Read(ref this.requestCount);
         public string Body { get; set; } = SingleResponse;
+
+        public async Task VerifySemaphoreReleasedAsync()
+        {
+            this.Body = SingleResponse;
+            await this.Model.RerankAsync(Request(1)).WaitAsync(Watchdog);
+            Assert.AreEqual(2, this.RequestCount);
+        }
 
         public void Dispose()
         {

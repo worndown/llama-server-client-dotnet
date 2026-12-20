@@ -185,6 +185,10 @@ public sealed class RerankingPayloadTests
         public PayloadContext(string id = "test-model")
         {
             this.Model = new RerankerModel(id, this.client);
+            this.Model.InitializeModelProperties(new ModelPropsDto
+            {
+                MediaMarker = "<media>", Modalities = new ModalitiesDto { Vision = true }
+            });
         }
 
         public RerankerModel Model { get; }

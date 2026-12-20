@@ -1,5 +1,6 @@
 ﻿namespace LLamaServerClient;
 
+using System.Text.Json;
 using LLamaServerClient.DTO;
 
 /// <summary>
@@ -25,12 +26,27 @@ public class RerankerModel : Model
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Independent results in server ranking order with model identity and usage.</returns>
     /// <exception cref="ArgumentNullException">request is null.</exception>
-    /// <exception cref="NotImplementedException">Reranking request execution is not implemented yet.</exception>
+    /// <exception cref="ArgumentException">Text in an image-bearing pair contains the current media marker.</exception>
+    /// <exception cref="NotSupportedException">An input modality is unsupported by this model.</exception>
+    /// <exception cref="InvalidOperationException">The model is not resident with current properties, requires a nonempty media marker, or is no longer listed by the server.</exception>
+    /// <exception cref="HttpRequestException">The request or event connection fails; unsuccessful HTTP responses retain their status code and server error details.</exception>
+    /// <exception cref="IOException">A response or event stream fails.</exception>
+    /// <exception cref="JsonException">The server response is malformed or contains unusable reranking results.</exception>
+    /// <exception cref="OperationCanceledException">The caller cancels, shutdown interrupts the request, or HttpClient reaches its native timeout.</exception>
+    /// <exception cref="ObjectDisposedException">The request starts after server disposal.</exception>
+    /// <exception cref="TimeoutException">A library-owned event recovery deadline expires.</exception>
+    /// <remarks>
+    /// Call LoadAsync before reranking. Loaded and Sleeping models require properties initialized for their current residency.
+    /// Sleeping models may wake through server inference; status continues to follow server events.
+    /// Requests share the model's load/unload semaphore. The server inserts media markers and formats each query/document pair.
+    /// Terminal event processing failures propagate with their original types. Caller cancellation takes precedence.
+    /// </remarks>
     public Task<RerankingResponse> RerankAsync(RerankingRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        // TODO: implement native reranking requests through the model request runner.
-        throw new NotImplementedException("Reranking request execution is not implemented yet.");
+        return this.RunRequestAsync(
+            (inputModalities, mediaMarker, token) => this.SendRerankingRequestAsync(request, inputModalities, mediaMarker, token),
+            cancellationToken);
     }
 
     /// <summary>
@@ -42,8 +58,7 @@ public class RerankerModel : Model
     /// <returns>Results in server ranking order with indices referring to the supplied documents.</returns>
     /// <exception cref="ArgumentNullException">query or documents is null, or documents contains a null entry.</exception>
     /// <exception cref="ArgumentException">query is empty, or documents is empty or contains an empty entry.</exception>
-    /// <exception cref="NotImplementedException">Reranking request execution is not implemented yet.</exception>
-    /// <remarks>Uses the request-based overload with the server's default result limit.</remarks>
+    /// <remarks>Call LoadAsync before reranking. Uses the request-based overload with the server's default result limit.</remarks>
     public Task<RerankingResponse> RerankAsync(
         string query, IEnumerable<string> documents, CancellationToken cancellationToken = default)
     {
@@ -60,19 +75,17 @@ public class RerankerModel : Model
     /// <returns>One result with model identity and usage.</returns>
     /// <exception cref="ArgumentNullException">query or document is null.</exception>
     /// <exception cref="ArgumentException">query or document is empty.</exception>
-    /// <exception cref="NotImplementedException">Reranking request execution is not implemented yet.</exception>
-    /// <remarks>Uses the request-based overload with the server's default result limit.</remarks>
+    /// <remarks>Call LoadAsync before reranking. Uses the request-based overload with the server's default result limit.</remarks>
     public Task<RerankingResponse> RerankAsync(string query, string document, CancellationToken cancellationToken = default)
         => this.RerankAsync(new RerankingRequest(RerankingContent.Text(query), [RerankingContent.Text(document)]), cancellationToken);
 
     /// <summary>
-    /// Sends the native payload and snapshots validated results in server ranking order.
+    /// Sends the prepared native payload and snapshots validated results without changing model status.
     /// </summary>
-    /// <remarks>The caller coordinates model lifecycle and input validation.</remarks>
-    internal async Task<RerankingResponse> SendRerankingRequestAsync(
-        RerankingRequest request, CancellationToken cancellationToken = default)
+    private async Task<RerankingResponse> SendRerankingRequestAsync(
+        RerankingRequest request, ModelModalities inputModalities, string mediaMarker, CancellationToken cancellationToken)
     {
-        RerankingRequestDto payload = this.CreateRequestPayload(request);
+        RerankingRequestDto payload = this.CreateRequestPayload(request, inputModalities, mediaMarker);
         RerankingResponseDto response = await this.Client.SendAsync<RerankingResponseDto>(
             HttpMethod.Post, "reranking", payload, ensureSuccess: true, cancellationToken).ConfigureAwait(false);
         ResponseValidation.ValidateReranking(response, request.Documents.Count, request.TopN);
@@ -82,14 +95,51 @@ public class RerankerModel : Model
     }
 
     /// <summary>
-    /// Builds the native Jina payload with an array of documents, including for one document.
+    /// Builds the native Jina payload using current input modalities and the media marker.
     /// </summary>
     /// <param name="request">The query, documents, and optional result limit.</param>
     /// <returns>A payload routed to this model, preserving supplied text and image order.</returns>
     /// <exception cref="ArgumentNullException">request is null.</exception>
+    /// <exception cref="ArgumentException">Text in an image-bearing pair contains the current media marker.</exception>
+    /// <exception cref="NotSupportedException">An input modality is unsupported by this model.</exception>
+    /// <exception cref="InvalidOperationException">Images are present but the current media marker is empty.</exception>
     internal RerankingRequestDto CreateRequestPayload(RerankingRequest request)
+        => this.CreateRequestPayload(request, this.InputModalities, this.MediaMarker);
+
+    /// <summary>
+    /// Builds the native payload using the input properties captured by the request runner.
+    /// </summary>
+    private RerankingRequestDto CreateRequestPayload(RerankingRequest request, ModelModalities inputModalities, string mediaMarker)
     {
         ArgumentNullException.ThrowIfNull(request);
+        ModelModalities usedModalities = GetInputModalities(request.Query);
+        foreach (RerankingContent document in request.Documents)
+        {
+            usedModalities |= GetInputModalities(document);
+        }
+
+        ModelModalities unsupportedModalities = usedModalities & ~inputModalities;
+        if (unsupportedModalities != ModelModalities.Unknown)
+        {
+            throw new NotSupportedException($"Model '{this.Id}' does not support {unsupportedModalities} input.");
+        }
+
+        if ((usedModalities & ModelModalities.Image) != 0)
+        {
+            if (mediaMarker.Length == 0)
+            {
+                throw new InvalidOperationException($"Model '{this.Id}' requires a nonempty media marker for multimodal content.");
+            }
+
+            if (request.Query.TextValue?.Contains(mediaMarker, StringComparison.Ordinal) == true ||
+                request.Documents.Any(document =>
+                    (request.Query.Images.Count != 0 || document.Images.Count != 0) &&
+                    document.TextValue?.Contains(mediaMarker, StringComparison.Ordinal) == true))
+            {
+                throw new ArgumentException("Text in an image-bearing pair cannot contain the current media marker.", nameof(request));
+            }
+        }
+
         return new RerankingRequestDto
         {
             Model = this.Id,
@@ -97,6 +147,25 @@ public class RerankerModel : Model
             Documents = request.Documents.Select(CreateContentPayload).ToArray(),
             TopN = request.TopN
         };
+    }
+
+    /// <summary>
+    /// Identifies nonempty text and images used by one query or document.
+    /// </summary>
+    private static ModelModalities GetInputModalities(RerankingContent content)
+    {
+        ModelModalities modalities = ModelModalities.Unknown;
+        if (content.TextValue is { Length: > 0 })
+        {
+            modalities |= ModelModalities.Text;
+        }
+
+        if (content.Images.Count != 0)
+        {
+            modalities |= ModelModalities.Image;
+        }
+
+        return modalities;
     }
 
     /// <summary>
