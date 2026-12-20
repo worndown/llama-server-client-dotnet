@@ -1,6 +1,6 @@
 # LLamaServerClient
 
-A .NET 10 client for llama-server model discovery, metadata, health checks, load/unload operations, and native embedding requests. Model subclasses identify chat completion, embedding, and reranking models; chat completion and reranking request APIs are not implemented yet.
+A .NET 10 client for llama-server model discovery, metadata, health checks, load/unload operations, and native embedding and reranking requests. Model subclasses identify chat completion, embedding, and reranking models; chat completion request APIs are not implemented yet.
 
 Reference [LLamaServerClient.csproj](src/LLamaServerClient/LLamaServerClient.csproj) from your application and connect to a running llama-server:
 
@@ -88,6 +88,62 @@ EmbeddingResponse mixed = await embeddingModel.EmbedAsync(request, timeout.Token
 
 Embedding requests share the model's semaphore with load/unload operations. `Loaded` and `Sleeping` models require properties initialized for their current residency; embedding does not load a model automatically. A sleeping model may wake through server inference, and status continues to follow server events. Cancellation, model removal, terminal event failures, and shutdown interrupt active and queued requests. Malformed responses, missing or duplicate indices, empty vectors, nonfinite values, and inconsistent dimensions throw `JsonException`.
 
+Select a `RerankerModel` and explicitly load it when it is not already resident before using the native POST `/reranking` endpoint. Text convenience methods accept one document or a batch and use the server's default result limit:
+
+```csharp
+RerankerModel rerankerModel = server.Models.OfType<RerankerModel>()
+    .Single(candidate => candidate.Id == "my-reranker-model");
+using CancellationTokenSource rerankingTimeout = new(TimeSpan.FromSeconds(60));
+if (rerankerModel.Status is not (ModelStatus.Loaded or ModelStatus.Sleeping))
+{
+    await rerankerModel.LoadAsync(rerankingTimeout.Token);
+}
+
+string[] documents = [
+    "Machine learning is a subset of artificial intelligence.",
+    "A python is a large snake.",
+    "The lake is quiet."
+];
+RerankingResponse single = await rerankerModel.RerankAsync(
+    "What is machine learning?", documents[0], rerankingTimeout.Token);
+RerankingResponse batch = await rerankerModel.RerankAsync(
+    "What is machine learning?", documents, rerankingTimeout.Token);
+
+foreach (RerankingResult result in batch.Results)
+{
+    Console.WriteLine($"{result.RelevanceScore}: {documents[result.Index]}");
+}
+```
+
+Use `RerankingRequest.TopN` to limit returned results. Null keeps the server default of all documents; zero returns no results, and values exceeding the document count return all documents. Results retain descending server score order and the server's order for ties. `Index` maps to the zero-based position in the original document collection, including when results are truncated. Scores are finite model values preserved without normalization or a `[0, 1]` restriction, including finite failure sentinel values because the response has no separate failure flag. `Model` contains the server's model identity. `Usage.PromptTokens` and `Usage.TotalTokens` preserve the server's separate counts across every scored query/document pair, including pairs omitted by `TopN` and requests with `TopN = 0`.
+
+For a reranker with image input support, queries and documents can contain text, images, or both. Image factories copy the supplied bytes, and collections retain their input order. This request includes multiple query images and mixed document inputs:
+
+```csharp
+byte[] redImage = await File.ReadAllBytesAsync("red.png", rerankingTimeout.Token);
+byte[] blueImage = await File.ReadAllBytesAsync("blue.png", rerankingTimeout.Token);
+RerankingRequest request = new(
+    RerankingContent.FromImages([redImage, blueImage], "Red and blue squares."), [
+        RerankingContent.Text("Two colored squares."),
+        RerankingContent.Image(redImage),
+        RerankingContent.Image(blueImage, "A blue square."),
+        RerankingContent.FromImages([redImage, blueImage], "Red followed by blue.")
+    ]) { TopN = 2 };
+
+RerankingResponse mixed = await rerankerModel.RerankAsync(request, rerankingTimeout.Token);
+foreach (RerankingResult result in mixed.Results)
+{
+    RerankingContent document = request.Documents[result.Index];
+    Console.WriteLine($"Document {result.Index}: {result.RelevanceScore}, {document.Images.Count} images");
+}
+```
+
+Reranking uses Jina format with `documents` for both text and image inputs. Text and whitespace are preserved exactly; text-only content must be nonempty, while image content may omit text or use empty text. All text precedes the images in each content item; text/image interleaving is unsupported. Images are bytes only, and the server decodes them and inserts media markers. The client checks current text/image support and requires a nonempty current `MediaMarker` for images. Text on either side of an image-bearing query/document pair must not contain that literal marker. TEI, URLs, data-URI factories, audio, video, and streaming are not supported by this API.
+
+Start the selected server model with `--reranking`, or `--embedding --pooling rank`. Multimodal reranking also requires its compatible `--mmproj` projector and a model with a rerank template. Projector availability, template compatibility, image decoding, tokenization, and input-size errors are reported by the server. Bidirectional encoder rerankers must fit the entire formatted query/document prompt within `--ubatch-size`; increase it when a pair is too large. Causal decoder rerankers can split prompts across batches, subject to their context and other server limits. The client does not truncate inputs or build model prompts.
+
+Reranking shares the model's semaphore with load/unload and other requests. `Loaded` and `Sleeping` models require properties initialized for their current residency; reranking does not load a model automatically or change status. Sleeping requests may complete through server inference without waiting for a wake event. Caller cancellation takes precedence over terminal event failures; cancellation, model removal, and shutdown interrupt active and queued requests. Unsuccessful HTTP responses retain status codes and server details, transport and terminal event failures propagate, and native `HttpClient` timeouts remain cancellation exceptions. Malformed envelopes, invalid result counts or indices, nonfinite scores, and scores out of descending order throw `JsonException`.
+
 Lifecycle events and model snapshots recognize `Loaded`, `Loading`, `Unloaded`, `Sleeping`, `Downloading`, and `Incomplete` without regard to case; unfamiliar statuses become `Unknown`. Sleeping status is published immediately and `IsSleeping` reflects it, while any needed property initialization continues. Sleeping models retain their metadata and settings. Loading, downloading, unloading, incomplete, and unknown transitions invalidate property readiness, and superseded refreshes cannot update the model or complete a load.
 
 Subscribe to `ModelLoadingProgress` to handle loading progress directly:
@@ -128,7 +184,7 @@ finally
 
 `ModelsChanged` reports only additions and removals, after publishing the updated snapshot. Its payload collections are read-only. Subscribe before reading `Models`, as shown above, because notifications are not replayed. Initial enumeration, metadata changes, load/unload transitions, unchanged snapshots, and disposal do not raise the event. Handlers run sequentially on the background event-processing task; return promptly and marshal UI work yourself. Each subscriber's exception is traced without stopping processing or other subscribers.
 
-Event processing retries transient failures and reconciles model states and registry membership. Terminal failures propagate to model operations; reconnect to resume after one. `CheckHealthAsync` returns failed results for request errors and cancellation. Use `await using` to wait for shutdown and resource cleanup; a supplied `HttpClient` remains owned by the caller. See the [embedding implementation plan](docs/embedding-implementation-plan.md) for the native embedding contract and validation coverage.
+Event processing retries transient failures and reconciles model states and registry membership. Terminal failures propagate to model operations; reconnect to resume after one. `CheckHealthAsync` returns failed results for request errors and cancellation. Use `await using` to wait for shutdown and resource cleanup; a supplied `HttpClient` remains owned by the caller. See the [reranking implementation plan](docs/reranking-implementation-plan.md) for the native reranking contract, validation coverage, and verification outcomes.
 
 Build the library with `dotnet build src/LLamaServerClient/LLamaServerClient.csproj`. Builds produce XML API documentation alongside the assembly.
 
@@ -144,3 +200,12 @@ Run the unit suite with `dotnet test tests/UnitTests/UnitTests.csproj`. Embeddin
 | `LLAMA_SERVER_EMBEDDING_VIDEO` | Path to a video file for mixed text/video and media-only inputs. |
 
 Run `dotnet test tests/IntegrationTests/IntegrationTests.csproj --filter TestCategory=EmbeddingSmoke`. Cases with missing configuration are inconclusive; configured cases fail if the model is unavailable, still downloading, or incompatible. Tests explicitly load the selected models and leave their residency under server control.
+
+Reranking smoke tests use the same endpoint and optional API key, with already installed models:
+
+| Environment variable | Smoke coverage |
+|---|---|
+| `LLAMA_SERVER_RERANKING_MODEL` | Optional exact discovered text-reranker ID for single and batch text, default `TopN`, truncation, limits exceeding document count, and zero. |
+| `LLAMA_SERVER_MULTIMODAL_RERANKING_MODEL` | Exact discovered multimodal reranker ID for the same text cases, images in the query, documents, and both sides, mixed documents, and multiple images with `TopN` boundaries. |
+
+Run `dotnet test tests/IntegrationTests/IntegrationTests.csproj --filter TestCategory=RerankingSmoke`. Tests run without parallelism and use checked-in red and blue 64x64 PNG fixtures copied to the test output. Missing model or endpoint configuration makes a case inconclusive; configured unavailable or incompatible models fail. Tests explicitly load nonresident selected models, reuse loaded or sleeping models, leave residency under server control, and perform no model downloads or registrations. Assertions check result counts, unique original indices, descending finite scores, and usage without assuming fixed scores or ranking quality.
