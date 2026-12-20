@@ -66,6 +66,57 @@ public class RerankerModel : Model
         => this.RerankAsync(new RerankingRequest(RerankingContent.Text(query), [RerankingContent.Text(document)]), cancellationToken);
 
     /// <summary>
+    /// Sends the native payload and snapshots validated results in server ranking order.
+    /// </summary>
+    /// <remarks>The caller coordinates model lifecycle and input validation.</remarks>
+    internal async Task<RerankingResponse> SendRerankingRequestAsync(
+        RerankingRequest request, CancellationToken cancellationToken = default)
+    {
+        RerankingRequestDto payload = this.CreateRequestPayload(request);
+        RerankingResponseDto response = await this.Client.SendAsync<RerankingResponseDto>(
+            HttpMethod.Post, "reranking", payload, ensureSuccess: true, cancellationToken).ConfigureAwait(false);
+        ResponseValidation.ValidateReranking(response, request.Documents.Count, request.TopN);
+        return new RerankingResponse(response.Model,
+            new RerankingUsage(response.Usage.PromptTokens, response.Usage.TotalTokens),
+            response.Results.Select(result => new RerankingResult(result.Index, result.RelevanceScore)));
+    }
+
+    /// <summary>
+    /// Builds the native Jina payload with an array of documents, including for one document.
+    /// </summary>
+    /// <param name="request">The query, documents, and optional result limit.</param>
+    /// <returns>A payload routed to this model, preserving supplied text and image order.</returns>
+    /// <exception cref="ArgumentNullException">request is null.</exception>
+    internal RerankingRequestDto CreateRequestPayload(RerankingRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return new RerankingRequestDto
+        {
+            Model = this.Id,
+            Query = CreateContentPayload(request.Query),
+            Documents = request.Documents.Select(CreateContentPayload).ToArray(),
+            TopN = request.TopN
+        };
+    }
+
+    /// <summary>
+    /// Preserves text or encodes ordered images as raw base64 without inserting media markers.
+    /// </summary>
+    private static object CreateContentPayload(RerankingContent content)
+    {
+        if (content.Images.Count == 0)
+        {
+            return content.TextValue!;
+        }
+
+        return new RerankingMultimodalContentDto
+        {
+            Text = content.TextValue,
+            Images = content.Images.Select(image => Convert.ToBase64String(image.Span)).ToArray()
+        };
+    }
+
+    /// <summary>
     /// Sets loaded model properties.
     /// </summary>
     /// <param name="props">Response returned by the /props endpoint.</param>
