@@ -53,6 +53,92 @@ public abstract partial class Model
     }
 
     /// <summary>
+    /// Serializes a request with lifecycle operations and captures current resident input properties.
+    /// </summary>
+    /// <param name="request">The request to run with captured modalities, media marker, and linked cancellation.</param>
+    /// <param name="callerToken">The caller's cancellation token.</param>
+    /// <typeparam name="TResponse">The request result type.</typeparam>
+    /// <returns>The validated request result.</returns>
+    internal async Task<TResponse> RunRequestAsync<TResponse>(
+        Func<ModelModalities, string, CancellationToken, Task<TResponse>> request, CancellationToken callerToken)
+    {
+        callerToken.ThrowIfCancellationRequested();
+        if (this.lifetimeToken.IsCancellationRequested)
+        {
+            throw new ObjectDisposedException(nameof(LLamaServer));
+        }
+
+        lock (this.statusLock)
+        {
+            if (this.terminalFailure is { } failure)
+            {
+                failure.Throw();
+            }
+        }
+
+        using CancellationTokenSource cancellation = CancellationTokenSource.CreateLinkedTokenSource(
+            callerToken, this.lifetimeToken, this.terminalFailureCancellation.Token);
+        bool acquired = false;
+        try
+        {
+            await this.gate.WaitAsync(cancellation.Token).ConfigureAwait(false);
+            acquired = true;
+            ModelModalities inputModalities;
+            string mediaMarker;
+            lock (this.statusLock)
+            {
+                cancellation.Token.ThrowIfCancellationRequested();
+                // CancelAsync can release the active waiter before linked-token callbacks run.
+                this.lifetimeToken.ThrowIfCancellationRequested();
+                if (this.status is not (ModelStatus.Loaded or ModelStatus.Sleeping) || !this.propertiesInitialized)
+                {
+                    throw new InvalidOperationException($"Model '{this.Id}' must be Loaded or Sleeping with initialized properties before sending a request.");
+                }
+
+                inputModalities = this.InputModalities;
+                mediaMarker = this.MediaMarker;
+            }
+
+            TResponse response = await request(inputModalities, mediaMarker, cancellation.Token).ConfigureAwait(false);
+            cancellation.Token.ThrowIfCancellationRequested();
+            this.lifetimeToken.ThrowIfCancellationRequested();
+            return response;
+        }
+        catch (Exception error)
+        {
+            if (error is OperationCanceledException)
+            {
+                callerToken.ThrowIfCancellationRequested();
+            }
+
+            lock (this.statusLock)
+            {
+                if (this.terminalFailure is { } failure)
+                {
+                    callerToken.ThrowIfCancellationRequested();
+                    failure.Throw();
+                }
+            }
+
+            if (this.lifetimeToken.IsCancellationRequested &&
+                error is HttpRequestException or IOException or ObjectDisposedException)
+            {
+                callerToken.ThrowIfCancellationRequested();
+                throw new OperationCanceledException("The server is shutting down.", error, this.lifetimeToken);
+            }
+
+            throw;
+        }
+        finally
+        {
+            if (acquired)
+            {
+                this.gate.Release();
+            }
+        }
+    }
+
+    /// <summary>
     /// Serializes a load or unload request and awaits the target status with linked cancellation.
     /// </summary>
     private async Task RunOperationAsync(ModelStatus target, CancellationToken callerToken)

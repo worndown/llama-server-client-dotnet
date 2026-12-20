@@ -79,6 +79,60 @@ internal static class ResponseValidation
     }
 
     /// <summary>
+    /// Requires one indexed result per input and nonempty, finite vectors with consistent dimensions.
+    /// </summary>
+    internal static void ValidateEmbeddings(EmbeddingResultDto[] results, int expectedCount)
+    {
+        Require(results, "Embedding response");
+        if (results.Length != expectedCount)
+        {
+            throw new JsonException($"Embedding response must contain {expectedCount} results; actual count: {results.Length}.");
+        }
+
+        bool[] indices = new bool[expectedCount];
+        int? dimensions = null;
+        for (int i = 0; i < results.Length; i++)
+        {
+            EmbeddingResultDto result = results[i];
+            string context = $"Embedding response[{i}]";
+            Require(result, context);
+            if (result.Index < 0 || result.Index >= expectedCount || indices[result.Index])
+            {
+                throw new JsonException($"{context}.index must be unique and between 0 and {expectedCount - 1}.");
+            }
+
+            indices[result.Index] = true;
+            Require(result.Embedding, $"{context}.embedding");
+            if (result.Embedding.Length == 0)
+            {
+                throw new JsonException($"{context}.embedding must contain at least one vector.");
+            }
+
+            for (int j = 0; j < result.Embedding.Length; j++)
+            {
+                float[] vector = result.Embedding[j];
+                string vectorContext = $"{context}.embedding[{j}]";
+                Require(vector, vectorContext);
+                if (vector.Length == 0)
+                {
+                    throw new JsonException($"{vectorContext} must be nonempty.");
+                }
+
+                dimensions ??= vector.Length;
+                if (vector.Length != dimensions)
+                {
+                    throw new JsonException($"{vectorContext} must contain {dimensions} dimensions; actual count: {vector.Length}.");
+                }
+
+                if (vector.Any(value => !float.IsFinite(value)))
+                {
+                    throw new JsonException($"{vectorContext} must contain only finite values.");
+                }
+            }
+        }
+    }
+
+    /// <summary>
     /// Requires architecture data and modality lists without null entries.
     /// </summary>
     private static void ValidateArchitecture(ModelArchitectureDto architecture, string context)

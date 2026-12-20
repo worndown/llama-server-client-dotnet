@@ -1,4 +1,6 @@
-﻿using LLamaServerClient;
+﻿using System.Diagnostics.Contracts;
+using System.Runtime.CompilerServices;
+using LLamaServerClient;
 
 namespace Digger;
 
@@ -19,17 +21,8 @@ internal class Program
             IReadOnlyList<Model> models = server.Models;
             PrintModels(models);
 
-            Model? model = models.FirstOrDefault(x => x.Id == "meta/Llama-3.2-1B-Instruct");
-            if (model is not null)
-            {
-                while (!cts.IsCancellationRequested)
-                {
-                    await model.LoadAsync(cts.Token).ConfigureAwait(false);
-                    Console.WriteLine("Loaded");
-                    await model.UnloadAsync(cts.Token).ConfigureAwait(false);
-                    Console.WriteLine("Unloaded");
-                }
-            }
+            await TestEmbeddingsAsync("Qwen3-VL-Embedding-2B");
+
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
@@ -40,7 +33,10 @@ internal class Program
         }
         finally
         {
-            server?.Dispose();
+            if (server is not null)
+            {
+                await server.DisposeAsync().ConfigureAwait(false);
+            }
         }
     }
 
@@ -52,6 +48,42 @@ internal class Program
         {
             Console.WriteLine($"{m.Id.PadRight(width)} {m.Status} {m.MaxContextLength:N0} {m.ContextLength:N0}");
         }
+    }
+
+    private static async Task TestEmbeddingsAsync(string modelId)
+    {
+        EmbeddingModel model = server?.Models.FirstOrDefault(x => x.Id == modelId) as EmbeddingModel ??
+                               throw new ArgumentException("Embedding model not found.");
+
+        if (model.Status != ModelStatus.Loaded && model.Status != ModelStatus.Sleeping)
+        {
+            await model.LoadAsync().ConfigureAwait(false);
+        }
+
+        // Single text overload
+        EmbeddingResponse response = await model.EmbedAsync("The quick brown fox jumps over the lazy dog.").ConfigureAwait(false);
+        Contract.Assert(response.Results.Count == 1);
+
+        // Multiple text contents
+        response = await model.EmbedAsync(["Quick brown fox", "Lazy dog", "Smart engineer"]).ConfigureAwait(false);
+        Contract.Assert(response.Results.Count == 3);
+
+        // Multi-modal 
+        EmbeddingContent[] contents =
+        [
+            EmbeddingContent.Text("The quick brown fox jumps over the lazy dog."),
+            EmbeddingContent.FromParts(EmbeddingPart.Video(await File.ReadAllBytesAsync(@"C:\Users\Vadim\Videos\Misc\test_5s.mp4"))),
+            EmbeddingContent.FromParts(EmbeddingPart.Image(await File.ReadAllBytesAsync(@"D:\Exports\Sharing (1K)\_DSF0259.jpg"))),
+            EmbeddingContent.FromParts(EmbeddingPart.Image(await File.ReadAllBytesAsync(@"D:\Exports\Sharing (1K)\fal_ai_000008-upscale-Edit.jpg"))),
+            EmbeddingContent.FromParts(
+                EmbeddingPart.Text("Photograph of green macaw parrot"),
+                EmbeddingPart.Image(await File.ReadAllBytesAsync(@"D:\Exports\Sharing (1K)\5DM35616.jpg"))
+                )
+        ];
+
+        EmbeddingRequest request = new EmbeddingRequest(contents);
+        response = await model.EmbedAsync(request).ConfigureAwait(false);
+        Contract.Assert(response.Results.Count == contents.Length);
     }
 
     private static void Console_CancelKeyPress(object? sender, ConsoleCancelEventArgs e)

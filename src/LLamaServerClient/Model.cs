@@ -1,4 +1,5 @@
 ﻿using System.Runtime.ExceptionServices;
+using System.Text.Json;
 using LLamaServerClient.DTO;
 
 namespace LLamaServerClient;
@@ -8,11 +9,7 @@ namespace LLamaServerClient;
 /// </summary>
 public abstract partial class Model : IEquatable<Model>, IComparable<Model>
 {
-    private readonly Lock statusLock = new();
-    private readonly CancellationToken lifetimeToken;
-    private ModelStatus status;
-    private bool propertiesInitialized;
-    private static readonly Dictionary<string, ModelStatus> statusNames = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly Dictionary<string, ModelStatus> StatusNames = new(StringComparer.OrdinalIgnoreCase)
     {
         ["loaded"] = ModelStatus.Loaded,
         ["unloaded"] = ModelStatus.Unloaded,
@@ -21,10 +18,15 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
         ["sleeping"] = ModelStatus.Sleeping,
         ["incomplete"] = ModelStatus.Incomplete
     };
-    private OperationRegistration? operation;
-    private readonly CancellationTokenSource terminalFailureCancellation = new();
-    private ExceptionDispatchInfo? terminalFailure;
 
+    private readonly Lock statusLock = new();
+    private readonly CancellationTokenSource terminalFailureCancellation = new();
+    private readonly CancellationToken lifetimeToken;
+    private OperationRegistration? operation;
+    private ExceptionDispatchInfo? terminalFailure;
+    private ModelStatus status;
+    private bool propertiesInitialized;
+    
     /// <summary>
     /// Initializes a new instance of the Model class.
     /// </summary>
@@ -214,6 +216,47 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     }
 
     /// <summary>
+    /// Requests loading and waits for Loaded or Sleeping status with initialized properties.
+    /// </summary>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>A task that completes when loading is confirmed.</returns>
+    /// <exception cref="HttpRequestException">The request or event connection fails; unsuccessful HTTP responses retain their status code.</exception>
+    /// <exception cref="IOException">A response or event stream fails.</exception>
+    /// <exception cref="JsonException">A required server response is malformed or unusable.</exception>
+    /// <exception cref="InvalidOperationException">The server rejects loading, reports an incompatible state, or no longer lists this model.</exception>
+    /// <exception cref="OperationCanceledException">The caller cancels, shutdown interrupts the operation, or HttpClient reaches its native timeout.</exception>
+    /// <exception cref="ObjectDisposedException">The operation starts after server disposal.</exception>
+    /// <exception cref="TimeoutException">A library-owned property refresh or event recovery deadline expires.</exception>
+    /// <remarks>
+    /// Terminal event processing failures propagate to active, queued, and future operations with their original types.
+    /// Establish a new server connection after a terminal failure. Check the caller token to distinguish caller cancellation from a native HTTP timeout.
+    /// Sleeping models satisfy loading once current properties are initialized; this operation does not explicitly wake them.
+    /// An Incomplete transition fails loading with InvalidOperationException.
+    /// </remarks>
+    public Task LoadAsync(CancellationToken cancellationToken = default)
+        => this.RunOperationAsync(ModelStatus.Loaded, cancellationToken);
+
+    /// <summary>
+    /// Requests unloading and waits for Unloaded or Incomplete status, or accepts an already-stopped model.
+    /// </summary>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>A task that completes when unloading is confirmed or the model is already stopped.</returns>
+    /// <exception cref="HttpRequestException">The request or event connection fails; unsuccessful HTTP responses retain their status code.</exception>
+    /// <exception cref="IOException">A response or event stream fails.</exception>
+    /// <exception cref="JsonException">A required server response is malformed or unusable.</exception>
+    /// <exception cref="InvalidOperationException">The server rejects unloading, reports an incompatible state, or no longer lists this model.</exception>
+    /// <exception cref="OperationCanceledException">The caller cancels, shutdown interrupts the operation, or HttpClient reaches its native timeout.</exception>
+    /// <exception cref="ObjectDisposedException">The operation starts after server disposal.</exception>
+    /// <exception cref="TimeoutException">A library-owned event recovery deadline expires.</exception>
+    /// <remarks>
+    /// An HTTP 400 with server code 400 and message "model is not running" is accepted without waiting for an event.
+    /// Terminal event processing failures propagate to active, queued, and future operations with their original types.
+    /// Establish a new server connection after a terminal failure. Check the caller token to distinguish caller cancellation from a native HTTP timeout.
+    /// </remarks>
+    public Task UnloadAsync(CancellationToken cancellationToken = default)
+        => this.RunOperationAsync(ModelStatus.Unloaded, cancellationToken);
+
+    /// <summary>
     /// Sets status, invalidates nonresident readiness, and signals terminal operation results.
     /// </summary>
     /// <param name="status">The status to set.</param>
@@ -266,14 +309,17 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     internal void UpdateModelInfo(ModelDto dto)
     {
         ResponseValidation.ValidateModel(dto, $"Model '{this.Id}'");
-        this.InputModalities = ConvertModalities(dto.Architecture.InputModalities);
-        this.OutputModalities = ConvertModalities(dto.Architecture.OutputModalities);
-        this.MaxContextLength = dto.ContextLength ?? this.MaxContextLength;
-
-        // Metadata is populated on loaded models
-        if (dto.Metadata is { } meta)
+        lock (this.statusLock)
         {
-            this.UpdateModelMetadata(meta);
+            this.InputModalities = ConvertModalities(dto.Architecture.InputModalities);
+            this.OutputModalities = ConvertModalities(dto.Architecture.OutputModalities);
+            this.MaxContextLength = dto.ContextLength ?? this.MaxContextLength;
+
+            // Metadata is populated on loaded models
+            if (dto.Metadata is { } meta)
+            {
+                this.UpdateModelMetadata(meta);
+            }
         }
     }
 
@@ -292,9 +338,12 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
 
         if (data.Info is { } info)
         {
-            this.InputModalities = ConvertModalities(info.Architecture.InputModalities);
-            this.OutputModalities = ConvertModalities(info.Architecture.OutputModalities);
-            this.UpdateModelMetadata(info.Meta);
+            lock (this.statusLock)
+            {
+                this.InputModalities = ConvertModalities(info.Architecture.InputModalities);
+                this.OutputModalities = ConvertModalities(info.Architecture.OutputModalities);
+                this.UpdateModelMetadata(info.Meta);
+            }
         }
     }
 
@@ -350,7 +399,7 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     /// <returns>Model status enum value.</returns>
     internal static ModelStatus ConvertStatus(string status)
     {
-        return statusNames.GetValueOrDefault(status, ModelStatus.Unknown);
+        return StatusNames.GetValueOrDefault(status, ModelStatus.Unknown);
     }
 
     /// <summary>
