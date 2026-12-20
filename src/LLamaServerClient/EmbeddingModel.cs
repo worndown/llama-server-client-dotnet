@@ -42,6 +42,25 @@ public class EmbeddingModel : Model
     /// Requests share the model's load/unload semaphore and preserve server pooling and normalization.
     /// Terminal event processing failures propagate with their original types. Caller cancellation takes precedence.
     /// </remarks>
+    /// <example>
+    /// <code>
+    /// await model.LoadAsync(cancellationToken);
+    /// var request = new EmbeddingRequest([
+    ///     EmbeddingContent.Text("The quick brown fox"),
+    ///     EmbeddingContent.FromParts(
+    ///         EmbeddingPart.Text("Describe this image: "),
+    ///         EmbeddingPart.Image(imageBytes))
+    /// ]) { Normalization = -1 };
+    /// EmbeddingResponse response = await model.EmbedAsync(request, cancellationToken);
+    /// foreach (EmbeddingResult result in response.Results)
+    /// {
+    ///     foreach (ReadOnlyMemory&lt;float&gt; vector in result.Vectors)
+    ///     {
+    ///         Console.WriteLine($"Input {result.Index}: {vector.Length} dimensions");
+    ///     }
+    /// }
+    /// </code>
+    /// </example>
     public Task<EmbeddingResponse> EmbedAsync(EmbeddingRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -59,6 +78,12 @@ public class EmbeddingModel : Model
     /// <exception cref="ArgumentNullException">content is null.</exception>
     /// <exception cref="ArgumentException">content is empty.</exception>
     /// <remarks>Call LoadAsync before embedding. Uses the request-based overload with the server's configured normalization.</remarks>
+    /// <example>
+    /// <code>
+    /// await model.LoadAsync(cancellationToken);
+    /// EmbeddingResponse response = await model.EmbedAsync("The quick brown fox", cancellationToken);
+    /// </code>
+    /// </example>
     public Task<EmbeddingResponse> EmbedAsync(string content, CancellationToken cancellationToken = default)
         => this.EmbedAsync(new EmbeddingRequest([EmbeddingContent.Text(content)]), cancellationToken);
 
@@ -71,6 +96,13 @@ public class EmbeddingModel : Model
     /// <exception cref="ArgumentNullException">contents is null or contains a null input.</exception>
     /// <exception cref="ArgumentException">contents is empty or contains an empty input.</exception>
     /// <remarks>Call LoadAsync before embedding. Uses the request-based overload with the server's configured normalization.</remarks>
+    /// <example>
+    /// <code>
+    /// await model.LoadAsync(cancellationToken);
+    /// EmbeddingResponse response = await model.EmbedAsync(
+    ///     new[] { "The quick brown fox", "A quiet morning" }, cancellationToken);
+    /// </code>
+    /// </example>
     public Task<EmbeddingResponse> EmbedAsync(IEnumerable<string> contents, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(contents);

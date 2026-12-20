@@ -47,6 +47,10 @@ public sealed class EmbeddingContent
     /// <returns>Immutable content producing one embedding result.</returns>
     /// <exception cref="ArgumentNullException">parts is null.</exception>
     /// <exception cref="ArgumentException">parts is empty, contains null entries, or contains only empty text.</exception>
+    /// <remarks>
+    /// Each used modality must be supported by the model when the request runs.
+    /// Media requires a nonempty current model marker, which must not occur literally in multimodal text.
+    /// </remarks>
     public static EmbeddingContent FromParts(params EmbeddingPart[] parts)
     {
         ArgumentNullException.ThrowIfNull(parts);

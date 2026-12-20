@@ -39,6 +39,10 @@ public sealed class EmbeddingRequest
     /// Gets or initializes the server's embd_normalize value, or null to retain its configured default.
     /// Accepts -1, 0, 1, 2, and integers greater than 2; normalization is performed by the server.
     /// </summary>
+    /// <remarks>
+    /// Null omits the option from the request, normally retaining L2 normalization.
+    /// Use -1 to disable normalization or 2 to request L2 normalization. Pooling remains a server setting.
+    /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The value is less than -1.</exception>
     public int? Normalization
     {
