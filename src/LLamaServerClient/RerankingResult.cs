@@ -24,5 +24,6 @@ public sealed class RerankingResult
     /// <summary>
     /// Gets the model's relevance score without normalization or restriction to [0, 1].
     /// </summary>
+    /// <remarks>Finite server scores, including failure sentinel values, are preserved; the response has no separate failure flag.</remarks>
     public double RelevanceScore { get; }
 }

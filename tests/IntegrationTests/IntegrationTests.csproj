@@ -11,4 +11,8 @@
     <ProjectReference Include="..\..\src\LLamaServerClient\LLamaServerClient.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Update="Fixtures\*.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

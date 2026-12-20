@@ -3,6 +3,10 @@ namespace LLamaServerClient;
 /// <summary>
 /// Contains the server's token usage across all scored query/document pairs.
 /// </summary>
+/// <remarks>
+/// Usage includes pairs omitted by TopN, including requests for zero results.
+/// Prompt and total counts are preserved separately without requiring equality.
+/// </remarks>
 public sealed class RerankingUsage
 {
     /// <summary>

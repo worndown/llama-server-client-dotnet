@@ -3,6 +3,10 @@ namespace LLamaServerClient;
 /// <summary>
 /// Contains a query, documents, and an optional result limit for reranking.
 /// </summary>
+/// <remarks>
+/// Uses Jina format for text and image inputs. Result indices refer to the original document order.
+/// Each query/document pair is scored separately; this request does not truncate content or build model prompts.
+/// </remarks>
 public sealed class RerankingRequest
 {
     private int? topN;
@@ -49,6 +53,7 @@ public sealed class RerankingRequest
     /// <remarks>
     /// Zero requests no results. Values exceeding the document count are accepted.
     /// The server scores every query/document pair regardless of this limit.
+    /// Null retains the server default of all documents. This limit does not reduce reported token usage.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>
     public int? TopN

@@ -3,6 +3,12 @@ namespace LLamaServerClient;
 /// <summary>
 /// Contains text and images for one reranking query or document.
 /// </summary>
+/// <remarks>
+/// Supplied text and whitespace are preserved exactly, and image bytes are copied.
+/// The server places text before all images; text/image interleaving is unsupported.
+/// Image inputs require a compatible multimodal reranker, projector, and rerank template.
+/// Text in either side of an image-bearing pair must not contain the model's current literal media marker.
+/// </remarks>
 public sealed class RerankingContent
 {
     private RerankingContent(string? textValue, ReadOnlyMemory<byte>[] images)
@@ -19,6 +25,7 @@ public sealed class RerankingContent
     /// <summary>
     /// Gets a read-only snapshot of the copied image payloads in their supplied order.
     /// </summary>
+    /// <remarks>Only the supplied memory slices are copied. The server decodes the image bytes.</remarks>
     public IReadOnlyList<ReadOnlyMemory<byte>> Images { get; }
 
     /// <summary>

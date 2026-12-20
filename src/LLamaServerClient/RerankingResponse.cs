@@ -35,5 +35,9 @@ public sealed class RerankingResponse
     /// Gets a read-only snapshot of the results in server ranking order, preserving ties.
     /// Each index refers to an original request document.
     /// </summary>
+    /// <remarks>
+    /// Results are sorted by non-increasing score and may contain a subset of documents when TopN limits the response.
+    /// Results contain no document text or image payloads; use each index to retrieve the original request document.
+    /// </remarks>
     public IReadOnlyList<RerankingResult> Results { get; }
 }

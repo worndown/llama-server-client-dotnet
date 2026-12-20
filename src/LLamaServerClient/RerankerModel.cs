@@ -20,7 +20,7 @@ public class RerankerModel : Model
     }
 
     /// <summary>
-    /// Reranks the supplied documents against a query.
+    /// Reranks the supplied documents against a query using the native /reranking endpoint in Jina format.
     /// </summary>
     /// <param name="request">The query, documents, and optional result limit.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -36,11 +36,36 @@ public class RerankerModel : Model
     /// <exception cref="ObjectDisposedException">The request starts after server disposal.</exception>
     /// <exception cref="TimeoutException">A library-owned event recovery deadline expires.</exception>
     /// <remarks>
-    /// Call LoadAsync before reranking. Loaded and Sleeping models require properties initialized for their current residency.
+    /// Call LoadAsync for nonresident models before reranking. Loaded and Sleeping models require properties initialized for their current residency.
     /// Sleeping models may wake through server inference; status continues to follow server events.
     /// Requests share the model's load/unload semaphore. The server inserts media markers and formats each query/document pair.
+    /// Text precedes images in each content item; text/image interleaving is unsupported.
+    /// The server requires --reranking, or --embedding --pooling rank. Images also require a compatible --mmproj and rerank template.
+    /// Bidirectional encoder rerankers must fit each whole formatted pair within --ubatch-size; causal rerankers can split prompts across batches.
+    /// The server reports projector, template, decoding, tokenization, and input-size failures. The client does not truncate inputs.
+    /// Results retain descending server score order and ties; indices identify original documents. Usage includes every scored pair, even with TopN = 0.
     /// Terminal event processing failures propagate with their original types. Caller cancellation takes precedence.
     /// </remarks>
+    /// <example>
+    /// <code>
+    /// if (model.Status is not (ModelStatus.Loaded or ModelStatus.Sleeping))
+    /// {
+    ///     await model.LoadAsync(cancellationToken);
+    /// }
+    /// var request = new RerankingRequest(
+    ///     RerankingContent.FromImages([redImageBytes, blueImageBytes], "Red and blue squares."), [
+    ///         RerankingContent.Text("Two colored squares."),
+    ///         RerankingContent.Image(redImageBytes),
+    ///         RerankingContent.Image(blueImageBytes, "A blue square.")
+    ///     ]) { TopN = 2 };
+    /// RerankingResponse response = await model.RerankAsync(request, cancellationToken);
+    /// foreach (RerankingResult result in response.Results)
+    /// {
+    ///     RerankingContent document = request.Documents[result.Index];
+    ///     Console.WriteLine($"Document {result.Index}: {result.RelevanceScore}, {document.Images.Count} images");
+    /// }
+    /// </code>
+    /// </example>
     public Task<RerankingResponse> RerankAsync(RerankingRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -58,7 +83,21 @@ public class RerankerModel : Model
     /// <returns>Results in server ranking order with indices referring to the supplied documents.</returns>
     /// <exception cref="ArgumentNullException">query or documents is null, or documents contains a null entry.</exception>
     /// <exception cref="ArgumentException">query is empty, or documents is empty or contains an empty entry.</exception>
-    /// <remarks>Call LoadAsync before reranking. Uses the request-based overload with the server's default result limit.</remarks>
+    /// <remarks>Call LoadAsync for nonresident models before reranking. Uses the request-based overload with the server's default result limit.</remarks>
+    /// <example>
+    /// <code>
+    /// if (model.Status is not (ModelStatus.Loaded or ModelStatus.Sleeping))
+    /// {
+    ///     await model.LoadAsync(cancellationToken);
+    /// }
+    /// string[] documents = ["Machine learning is a subset of artificial intelligence.", "A python is a large snake."];
+    /// RerankingResponse response = await model.RerankAsync("What is machine learning?", documents, cancellationToken);
+    /// foreach (RerankingResult result in response.Results)
+    /// {
+    ///     Console.WriteLine($"{result.RelevanceScore}: {documents[result.Index]}");
+    /// }
+    /// </code>
+    /// </example>
     public Task<RerankingResponse> RerankAsync(
         string query, IEnumerable<string> documents, CancellationToken cancellationToken = default)
     {
@@ -75,7 +114,17 @@ public class RerankerModel : Model
     /// <returns>One result with model identity and usage.</returns>
     /// <exception cref="ArgumentNullException">query or document is null.</exception>
     /// <exception cref="ArgumentException">query or document is empty.</exception>
-    /// <remarks>Call LoadAsync before reranking. Uses the request-based overload with the server's default result limit.</remarks>
+    /// <remarks>Call LoadAsync for nonresident models before reranking. Uses the request-based overload with the server's default result limit.</remarks>
+    /// <example>
+    /// <code>
+    /// if (model.Status is not (ModelStatus.Loaded or ModelStatus.Sleeping))
+    /// {
+    ///     await model.LoadAsync(cancellationToken);
+    /// }
+    /// RerankingResponse response = await model.RerankAsync(
+    ///     "What is machine learning?", "Machine learning is a subset of artificial intelligence.", cancellationToken);
+    /// </code>
+    /// </example>
     public Task<RerankingResponse> RerankAsync(string query, string document, CancellationToken cancellationToken = default)
         => this.RerankAsync(new RerankingRequest(RerankingContent.Text(query), [RerankingContent.Text(document)]), cancellationToken);
 
