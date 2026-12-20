@@ -292,7 +292,7 @@ public sealed partial class EmbeddingModelTests
             {
                 case "/props": return Json(request.RequestUri.Query.Length == 0 ? "{\"role\":\"router\"}" : "{}");
                 case "/models": return Json(Volatile.Read(ref invalidSnapshot) != 0 ? "{\"data\":null}" :
-                    """{"data":[{"id":"embedding-model","status":{"value":"loaded"}}]}""");
+                    """{"data":[{"id":"embedding-model","status":{"value":"sleeping"},"architecture":{"input_modalities":["text"]}}]}""");
                 case "/models/sse": return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(events) };
                 case "/embedding":
                     Interlocked.Increment(ref embeddingRequests);
@@ -305,11 +305,12 @@ public sealed partial class EmbeddingModelTests
         await using LLamaServer server = await LLamaServer.ConnectAsync(new Uri("http://localhost/"), httClient: httpClient);
         await events.ReadStarted.Task.WaitAsync(Watchdog);
         EmbeddingModel model = (EmbeddingModel)server.Models[0];
-        // Confirm that startup reconciliation has left current resident properties ready.
-        events.Lifecycle(model.Id, "sleeping");
+        // /props initializes Loaded; only the startup snapshot publishes Sleeping after applying model metadata.
         await UntilAsync(() => model.IsSleeping && model.PropertiesInitialized);
         Task active = model.EmbedAsync("text");
-        await started.Task.WaitAsync(Watchdog);
+        Task dispatchedOrCompleted = await Task.WhenAny(started.Task, active).WaitAsync(Watchdog);
+        await dispatchedOrCompleted;
+        Assert.IsTrue(started.Task.IsCompletedSuccessfully, "The active request must reach the HTTP handler.");
         Task queued = model.EmbedAsync("queued");
         switch (kind)
         {
@@ -337,6 +338,8 @@ public sealed partial class EmbeddingModelTests
             if (kind == "remove")
             {
                 StringAssert.Contains(failure.Message, "no longer listed");
+                // Request cancellation can complete before the updated registry is published.
+                await UntilAsync(() => server.Models.Count == 0);
                 Assert.AreEqual(0, server.Models.Count);
                 Assert.IsNull(server.EventFailure);
             }

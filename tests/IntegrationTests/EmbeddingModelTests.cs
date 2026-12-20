@@ -98,7 +98,11 @@ public sealed class EmbeddingModelTests
         Assert.IsTrue(selected.Status is ModelStatus.Loaded or ModelStatus.Sleeping or ModelStatus.Unloaded or ModelStatus.Loading,
             $"Model '{modelId}' must be available without downloading before running this test.");
         EmbeddingModel model = (EmbeddingModel)selected;
-        await model.LoadAsync(cancellationToken);
+        if (model.Status is not (ModelStatus.Loaded or ModelStatus.Sleeping))
+        {
+            await model.LoadAsync(cancellationToken);
+        }
+
         return model;
     }
 
