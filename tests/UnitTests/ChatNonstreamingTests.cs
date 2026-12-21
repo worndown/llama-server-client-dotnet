@@ -180,7 +180,6 @@ public sealed partial class ChatNonstreamingTests
 
     [TestMethod]
     [DataRow("reasoning_content", "\"thinking\"")]
-    [DataRow("tool_calls", "[{\"id\":\"call-id\",\"type\":\"function\",\"function\":{\"name\":\"tool\",\"arguments\":\"{}\"}}]")]
     [DataRow("audio", "{\"data\":\"AQ==\"}")]
     [DataRow("images", "[{\"url\":\"image.png\"}]")]
     [DataRow("video", "{\"url\":\"video.mp4\"}")]

@@ -4,7 +4,7 @@ using Microsoft.Extensions.AI;
 namespace LLamaServerClient;
 
 /// <summary>
-/// Validates chat completion JSON and converts text responses into independently owned chat values.
+/// Validates chat completion JSON and converts text and function calls into independently owned chat values.
 /// </summary>
 internal static class ChatCompletionResponseReader
 {
@@ -60,6 +60,7 @@ internal static class ChatCompletionResponseReader
             RawRepresentation = wireMessage.Clone(),
             AdditionalProperties = messageProperties
         };
+        ReadToolCalls(wireMessage, message.Contents);
         return new ChatResponse(message)
         {
             ResponseId = id,
@@ -70,6 +71,64 @@ internal static class ChatCompletionResponseReader
             RawRepresentation = envelope.Clone(),
             AdditionalProperties = CopyUnmappedProperties(envelope, "id", "model", "created", "choices", "usage")
         };
+    }
+
+    /// <summary>
+    /// Converts structurally valid function calls, retaining model argument failures on the individual call.
+    /// </summary>
+    private static void ReadToolCalls(JsonElement message, IList<AIContent> contents)
+    {
+        if (!message.TryGetProperty("tool_calls", out JsonElement tools) || tools.ValueKind == JsonValueKind.Null)
+        {
+            return;
+        }
+
+        if (tools.ValueKind != JsonValueKind.Array)
+        {
+            throw new JsonException("Chat message field 'tool_calls' must be an array or null.");
+        }
+
+        foreach (JsonElement tool in tools.EnumerateArray())
+        {
+            RequireObject(tool, "Chat tool call");
+            string id = ReadRequiredString(tool, "id");
+            if (ReadRequiredString(tool, "type") != "function")
+            {
+                throw new JsonException("Chat tool calls must have function type.");
+            }
+
+            if (!tool.TryGetProperty("function", out JsonElement function))
+            {
+                throw new JsonException("Chat tool calls must contain a function object.");
+            }
+
+            RequireObject(function, "Chat tool function");
+            string name = ReadRequiredString(function, "name");
+            if (!function.TryGetProperty("arguments", out JsonElement arguments) || arguments.ValueKind != JsonValueKind.String)
+            {
+                throw new JsonException("Chat tool function arguments must be a string.");
+            }
+
+            FunctionCallContent call = new(id, name) { RawRepresentation = tool.Clone() };
+            try
+            {
+                using JsonDocument parsed = JsonDocument.Parse(arguments.GetString()!);
+                RequireObject(parsed.RootElement, "Chat tool function arguments");
+                Dictionary<string, object?> values = new(StringComparer.Ordinal);
+                foreach (JsonProperty property in parsed.RootElement.EnumerateObject())
+                {
+                    values[property.Name] = property.Value.Clone();
+                }
+
+                call.Arguments = values;
+            }
+            catch (JsonException error)
+            {
+                call.Exception = error;
+            }
+
+            contents.Add(call);
+        }
     }
 
     /// <summary>
@@ -204,16 +263,6 @@ internal static class ChatCompletionResponseReader
     {
         string? reasoning = ReadOptionalString(message, "reasoning_content");
         bool unsupported = !string.IsNullOrEmpty(reasoning);
-        if (message.TryGetProperty("tool_calls", out JsonElement tools) && tools.ValueKind != JsonValueKind.Null)
-        {
-            if (tools.ValueKind != JsonValueKind.Array)
-            {
-                throw new JsonException("Chat message field 'tool_calls' must be an array or null.");
-            }
-
-            unsupported |= tools.GetArrayLength() != 0;
-        }
-
         foreach (string name in new[] { "function_call", "audio", "images", "video" })
         {
             if (message.TryGetProperty(name, out JsonElement content) && content.ValueKind != JsonValueKind.Null)
@@ -224,7 +273,7 @@ internal static class ChatCompletionResponseReader
 
         if (unsupported)
         {
-            NotSupportedException error = new("Chat tool, reasoning, and media response content is not supported yet.");
+            NotSupportedException error = new("Chat legacy function, reasoning, and media response content is not supported yet.");
             error.Data[nameof(ChatResponse.RawRepresentation)] = envelope.Clone();
             throw error;
         }

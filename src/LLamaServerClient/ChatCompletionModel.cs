@@ -27,7 +27,7 @@ public class ChatCompletionModel : Model, IChatClient
     }
 
     /// <summary>
-    /// Sends text chat messages to /v1/chat/completions and returns a validated nonstreaming response.
+    /// Sends chat messages to /v1/chat/completions and returns a validated nonstreaming text or function-call response.
     /// </summary>
     /// <param name="messages">The sequence of chat messages to send.</param>
     /// <param name="options">The chat options with which to configure the request.</param>
@@ -46,7 +46,11 @@ public class ChatCompletionModel : Model, IChatClient
     /// Call LoadAsync before inference. Loaded and Sleeping models require properties initialized for their current residency.
     /// Requests share the model's load/unload semaphore. Terminal failures propagate with their original types; caller cancellation takes precedence.
     /// Returned raw JSON is independent of the response document and subsequent requests.
-    /// Tools, reasoning, media, and streaming are not implemented yet. Unsupported response content throws with cloned wire JSON in the exception's Data.
+    /// Function tools and structured JSON output are supported; function invocation remains the application's responsibility.
+    /// AllowMultipleToolCalls maps to the server's parallel_tool_calls option; model compliance is not guaranteed.
+    /// Tool and JSON constraints are sent together when requested, preserving the server's HTTP errors for incompatible combinations.
+    /// Malformed function argument strings remain in the call's raw JSON and populate FunctionCallContent.Exception.
+    /// Reasoning, media, and streaming are not implemented yet. Unsupported response content throws with cloned wire JSON in the exception's Data.
     /// </remarks>
     public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = new CancellationToken())
     {

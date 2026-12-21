@@ -20,7 +20,7 @@ public sealed partial class ChatRequestFoundationTests
             new(ChatRole.System, "existing instructions"),
             new(ChatRole.User, [new TextContent(" first "), new TextContent(""), new TextContent("\tsecond\n")]) { AuthorName = "café 🌍" },
             new(ChatRole.Assistant, "answer") { AuthorName = "" },
-            new(ChatRole.Tool, "tool text"),
+            new(ChatRole.Tool, "tool text") { AdditionalProperties = new() { ["tool_call_id"] = "call-id" } },
             new(new ChatRole("CuStOm"), "a\0b"),
             new(ChatRole.User, ""),
             new(ChatRole.Assistant, [])
@@ -37,7 +37,7 @@ public sealed partial class ChatRequestFoundationTests
                 { "role": "system", "content": "existing instructions" },
                 { "role": "user", "name": "café 🌍", "content": " first \tsecond\n" },
                 { "role": "assistant", "content": "answer" },
-                { "role": "tool", "content": "tool text" },
+                { "role": "tool", "content": "tool text", "tool_call_id": "call-id" },
                 { "role": "CuStOm", "content": "a\u0000b" },
                 { "role": "user", "content": "" },
                 { "role": "assistant", "content": "" }
@@ -219,8 +219,6 @@ public sealed partial class ChatRequestFoundationTests
     }
 
     [TestMethod]
-    [DataRow("function-call")]
-    [DataRow("function-result")]
     [DataRow("reasoning")]
     [DataRow("image")]
     [DataRow("audio")]
@@ -231,8 +229,6 @@ public sealed partial class ChatRequestFoundationTests
         using PayloadContext context = new();
         AIContent content = kind switch
         {
-            "function-call" => new FunctionCallContent("call", "function", new Dictionary<string, object?>()),
-            "function-result" => new FunctionResultContent("call", new Dictionary<string, object?> { ["result"] = 1 }),
             "reasoning" => new TextReasoningContent("thinking"),
             "image" => new DataContent(new byte[] { 1 }, "image/png"),
             "audio" => new DataContent(new byte[] { 1 }, "audio/wav"),

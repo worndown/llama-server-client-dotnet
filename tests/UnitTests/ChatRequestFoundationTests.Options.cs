@@ -319,13 +319,6 @@ public sealed partial class ChatRequestFoundationTests
     [DataRow("continuation")]
     [DataRow("empty-continuation")]
     [DataRow("background")]
-    [DataRow("tools")]
-    [DataRow("tool-mode")]
-    [DataRow("multiple-tools")]
-    [DataRow("single-tool")]
-    [DataRow("text-format")]
-    [DataRow("json-format")]
-    [DataRow("schema")]
     [DataRow("reasoning")]
     public void UnsupportedTypedOptionsAreRejectedWithoutChangingInput(string kind)
     {
@@ -338,15 +331,6 @@ public sealed partial class ChatRequestFoundationTests
             case "continuation": options.ContinuationToken = ResponseContinuationToken.FromBytes(new byte[] { 1 }); break;
             case "empty-continuation": options.ContinuationToken = ResponseContinuationToken.FromBytes(ReadOnlyMemory<byte>.Empty); break;
             case "background": options.AllowBackgroundResponses = true; break;
-            case "tools": options.Tools = []; break;
-            case "tool-mode": options.ToolMode = ChatToolMode.Auto; break;
-            case "multiple-tools": options.AllowMultipleToolCalls = true; break;
-            case "single-tool": options.AllowMultipleToolCalls = false; break;
-            case "text-format": options.ResponseFormat = ChatResponseFormat.Text; break;
-            case "json-format": options.ResponseFormat = ChatResponseFormat.Json; break;
-            case "schema":
-                options.ResponseFormat = new ChatResponseFormatJson(JsonSerializer.SerializeToElement(new { type = "object" }), "schema", "description");
-                break;
             case "reasoning": options.Reasoning = new ReasoningOptions(); break;
             default: throw new AssertFailedException("Unsupported test options.");
         }

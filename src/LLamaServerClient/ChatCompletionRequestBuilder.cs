@@ -17,15 +17,15 @@ internal sealed class ChatCompletionRequestBuilder
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly string modelId;
     private readonly bool streaming;
-    private readonly MessageSnapshot[] messages;
+    private readonly JsonObject[] messages;
     private readonly JsonObject options;
 
     /// <summary>
-    /// Enumerates messages once and copies text, core options, and native JSON without modifying caller inputs.
+    /// Enumerates messages once and copies contents, typed options, and native JSON without modifying caller inputs.
     /// </summary>
     /// <param name="client">The chat client passed to the raw representation factory and used for model routing.</param>
     /// <param name="messages">The nonempty conversation to snapshot.</param>
-    /// <param name="options">Core and native options, or null to preserve server defaults.</param>
+    /// <param name="options">Typed and native options, or null to preserve server defaults.</param>
     /// <param name="streaming">Whether this call uses the streaming inference method.</param>
     /// <exception cref="ArgumentNullException">client or messages is null.</exception>
     /// <exception cref="ArgumentException">Messages or protected native fields are invalid.</exception>
@@ -38,7 +38,7 @@ internal sealed class ChatCompletionRequestBuilder
         this.modelId = client.Id;
         this.streaming = streaming;
 
-        List<MessageSnapshot> snapshot = [];
+        List<JsonObject> snapshot = [];
         foreach (ChatMessage message in messages)
         {
             if (message is null)
@@ -51,23 +51,7 @@ internal sealed class ChatCompletionRequestBuilder
                 throw new ArgumentException("Messages must have nonempty roles.", nameof(messages));
             }
 
-            StringBuilder text = new();
-            foreach (AIContent content in message.Contents)
-            {
-                if (content is null)
-                {
-                    throw new ArgumentException("Message contents cannot contain null entries.", nameof(messages));
-                }
-
-                if (content is not TextContent textContent)
-                {
-                    throw new NotSupportedException($"Chat content of type '{content.GetType().Name}' is not supported.");
-                }
-
-                text.Append(textContent.Text);
-            }
-
-            snapshot.Add(new MessageSnapshot(message.Role.Value, message.AuthorName, text.ToString()));
+            SnapshotMessage(message, snapshot);
         }
 
         if (snapshot.Count == 0)
@@ -77,7 +61,7 @@ internal sealed class ChatCompletionRequestBuilder
 
         if (!string.IsNullOrEmpty(options?.Instructions))
         {
-            snapshot.Insert(0, new MessageSnapshot(ChatRole.System.Value, null, options.Instructions));
+            snapshot.Insert(0, new JsonObject { ["role"] = ChatRole.System.Value, ["content"] = options.Instructions });
         }
 
         this.messages = snapshot.ToArray();
@@ -100,15 +84,9 @@ internal sealed class ChatCompletionRequestBuilder
 
         JsonObject payload = (JsonObject)this.options.DeepClone();
         JsonArray messages = [];
-        foreach (MessageSnapshot message in this.messages)
+        foreach (JsonObject message in this.messages)
         {
-            JsonObject item = new() { ["role"] = message.Role, ["content"] = message.Text };
-            if (message.AuthorName is not null)
-            {
-                item["name"] = message.AuthorName;
-            }
-
-            messages.Add(item);
+            messages.Add(message.DeepClone());
         }
 
         payload["messages"] = messages;
@@ -159,10 +137,9 @@ internal sealed class ChatCompletionRequestBuilder
             throw new NotSupportedException("Conversation identifiers, continuation tokens, and background responses are not supported.");
         }
 
-        if (options.Tools is not null || options.ToolMode is not null || options.AllowMultipleToolCalls is not null ||
-            options.ResponseFormat is not null || options.Reasoning is not null)
+        if (options.Reasoning is not null)
         {
-            throw new NotSupportedException("Typed tools, response formats, and reasoning options are not supported yet.");
+            throw new NotSupportedException("Typed reasoning options are not supported yet.");
         }
 
         if (options.ModelId is not null && !string.Equals(options.ModelId, this.modelId, StringComparison.Ordinal))
@@ -201,6 +178,13 @@ internal sealed class ChatCompletionRequestBuilder
         Set("presence_penalty", options.PresencePenalty);
         Set("seed", options.Seed);
         Set("stop", options.StopSequences);
+        Set("parallel_tool_calls", options.AllowMultipleToolCalls);
+        SnapshotTools(payload, options);
+        if (options.ResponseFormat is not null)
+        {
+            payload["response_format"] = SnapshotResponseFormat(options.ResponseFormat);
+        }
+
         if (options.MaxOutputTokens is not null)
         {
             payload.Remove("n_predict");
@@ -216,6 +200,244 @@ internal sealed class ChatCompletionRequestBuilder
             {
                 payload[name] = CopyValue(value);
             }
+        }
+    }
+
+    /// <summary>
+    /// Copies assistant calls and expands function results into separate tool messages with their original identities.
+    /// </summary>
+    private static void SnapshotMessage(ChatMessage message, List<JsonObject> snapshot)
+    {
+        StringBuilder text = new();
+        JsonArray calls = [];
+        List<JsonObject> results = [];
+        bool hasText = false;
+        foreach (AIContent content in message.Contents)
+        {
+            switch (content)
+            {
+                case null:
+                    throw new ArgumentException("Message contents cannot contain null entries.", "messages");
+                case TextContent textContent:
+                    hasText = true;
+                    text.Append(textContent.Text);
+                    break;
+                case FunctionCallContent call:
+                    if (message.Role != ChatRole.Assistant)
+                    {
+                        throw new ArgumentException("Function calls require an assistant message.", "messages");
+                    }
+
+                    ValidateIdentity(call.CallId, "Function call ID");
+                    ValidateIdentity(call.Name, "Function name");
+                    calls.Add(new JsonObject
+                    {
+                        ["id"] = call.CallId,
+                        ["type"] = "function",
+                        ["function"] = new JsonObject
+                        {
+                            ["name"] = call.Name,
+                            ["arguments"] = call.Arguments is null ? "{}" : CopyValue(call.Arguments)!.ToJsonString()
+                        }
+                    });
+                    break;
+                case FunctionResultContent result:
+                    ValidateIdentity(result.CallId, "Function result call ID");
+                    JsonObject toolMessage = new()
+                    {
+                        ["role"] = ChatRole.Tool.Value,
+                        ["tool_call_id"] = result.CallId,
+                        ["content"] = result.Result switch
+                        {
+                            null => "",
+                            string value => value,
+                            _ => CopyValue(result.Result)?.ToJsonString() ?? "null"
+                        }
+                    };
+                    if (message.AuthorName is not null)
+                    {
+                        toolMessage["name"] = message.AuthorName;
+                    }
+
+                    results.Add(toolMessage);
+                    break;
+                default:
+                    throw new NotSupportedException($"Chat content of type '{content.GetType().Name}' is not supported.");
+            }
+        }
+
+        if (results.Count != 0)
+        {
+            if (hasText || calls.Count != 0)
+            {
+                throw new ArgumentException("Function results cannot be mixed with unrelated message contents.", "messages");
+            }
+
+            snapshot.AddRange(results);
+            return;
+        }
+
+        JsonObject item = new() { ["role"] = message.Role.Value, ["content"] = text.ToString() };
+        if (message.AuthorName is not null)
+        {
+            item["name"] = message.AuthorName;
+        }
+
+        if (calls.Count != 0)
+        {
+            item["tool_calls"] = calls;
+        }
+
+        if (message.Role == ChatRole.Tool)
+        {
+            object? callId = null;
+            message.AdditionalProperties?.TryGetValue("tool_call_id", out callId);
+            JsonNode? identity = CopyValue(callId);
+            if (identity is not JsonValue value || !value.TryGetValue<string>(out string? id) || string.IsNullOrWhiteSpace(id))
+            {
+                throw new ArgumentException("Plain tool messages require a nonempty tool_call_id in additional properties.", "messages");
+            }
+
+            item["tool_call_id"] = id;
+        }
+
+        snapshot.Add(item);
+    }
+
+    /// <summary>
+    /// Preserves function definitions and maps tool choices, validating required choices against the effective tools.
+    /// </summary>
+    private static void SnapshotTools(JsonObject payload, ChatOptions options)
+    {
+        if (options.Tools is not null)
+        {
+            JsonArray tools = [];
+            foreach (AITool tool in options.Tools)
+            {
+                if (tool is null)
+                {
+                    throw new ArgumentException("Tools cannot contain null entries.", nameof(options));
+                }
+
+                if (tool is not AIFunctionDeclaration function)
+                {
+                    throw new NotSupportedException($"Chat tool of type '{tool.GetType().Name}' is not supported.");
+                }
+
+                ValidateIdentity(function.Name, "Function name");
+                JsonElement schema = function.JsonSchema;
+                tools.Add(new JsonObject
+                {
+                    ["type"] = "function",
+                    ["function"] = new JsonObject
+                    {
+                        ["name"] = function.Name,
+                        ["description"] = function.Description,
+                        ["parameters"] = schema.ValueKind == JsonValueKind.Undefined ? new JsonObject() : CopyValue(schema)
+                    }
+                });
+            }
+
+            payload["tools"] = tools;
+        }
+
+        switch (options.ToolMode)
+        {
+            case null:
+                if (options.Tools is not null && !payload.ContainsKey("tool_choice"))
+                {
+                    payload["tool_choice"] = "auto";
+                }
+
+                break;
+            case AutoChatToolMode:
+                payload["tool_choice"] = "auto";
+                break;
+            case NoneChatToolMode:
+                payload["tool_choice"] = "none";
+                break;
+            case RequiredChatToolMode required:
+                if (payload["tools"] is not JsonArray { Count: > 0 } suppliedTools)
+                {
+                    throw new ArgumentException("Required tool modes require usable function tools.", nameof(options));
+                }
+
+                int matches = 0;
+                foreach (JsonNode? tool in suppliedTools)
+                {
+                    if (tool is not JsonObject definition || definition["type"] is not JsonValue type ||
+                        !type.TryGetValue<string>(out string? kind) || kind != "function" ||
+                        definition["function"] is not JsonObject function || function["name"] is not JsonValue name ||
+                        !name.TryGetValue<string>(out string? functionName) || string.IsNullOrWhiteSpace(functionName))
+                    {
+                        throw new ArgumentException("Required tool modes require usable function tools.", nameof(options));
+                    }
+
+                    if (string.Equals(required.RequiredFunctionName, functionName, StringComparison.Ordinal))
+                    {
+                        matches++;
+                    }
+                }
+
+                if (required.RequiredFunctionName is null)
+                {
+                    payload["tool_choice"] = "required";
+                }
+                else if (matches == 1)
+                {
+                    payload["tool_choice"] = new JsonObject
+                    {
+                        ["type"] = "function",
+                        ["function"] = new JsonObject { ["name"] = required.RequiredFunctionName }
+                    };
+                }
+                else
+                {
+                    throw new ArgumentException("A required function must identify exactly one supplied tool.", nameof(options));
+                }
+
+                break;
+            default:
+                throw new NotSupportedException("The requested tool mode is not supported.");
+        }
+    }
+
+    /// <summary>
+    /// Maps text, schema-free JSON, and the JSON schema wrapper without transforming supplied schemas.
+    /// </summary>
+    private static JsonObject SnapshotResponseFormat(ChatResponseFormat format)
+    {
+        switch (format)
+        {
+            case ChatResponseFormatText:
+                return new JsonObject { ["type"] = "text" };
+            case ChatResponseFormatJson { Schema: null }:
+                return new JsonObject { ["type"] = "json_object" };
+            case ChatResponseFormatJson json:
+                JsonObject schema = new()
+                {
+                    ["name"] = json.SchemaName ?? "response",
+                    ["schema"] = CopyValue(json.Schema!.Value)
+                };
+                if (json.SchemaDescription is not null)
+                {
+                    schema["description"] = json.SchemaDescription;
+                }
+
+                return new JsonObject { ["type"] = "json_schema", ["json_schema"] = schema };
+            default:
+                throw new NotSupportedException("The requested response format is not supported.");
+        }
+    }
+
+    /// <summary>
+    /// Requires a usable identity without renaming functions or rewriting call IDs.
+    /// </summary>
+    private static void ValidateIdentity(string value, string context)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            throw new ArgumentException($"{context} must be nonempty.");
         }
     }
 
@@ -260,6 +482,4 @@ internal sealed class ChatCompletionRequestBuilder
     /// </summary>
     private static JsonNode? CopyValue(object? value)
         => value is JsonNode node ? node.DeepClone() : JsonSerializer.SerializeToNode(value, JsonOptions);
-
-    private sealed record MessageSnapshot(string Role, string? AuthorName, string Text);
 }
