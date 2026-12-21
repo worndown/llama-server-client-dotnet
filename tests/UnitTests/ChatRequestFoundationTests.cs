@@ -219,27 +219,6 @@ public sealed partial class ChatRequestFoundationTests
     }
 
     [TestMethod]
-    [DataRow("image")]
-    [DataRow("audio")]
-    [DataRow("video")]
-    [DataRow("uri")]
-    public void AdvancedContentIsRejectedUntilItsPhase(string kind)
-    {
-        using PayloadContext context = new();
-        AIContent content = kind switch
-        {
-            "image" => new DataContent(new byte[] { 1 }, "image/png"),
-            "audio" => new DataContent(new byte[] { 1 }, "audio/wav"),
-            "video" => new DataContent(new byte[] { 1 }, "video/mp4"),
-            "uri" => new UriContent("https://example.com/image.png", "image/png"),
-            _ => throw new AssertFailedException("Unsupported test content.")
-        };
-
-        Assert.ThrowsExactly<NotSupportedException>(() => context.Build([new(ChatRole.Assistant, [new TextContent("text"), content])]));
-        Assert.AreEqual(0, context.Requests);
-    }
-
-    [TestMethod]
     public void ConversionUsesCapturedModalitiesAndKeepsSnapshotReusableAfterFailure()
     {
         using PayloadContext context = new();

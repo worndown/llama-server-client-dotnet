@@ -19,6 +19,7 @@ internal sealed class ChatCompletionRequestBuilder
     private readonly bool streaming;
     private readonly JsonObject[] messages;
     private readonly JsonObject options;
+    private readonly ModelModalities usedModalities;
 
     /// <summary>
     /// Enumerates messages once and copies contents, typed options, and native JSON without modifying caller inputs.
@@ -52,7 +53,7 @@ internal sealed class ChatCompletionRequestBuilder
                 throw new ArgumentException("Messages must have nonempty roles.", nameof(messages));
             }
 
-            SnapshotMessage(message, snapshot);
+            this.usedModalities |= SnapshotMessage(message, snapshot);
         }
 
         if (snapshot.Count == 0)
@@ -63,6 +64,7 @@ internal sealed class ChatCompletionRequestBuilder
         if (!string.IsNullOrEmpty(options?.Instructions))
         {
             snapshot.Insert(0, new JsonObject { ["role"] = ChatRole.System.Value, ["content"] = options.Instructions });
+            this.usedModalities |= ModelModalities.Text;
         }
 
         this.messages = snapshot.ToArray();
@@ -79,13 +81,14 @@ internal sealed class ChatCompletionRequestBuilder
     /// </summary>
     /// <param name="inputModalities">Input modalities captured after acquiring the model gate.</param>
     /// <returns>An owned JSON payload that can be sent through the shared REST client.</returns>
-    /// <exception cref="NotSupportedException">The captured modalities do not include text.</exception>
+    /// <exception cref="NotSupportedException">A used modality is absent from the captured model inputs.</exception>
     /// <exception cref="ArgumentException">Known streaming options have invalid JSON types.</exception>
     internal JsonObject Build(ModelModalities inputModalities)
     {
-        if ((inputModalities & ModelModalities.Text) == 0)
+        ModelModalities unsupportedModalities = this.usedModalities & ~inputModalities;
+        if (unsupportedModalities != ModelModalities.Unknown)
         {
-            throw new NotSupportedException($"Model '{this.modelId}' does not support Text input.");
+            throw new NotSupportedException($"Model '{this.modelId}' does not support {unsupportedModalities} input.");
         }
 
         JsonObject payload = (JsonObject)this.options.DeepClone();
@@ -232,15 +235,18 @@ internal sealed class ChatCompletionRequestBuilder
     }
 
     /// <summary>
-    /// Copies assistant reasoning and calls and expands function results into separate tool messages with their original identities.
+    /// Copies ordered text/media, assistant reasoning, and calls and expands function results into separate tool messages.
     /// </summary>
-    private static void SnapshotMessage(ChatMessage message, List<JsonObject> snapshot)
+    private static ModelModalities SnapshotMessage(ChatMessage message, List<JsonObject> snapshot)
     {
         StringBuilder text = new();
         StringBuilder reasoning = new();
+        JsonArray parts = [];
         JsonArray calls = [];
         List<JsonObject> results = [];
+        ModelModalities mediaModalities = ModelModalities.Unknown;
         bool hasText = false;
+        bool pendingText = false;
         bool hasReasoning = false;
         foreach (AIContent content in message.Contents)
         {
@@ -250,7 +256,20 @@ internal sealed class ChatCompletionRequestBuilder
                     throw new ArgumentException("Message contents cannot contain null entries.", "messages");
                 case TextContent textContent:
                     hasText = true;
+                    pendingText = true;
                     text.Append(textContent.Text);
+                    break;
+                case DataContent dataContent:
+                    JsonObject dataPart = ChatCompletionMediaConverter.Snapshot(dataContent, out ModelModalities dataModality);
+                    AppendText();
+                    parts.Add(dataPart);
+                    mediaModalities |= dataModality;
+                    break;
+                case UriContent uriContent:
+                    JsonObject uriPart = ChatCompletionMediaConverter.Snapshot(uriContent, out ModelModalities uriModality);
+                    AppendText();
+                    parts.Add(uriPart);
+                    mediaModalities |= uriModality;
                     break;
                 case TextReasoningContent reasoningContent:
                     if (message.Role != ChatRole.Assistant)
@@ -312,16 +331,25 @@ internal sealed class ChatCompletionRequestBuilder
 
         if (results.Count != 0)
         {
-            if (hasText || hasReasoning || calls.Count != 0)
+            if (hasText || hasReasoning || calls.Count != 0 || mediaModalities != ModelModalities.Unknown)
             {
                 throw new ArgumentException("Function results cannot be mixed with unrelated message contents.", "messages");
             }
 
             snapshot.AddRange(results);
-            return;
+            return ModelModalities.Text;
         }
 
-        JsonObject item = new() { ["role"] = message.Role.Value, ["content"] = text.ToString() };
+        if (mediaModalities != ModelModalities.Unknown)
+        {
+            AppendText();
+        }
+
+        JsonObject item = new()
+        {
+            ["role"] = message.Role.Value,
+            ["content"] = mediaModalities == ModelModalities.Unknown ? JsonValue.Create(text.ToString()) : parts
+        };
         if (message.AuthorName is not null)
         {
             item["name"] = message.AuthorName;
@@ -351,6 +379,18 @@ internal sealed class ChatCompletionRequestBuilder
         }
 
         snapshot.Add(item);
+        return mediaModalities | (hasText || hasReasoning || calls.Count != 0 || mediaModalities == ModelModalities.Unknown
+            ? ModelModalities.Text : ModelModalities.Unknown);
+
+        void AppendText()
+        {
+            if (pendingText)
+            {
+                parts.Add(new JsonObject { ["type"] = "text", ["text"] = text.ToString() });
+                text.Clear();
+                pendingText = false;
+            }
+        }
     }
 
     /// <summary>

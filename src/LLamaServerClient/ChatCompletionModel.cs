@@ -54,7 +54,9 @@ public class ChatCompletionModel : Model, IChatClient
     /// Full and None reasoning output request separate reasoning; None omits semantic reasoning while preserving raw JSON. Summary is unsupported.
     /// Unset reasoning options preserve native settings and server defaults. Ordinary text is returned without parsing thought tags.
     /// Assistant reasoning history is preserved; protected reasoning data is unsupported.
-    /// Media and streaming are not implemented yet. Unsupported response content throws with cloned wire JSON in the exception's Data.
+    /// Image, audio, and video inputs require supported MIME types and current model modalities. Embedded data must be nonempty.
+    /// HTTP(S), data, and file URI references are sent unchanged; the server loads and decodes media, including file paths.
+    /// Streaming is not implemented yet. Unsupported response content throws with cloned wire JSON in the exception's Data.
     /// </remarks>
     public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = new CancellationToken())
     {
