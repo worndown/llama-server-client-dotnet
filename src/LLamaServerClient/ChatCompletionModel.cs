@@ -18,11 +18,11 @@ public class ChatCompletionModel : Model, IChatClient
     }
 
     /// <summary>
-    /// Performs application-defined tasks associated with freeing, releasing, or resetting unmanaged resources.
+    /// Leaves the shared transport available to the owning server and other models.
     /// </summary>
+    /// <remarks>The owning LLamaServer controls transport lifetime. Repeated calls have no effect.</remarks>
     public void Dispose()
     {
-        throw new NotImplementedException();
     }
 
     /// <summary>
@@ -65,6 +65,19 @@ public class ChatCompletionModel : Model, IChatClient
     /// </remarks>
     public object? GetService(Type serviceType, object? serviceKey = null)
     {
-        throw new NotImplementedException();
+        ArgumentNullException.ThrowIfNull(serviceType);
+        if (serviceKey is not null)
+        {
+            return null;
+        }
+
+        if (serviceType.IsInstanceOfType(this))
+        {
+            return this;
+        }
+
+        return serviceType == typeof(ChatClientMetadata)
+            ? new ChatClientMetadata("llamacpp", this.Client.BaseUri, this.Id)
+            : null;
     }
 }
