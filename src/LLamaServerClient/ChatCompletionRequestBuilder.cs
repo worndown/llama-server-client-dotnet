@@ -37,6 +37,7 @@ internal sealed class ChatCompletionRequestBuilder
         ArgumentNullException.ThrowIfNull(messages);
         this.modelId = client.Id;
         this.streaming = streaming;
+        this.ConversionContext = new(options?.Reasoning?.Output);
 
         List<JsonObject> snapshot = [];
         foreach (ChatMessage message in messages)
@@ -67,6 +68,11 @@ internal sealed class ChatCompletionRequestBuilder
         this.messages = snapshot.ToArray();
         this.options = this.SnapshotOptions(client, options);
     }
+
+    /// <summary>
+    /// Gets the snapshotted response preferences shared by nonstreaming and streaming conversion.
+    /// </summary>
+    internal ChatCompletionConversionContext ConversionContext { get; }
 
     /// <summary>
     /// Converts the snapshot using current resident input modalities and applies adapter-controlled fields.
@@ -137,11 +143,6 @@ internal sealed class ChatCompletionRequestBuilder
             throw new NotSupportedException("Conversation identifiers, continuation tokens, and background responses are not supported.");
         }
 
-        if (options.Reasoning is not null)
-        {
-            throw new NotSupportedException("Typed reasoning options are not supported yet.");
-        }
-
         if (options.ModelId is not null && !string.Equals(options.ModelId, this.modelId, StringComparison.Ordinal))
         {
             throw new ArgumentException($"The requested model must be '{this.modelId}'.", nameof(options));
@@ -179,6 +180,33 @@ internal sealed class ChatCompletionRequestBuilder
         Set("seed", options.Seed);
         Set("stop", options.StopSequences);
         Set("parallel_tool_calls", options.AllowMultipleToolCalls);
+        if (options.Reasoning?.Effort is { } effort)
+        {
+            payload["reasoning_effort"] = effort switch
+            {
+                ReasoningEffort.None => "none",
+                ReasoningEffort.Low => "low",
+                ReasoningEffort.Medium => "medium",
+                ReasoningEffort.High => "high",
+                ReasoningEffort.ExtraHigh => "xhigh",
+                _ => throw new NotSupportedException("The requested reasoning effort is not supported.")
+            };
+        }
+
+        switch (this.ConversionContext.ReasoningOutput)
+        {
+            case null:
+                break;
+            case ReasoningOutput.Full:
+            case ReasoningOutput.None:
+                payload["reasoning_format"] = "deepseek";
+                break;
+            case ReasoningOutput.Summary:
+                throw new NotSupportedException("Reasoning summaries are not supported by /v1/chat/completions.");
+            default:
+                throw new NotSupportedException("The requested reasoning output is not supported.");
+        }
+
         SnapshotTools(payload, options);
         if (options.ResponseFormat is not null)
         {
@@ -204,14 +232,16 @@ internal sealed class ChatCompletionRequestBuilder
     }
 
     /// <summary>
-    /// Copies assistant calls and expands function results into separate tool messages with their original identities.
+    /// Copies assistant reasoning and calls and expands function results into separate tool messages with their original identities.
     /// </summary>
     private static void SnapshotMessage(ChatMessage message, List<JsonObject> snapshot)
     {
         StringBuilder text = new();
+        StringBuilder reasoning = new();
         JsonArray calls = [];
         List<JsonObject> results = [];
         bool hasText = false;
+        bool hasReasoning = false;
         foreach (AIContent content in message.Contents)
         {
             switch (content)
@@ -221,6 +251,20 @@ internal sealed class ChatCompletionRequestBuilder
                 case TextContent textContent:
                     hasText = true;
                     text.Append(textContent.Text);
+                    break;
+                case TextReasoningContent reasoningContent:
+                    if (message.Role != ChatRole.Assistant)
+                    {
+                        throw new ArgumentException("Reasoning content requires an assistant message.", "messages");
+                    }
+
+                    if (!string.IsNullOrEmpty(reasoningContent.ProtectedData))
+                    {
+                        throw new NotSupportedException("Protected reasoning data cannot be round-tripped by /v1/chat/completions.");
+                    }
+
+                    hasReasoning = true;
+                    reasoning.Append(reasoningContent.Text);
                     break;
                 case FunctionCallContent call:
                     if (message.Role != ChatRole.Assistant)
@@ -268,7 +312,7 @@ internal sealed class ChatCompletionRequestBuilder
 
         if (results.Count != 0)
         {
-            if (hasText || calls.Count != 0)
+            if (hasText || hasReasoning || calls.Count != 0)
             {
                 throw new ArgumentException("Function results cannot be mixed with unrelated message contents.", "messages");
             }
@@ -286,6 +330,11 @@ internal sealed class ChatCompletionRequestBuilder
         if (calls.Count != 0)
         {
             item["tool_calls"] = calls;
+        }
+
+        if (hasReasoning)
+        {
+            item["reasoning_content"] = reasoning.ToString();
         }
 
         if (message.Role == ChatRole.Tool)

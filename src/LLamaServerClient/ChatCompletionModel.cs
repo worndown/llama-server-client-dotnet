@@ -27,7 +27,7 @@ public class ChatCompletionModel : Model, IChatClient
     }
 
     /// <summary>
-    /// Sends chat messages to /v1/chat/completions and returns a validated nonstreaming text or function-call response.
+    /// Sends chat messages to /v1/chat/completions and returns a validated nonstreaming text, reasoning, or function-call response.
     /// </summary>
     /// <param name="messages">The sequence of chat messages to send.</param>
     /// <param name="options">The chat options with which to configure the request.</param>
@@ -50,7 +50,11 @@ public class ChatCompletionModel : Model, IChatClient
     /// AllowMultipleToolCalls maps to the server's parallel_tool_calls option; model compliance is not guaranteed.
     /// Tool and JSON constraints are sent together when requested, preserving the server's HTTP errors for incompatible combinations.
     /// Malformed function argument strings remain in the call's raw JSON and populate FunctionCallContent.Exception.
-    /// Reasoning, media, and streaming are not implemented yet. Unsupported response content throws with cloned wire JSON in the exception's Data.
+    /// Reasoning effort is sent unchanged to the server; unsupported template efforts retain the server's HTTP errors.
+    /// Full and None reasoning output request separate reasoning; None omits semantic reasoning while preserving raw JSON. Summary is unsupported.
+    /// Unset reasoning options preserve native settings and server defaults. Ordinary text is returned without parsing thought tags.
+    /// Assistant reasoning history is preserved; protected reasoning data is unsupported.
+    /// Media and streaming are not implemented yet. Unsupported response content throws with cloned wire JSON in the exception's Data.
     /// </remarks>
     public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = new CancellationToken())
     {
@@ -59,7 +63,7 @@ public class ChatCompletionModel : Model, IChatClient
         {
             using JsonDocument response = await this.Client.SendAsync(
                 HttpMethod.Post, "v1/chat/completions", request.Build(inputModalities), ensureSuccess: true, token).ConfigureAwait(false);
-            return ChatCompletionResponseReader.Read(response.RootElement);
+            return ChatCompletionResponseReader.Read(response.RootElement, request.ConversionContext);
         }, cancellationToken);
     }
 

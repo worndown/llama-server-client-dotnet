@@ -219,7 +219,6 @@ public sealed partial class ChatRequestFoundationTests
     }
 
     [TestMethod]
-    [DataRow("reasoning")]
     [DataRow("image")]
     [DataRow("audio")]
     [DataRow("video")]
@@ -229,7 +228,6 @@ public sealed partial class ChatRequestFoundationTests
         using PayloadContext context = new();
         AIContent content = kind switch
         {
-            "reasoning" => new TextReasoningContent("thinking"),
             "image" => new DataContent(new byte[] { 1 }, "image/png"),
             "audio" => new DataContent(new byte[] { 1 }, "audio/wav"),
             "video" => new DataContent(new byte[] { 1 }, "video/mp4"),

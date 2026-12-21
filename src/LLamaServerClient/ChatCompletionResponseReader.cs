@@ -4,14 +4,20 @@ using Microsoft.Extensions.AI;
 namespace LLamaServerClient;
 
 /// <summary>
-/// Validates chat completion JSON and converts text and function calls into independently owned chat values.
+/// Carries immutable per-request preferences into nonstreaming and streaming response conversion.
+/// </summary>
+/// <param name="ReasoningOutput">The typed output preference, or null to expose any reported reasoning.</param>
+internal readonly record struct ChatCompletionConversionContext(ReasoningOutput? ReasoningOutput);
+
+/// <summary>
+/// Validates chat completion JSON and converts text, reasoning, and function calls into independently owned chat values.
 /// </summary>
 internal static class ChatCompletionResponseReader
 {
     /// <summary>
     /// Reads one completion at index zero, cloning all retained JSON before the caller disposes its document.
     /// </summary>
-    internal static ChatResponse Read(JsonElement envelope)
+    internal static ChatResponse Read(JsonElement envelope, ChatCompletionConversionContext context)
     {
         RequireObject(envelope, "Chat response");
         string id = ReadRequiredString(envelope, "id");
@@ -40,6 +46,7 @@ internal static class ChatCompletionResponseReader
         RequireObject(wireMessage, "Chat message");
         string role = ReadRequiredString(wireMessage, "role");
         string? text = ReadOptionalString(wireMessage, "content");
+        string? reasoning = ReadOptionalString(wireMessage, "reasoning_content");
         string? authorName = ReadOptionalString(wireMessage, "name");
         DateTimeOffset messageCreated = wireMessage.TryGetProperty("created", out _)
             ? ReadTimestamp(wireMessage, "created") : created;
@@ -52,7 +59,7 @@ internal static class ChatCompletionResponseReader
             messageProperties[property.Key] = property.Value;
         }
 
-        ChatMessage message = new(new ChatRole(role), text)
+        ChatMessage message = new(new ChatRole(role), [])
         {
             MessageId = id,
             CreatedAt = messageCreated,
@@ -60,6 +67,19 @@ internal static class ChatCompletionResponseReader
             RawRepresentation = wireMessage.Clone(),
             AdditionalProperties = messageProperties
         };
+        if (context.ReasoningOutput != ReasoningOutput.None && !string.IsNullOrEmpty(reasoning))
+        {
+            message.Contents.Add(new TextReasoningContent(reasoning)
+            {
+                RawRepresentation = wireMessage.GetProperty("reasoning_content").Clone()
+            });
+        }
+
+        if (text is not null)
+        {
+            message.Contents.Add(new TextContent(text));
+        }
+
         ReadToolCalls(wireMessage, message.Contents);
         return new ChatResponse(message)
         {
@@ -261,8 +281,7 @@ internal static class ChatCompletionResponseReader
     /// </summary>
     private static void ValidateSupportedContent(JsonElement envelope, JsonElement message)
     {
-        string? reasoning = ReadOptionalString(message, "reasoning_content");
-        bool unsupported = !string.IsNullOrEmpty(reasoning);
+        bool unsupported = false;
         foreach (string name in new[] { "function_call", "audio", "images", "video" })
         {
             if (message.TryGetProperty(name, out JsonElement content) && content.ValueKind != JsonValueKind.Null)
@@ -273,7 +292,7 @@ internal static class ChatCompletionResponseReader
 
         if (unsupported)
         {
-            NotSupportedException error = new("Chat legacy function, reasoning, and media response content is not supported yet.");
+            NotSupportedException error = new("Chat legacy function and media response content is not supported yet.");
             error.Data[nameof(ChatResponse.RawRepresentation)] = envelope.Clone();
             throw error;
         }

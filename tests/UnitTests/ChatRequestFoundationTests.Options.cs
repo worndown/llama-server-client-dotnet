@@ -319,7 +319,6 @@ public sealed partial class ChatRequestFoundationTests
     [DataRow("continuation")]
     [DataRow("empty-continuation")]
     [DataRow("background")]
-    [DataRow("reasoning")]
     public void UnsupportedTypedOptionsAreRejectedWithoutChangingInput(string kind)
     {
         using PayloadContext context = new();
@@ -331,7 +330,6 @@ public sealed partial class ChatRequestFoundationTests
             case "continuation": options.ContinuationToken = ResponseContinuationToken.FromBytes(new byte[] { 1 }); break;
             case "empty-continuation": options.ContinuationToken = ResponseContinuationToken.FromBytes(ReadOnlyMemory<byte>.Empty); break;
             case "background": options.AllowBackgroundResponses = true; break;
-            case "reasoning": options.Reasoning = new ReasoningOptions(); break;
             default: throw new AssertFailedException("Unsupported test options.");
         }
 
