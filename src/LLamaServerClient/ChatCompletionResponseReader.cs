@@ -253,7 +253,7 @@ internal static class ChatCompletionResponseReader
     /// <summary>
     /// Maps only reported prompt, completion, total, and cached prompt counts, without inferring timing-based usage.
     /// </summary>
-    private static UsageDetails? ReadUsage(JsonElement envelope)
+    internal static UsageDetails? ReadUsage(JsonElement envelope)
     {
         if (!envelope.TryGetProperty("usage", out JsonElement usage) || usage.ValueKind == JsonValueKind.Null)
         {
@@ -279,7 +279,7 @@ internal static class ChatCompletionResponseReader
     /// <summary>
     /// Rejects unimplemented semantic content instead of returning an apparently complete text-only response.
     /// </summary>
-    private static void ValidateSupportedContent(JsonElement envelope, JsonElement message)
+    internal static void ValidateSupportedContent(JsonElement envelope, JsonElement message)
     {
         bool unsupported = false;
         foreach (string name in new[] { "function_call", "audio", "images", "video" })

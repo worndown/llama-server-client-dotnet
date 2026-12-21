@@ -1,6 +1,6 @@
 # LLamaServerClient
 
-A .NET 10 client for llama-server model discovery, metadata, health checks, load/unload operations, and native embedding and reranking requests. Model subclasses identify chat completion, embedding, and reranking models; chat completion request APIs are not implemented yet.
+A .NET 10 client for llama-server model discovery, metadata, health checks, load/unload operations, chat completions, and native embedding and reranking requests. Chat completion implements `IChatClient`; streaming supports text, reasoning, usage, and metadata. Streamed tool calls throw `NotSupportedException` until tool assembly is implemented.
 
 Reference [LLamaServerClient.csproj](src/LLamaServerClient/LLamaServerClient.csproj) from your application and connect to a running llama-server:
 

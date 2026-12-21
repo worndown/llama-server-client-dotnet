@@ -13,8 +13,10 @@ internal sealed class ControlledEventStream : Stream
     public TaskCompletionSource CancellationObserved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public Task? CancellationCleanup { get; set; }
     public bool Disposed { get; private set; }
-    public void Publish(string json) => Assert.IsTrue(this.chunks.Writer.TryWrite(Encoding.UTF8.GetBytes(
-        $"data: {json.Replace("\r\n", "\n").Replace("\n", "\ndata: ")}\n\n")));
+    public int MaximumReadSize { get; set; } = int.MaxValue;
+    public void PublishRaw(string value) => Assert.IsTrue(this.chunks.Writer.TryWrite(Encoding.UTF8.GetBytes(value)));
+    public void Publish(string json) => this.PublishRaw(
+        $"data: {json.Replace("\r\n", "\n").Replace("\n", "\ndata: ")}\n\n");
     public void Lifecycle(string model, string status) => this.Publish(
         $$$"""{"model":"{{{model}}}","event":"model_status","data":{"status":"{{{status}}}","exit_code":0}}""");
     public void Complete(Exception? error = null) => this.chunks.Writer.TryComplete(error);
@@ -50,7 +52,7 @@ internal sealed class ControlledEventStream : Stream
             }
         }
 
-        int count = Math.Min(buffer.Length, this.current.Length - this.position);
+        int count = Math.Min(this.MaximumReadSize, Math.Min(buffer.Length, this.current.Length - this.position));
         this.current.AsMemory(this.position, count).CopyTo(buffer);
         this.position += count;
         return count;
