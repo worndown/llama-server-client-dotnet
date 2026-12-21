@@ -275,8 +275,6 @@ public sealed partial class ChatSseResponsesTests
     }
 
     [TestMethod]
-    [DataRow("tool_calls", "[{\"index\":0,\"id\":\"call-1\",\"type\":\"function\",\"function\":{\"name\":\"Tool\",\"arguments\":\"{\"}}]")]
-    [DataRow("tool_calls", "[{\"index\":0,\"function\":{\"arguments\":\"}\"}}]")]
     [DataRow("function_call", "{\"name\":\"Tool\",\"arguments\":\"{}\"}")]
     [DataRow("audio", "{\"data\":\"AQ==\"}")]
     [DataRow("images", "[{\"url\":\"image.png\"}]")]

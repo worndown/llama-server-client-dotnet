@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using static LLamaServerClient.ChatCompletionResponseReader;
@@ -14,6 +15,7 @@ internal sealed class ChatCompletionStreamReader(ChatCompletionConversionContext
     private string? responseId;
     private string? modelId;
     private bool finished;
+    private readonly SortedDictionary<int, ToolCallBuffer> toolCalls = [];
 
     /// <summary>
     /// Owns an authenticated connection until [DONE], failure, cancellation, or early consumer disposal.
@@ -122,7 +124,6 @@ internal sealed class ChatCompletionStreamReader(ChatCompletionConversionContext
 
             ValidateOptionalObject(choice, "logprobs");
             ValidateSupportedContent(envelope, delta);
-            ValidateToolCalls(envelope, delta);
             string? finish = ReadOptionalString(choice, "finish_reason");
             if (finish is not null && string.IsNullOrWhiteSpace(finish))
             {
@@ -133,6 +134,8 @@ internal sealed class ChatCompletionStreamReader(ChatCompletionConversionContext
             {
                 throw new JsonException("Chat stream cannot contain another choice after its finish event.");
             }
+
+            this.ReadToolCalls(delta);
 
             AdditionalPropertiesDictionary properties = CopyUnmappedProperties(choice, "index", "delta", "finish_reason");
             foreach (var property in CopyUnmappedProperties(delta, "role", "content", "name"))
@@ -162,6 +165,22 @@ internal sealed class ChatCompletionStreamReader(ChatCompletionConversionContext
             if (text is not null)
             {
                 message.Contents.Add(new TextContent(text));
+            }
+
+            if (finish is not null)
+            {
+                foreach (var tool in this.toolCalls)
+                {
+                    message.Contents.Add(ReadToolCall(JsonSerializer.SerializeToElement(new
+                    {
+                        index = tool.Key,
+                        id = tool.Value.Id,
+                        type = "function",
+                        function = new { name = tool.Value.Name, arguments = tool.Value.Arguments.ToString() }
+                    })));
+                }
+
+                this.toolCalls.Clear();
             }
 
             this.finished = finish is not null;
@@ -198,9 +217,9 @@ internal sealed class ChatCompletionStreamReader(ChatCompletionConversionContext
     }
 
     /// <summary>
-    /// Rejects tool-call fragments explicitly until streamed tool assembly is available.
+    /// Buffers interleaved function fragments by index without exposing executable partial calls.
     /// </summary>
-    private static void ValidateToolCalls(JsonElement envelope, JsonElement delta)
+    private void ReadToolCalls(JsonElement delta)
     {
         if (!delta.TryGetProperty("tool_calls", out JsonElement tools) || tools.ValueKind == JsonValueKind.Null)
         {
@@ -212,12 +231,75 @@ internal sealed class ChatCompletionStreamReader(ChatCompletionConversionContext
             throw new JsonException("Chat stream tool_calls must be an array or null.");
         }
 
-        if (tools.GetArrayLength() != 0)
+        foreach (JsonElement tool in tools.EnumerateArray())
         {
-            NotSupportedException error = new("Chat streamed tool-call deltas are not supported yet.");
-            error.Data[nameof(ChatResponseUpdate.RawRepresentation)] = envelope.Clone();
-            throw error;
+            RequireObject(tool, "Chat streamed tool call");
+            if (!tool.TryGetProperty("index", out JsonElement index) ||
+                index.ValueKind != JsonValueKind.Number || !index.TryGetInt32(out int number) || number < 0)
+            {
+                throw new JsonException("Chat streamed tool index must be a nonnegative integer.");
+            }
+
+            string? id = ReadToolString(tool, "id");
+            string? type = ReadToolString(tool, "type");
+            if (type is not null && type != "function")
+            {
+                throw new JsonException("Chat tool calls must have function type.");
+            }
+
+            string? name = null;
+            string? arguments = null;
+            if (tool.TryGetProperty("function", out JsonElement function))
+            {
+                RequireObject(function, "Chat streamed tool function");
+                name = ReadToolString(function, "name");
+                arguments = ReadToolString(function, "arguments");
+            }
+
+            if (!this.toolCalls.TryGetValue(number, out ToolCallBuffer? buffer))
+            {
+                buffer = new();
+                this.toolCalls.Add(number, buffer);
+            }
+
+            if ((id is not null && buffer.Id is not null && buffer.Id != id) ||
+                (name is not null && buffer.Name is not null && buffer.Name != name))
+            {
+                throw new JsonException("Chat streamed tool ID and name must remain stable for each index.");
+            }
+
+            buffer.Id ??= id;
+            buffer.Name ??= name;
+            buffer.Arguments.Append(arguments);
         }
+    }
+
+    /// <summary>
+    /// Accepts omitted continuation fields, requiring strings for every supplied tool field.
+    /// </summary>
+    private static string? ReadToolString(JsonElement value, string name)
+    {
+        if (!value.TryGetProperty(name, out JsonElement property))
+        {
+            return null;
+        }
+
+        if (property.ValueKind != JsonValueKind.String)
+        {
+            throw new JsonException($"Chat streamed tool field '{name}' must be a string when supplied.");
+        }
+
+        return property.GetString();
+    }
+
+    /// <summary>
+    /// Owns the identity and argument text for one tool index within one enumeration.
+    /// </summary>
+    private sealed class ToolCallBuffer
+    {
+        internal string? Id { get; set; }
+        internal string? Name { get; set; }
+        internal StringBuilder Arguments { get; } = new();
     }
 
     /// <summary>

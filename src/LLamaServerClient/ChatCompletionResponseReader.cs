@@ -110,45 +110,53 @@ internal static class ChatCompletionResponseReader
 
         foreach (JsonElement tool in tools.EnumerateArray())
         {
-            RequireObject(tool, "Chat tool call");
-            string id = ReadRequiredString(tool, "id");
-            if (ReadRequiredString(tool, "type") != "function")
-            {
-                throw new JsonException("Chat tool calls must have function type.");
-            }
-
-            if (!tool.TryGetProperty("function", out JsonElement function))
-            {
-                throw new JsonException("Chat tool calls must contain a function object.");
-            }
-
-            RequireObject(function, "Chat tool function");
-            string name = ReadRequiredString(function, "name");
-            if (!function.TryGetProperty("arguments", out JsonElement arguments) || arguments.ValueKind != JsonValueKind.String)
-            {
-                throw new JsonException("Chat tool function arguments must be a string.");
-            }
-
-            FunctionCallContent call = new(id, name) { RawRepresentation = tool.Clone() };
-            try
-            {
-                using JsonDocument parsed = JsonDocument.Parse(arguments.GetString()!);
-                RequireObject(parsed.RootElement, "Chat tool function arguments");
-                Dictionary<string, object?> values = new(StringComparer.Ordinal);
-                foreach (JsonProperty property in parsed.RootElement.EnumerateObject())
-                {
-                    values[property.Name] = property.Value.Clone();
-                }
-
-                call.Arguments = values;
-            }
-            catch (JsonException error)
-            {
-                call.Exception = error;
-            }
-
-            contents.Add(call);
+            contents.Add(ReadToolCall(tool));
         }
+    }
+
+    /// <summary>
+    /// Converts a complete wire or assembled streamed call using the same argument validation and raw ownership.
+    /// </summary>
+    internal static FunctionCallContent ReadToolCall(JsonElement tool)
+    {
+        RequireObject(tool, "Chat tool call");
+        string id = ReadRequiredString(tool, "id");
+        if (ReadRequiredString(tool, "type") != "function")
+        {
+            throw new JsonException("Chat tool calls must have function type.");
+        }
+
+        if (!tool.TryGetProperty("function", out JsonElement function))
+        {
+            throw new JsonException("Chat tool calls must contain a function object.");
+        }
+
+        RequireObject(function, "Chat tool function");
+        string name = ReadRequiredString(function, "name");
+        if (!function.TryGetProperty("arguments", out JsonElement arguments) || arguments.ValueKind != JsonValueKind.String)
+        {
+            throw new JsonException("Chat tool function arguments must be a string.");
+        }
+
+        FunctionCallContent call = new(id, name) { RawRepresentation = tool.Clone() };
+        try
+        {
+            using JsonDocument parsed = JsonDocument.Parse(arguments.GetString()!);
+            RequireObject(parsed.RootElement, "Chat tool function arguments");
+            Dictionary<string, object?> values = new(StringComparer.Ordinal);
+            foreach (JsonProperty property in parsed.RootElement.EnumerateObject())
+            {
+                values[property.Name] = property.Value.Clone();
+            }
+
+            call.Arguments = values;
+        }
+        catch (JsonException error)
+        {
+            call.Exception = error;
+        }
+
+        return call;
     }
 
     /// <summary>
