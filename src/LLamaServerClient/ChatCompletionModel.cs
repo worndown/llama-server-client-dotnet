@@ -5,6 +5,11 @@ using Microsoft.Extensions.AI;
 /// <summary>
 /// Represents a model classified for chat completion.
 /// </summary>
+/// <remarks>
+/// Implements IChatClient for text, reasoning, function tools, structured JSON, and supported image/audio/video input.
+/// Native options are supplied through ChatOptions.AdditionalProperties; nonnull typed options override native values.
+/// The owning LLamaServer controls transport lifetime and model discovery. Inference requires a resident model with current properties.
+/// </remarks>
 public class ChatCompletionModel : Model, IChatClient
 {
     /// <summary>
@@ -53,6 +58,10 @@ public class ChatCompletionModel : Model, IChatClient
     /// Reasoning effort is sent unchanged to the server; unsupported template efforts retain the server's HTTP errors.
     /// Full and None reasoning output request separate reasoning; None omits semantic reasoning while preserving raw JSON. Summary is unsupported.
     /// Unset reasoning options preserve native settings and server defaults. Ordinary text is returned without parsing thought tags.
+    /// ReasoningEffort.None is a template request and does not guarantee zero reasoning tokens.
+    /// RawRepresentationFactory accepts a JsonObject, cloned before additional properties and typed options are applied in that order.
+    /// The adapter controls messages, model routing, and streaming mode. Only one completion is supported.
+    /// Hosted tools, continuation identifiers, and background responses are unsupported.
     /// Assistant reasoning history is preserved; protected reasoning data is unsupported.
     /// Image, audio, and video inputs require supported MIME types and current model modalities. Embedded data must be nonempty.
     /// HTTP(S), data, and file URI references are sent unchanged; the server loads and decodes media, including file paths.

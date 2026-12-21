@@ -39,6 +39,148 @@ await selectedModel.UnloadAsync();
 
 Operations on a model run sequentially. Loading accepts `Loaded` or `Sleeping` with properties initialized for the current residency; it does not explicitly wake sleeping models. Loaded transitions require a property refresh, whose `is_sleeping` value determines the final resident status. Unloading accepts `Unloaded` or `Incomplete`, or the server's specific "model is not running" error. An incomplete download fails a pending load with `InvalidOperationException`. All operations still send and validate their HTTP response, including when a terminal status arrives early. Pass a cancellation token to bound an operation's wait.
 
+Select a discovered `ChatCompletionModel` and use it as an `IChatClient` for POST `/v1/chat/completions`. Reuse loaded or sleeping models; load an installed nonresident model explicitly:
+
+```csharp
+using Microsoft.Extensions.AI;
+
+ChatCompletionModel chatModel = server.Models.OfType<ChatCompletionModel>()
+    .Single(candidate => candidate.Id == "Qwen4-35B-A3B");
+using CancellationTokenSource chatTimeout = new(TimeSpan.FromSeconds(120));
+if (chatModel.Status is not (ModelStatus.Loaded or ModelStatus.Sleeping))
+{
+    await chatModel.LoadAsync(chatTimeout.Token);
+}
+
+IChatClient chatClient = chatModel;
+ChatOptions chatOptions = new() { MaxOutputTokens = 128 };
+ChatResponse answer = await chatClient.GetResponseAsync(
+    [new(ChatRole.User, "What is 2 + 2?")], chatOptions, chatTimeout.Token);
+Console.WriteLine(answer.Text);
+
+await foreach (ChatResponseUpdate update in chatClient.GetStreamingResponseAsync(
+    [new(ChatRole.User, "Describe a quiet morning in one sentence.")], chatOptions, chatTimeout.Token))
+{
+    Console.Write(update.Text);
+}
+
+ChatResponse aggregated = await chatClient.GetStreamingResponseAsync(
+    [new(ChatRole.User, "What is 3 + 3?")], chatOptions, chatTimeout.Token).ToChatResponseAsync();
+Console.WriteLine($"{aggregated.Text}: {aggregated.FinishReason}, {aggregated.Usage?.TotalTokenCount} tokens");
+```
+
+The model ID is bound to the selected instance; `ChatOptions.ModelId` may match it but cannot route to another model. Messages and options are snapshotted without modifying caller inputs, and messages are enumerated once. Roles and author names are preserved; nonempty `Instructions` are prepended as a system message. Text-only contents concatenate without inserted separators. Responses expose IDs, creation time, finish reason, usage, and independently owned wire JSON in `RawRepresentation`; additional properties retain native timings, fingerprint, log probabilities, and unfamiliar fields. Unavailable usage details remain null.
+
+Declare function tools with an input JSON schema. The adapter returns complete `FunctionCallContent` values and accepts matching `FunctionResultContent` messages; the application executes the functions:
+
+```csharp
+using System.Text.Json;
+
+AIFunctionDeclaration addNumbers = AIFunctionFactory.CreateDeclaration(
+    "AddNumbers", "Add two integers.", JsonSerializer.Deserialize<JsonElement>("""
+    {"type":"object","properties":{"a":{"type":"integer"},"b":{"type":"integer"}},
+     "required":["a","b"],"additionalProperties":false}
+    """));
+ChatOptions toolOptions = new()
+{
+    MaxOutputTokens = 128,
+    Tools = [addNumbers],
+    ToolMode = ChatToolMode.RequireSpecific("AddNumbers"),
+    AllowMultipleToolCalls = false
+};
+List<ChatMessage> conversation = [new(ChatRole.User, "Use AddNumbers to add 17 and 25.")];
+ChatResponse toolResponse = await chatClient.GetResponseAsync(conversation, toolOptions, chatTimeout.Token);
+FunctionCallContent call = toolResponse.Messages.SelectMany(message => message.Contents)
+    .OfType<FunctionCallContent>().Single();
+if (call.Exception is not null) { throw call.Exception; }
+JsonElement arguments = JsonSerializer.SerializeToElement(call.Arguments);
+int sum = arguments.GetProperty("a").GetInt32() + arguments.GetProperty("b").GetInt32();
+conversation.AddRange(toolResponse.Messages);
+conversation.Add(new(ChatRole.Tool, [new FunctionResultContent(call.CallId, new { sum })]));
+toolOptions.ToolMode = ChatToolMode.None;
+ChatResponse finalAnswer = await chatClient.GetResponseAsync(conversation, toolOptions, chatTimeout.Token);
+Console.WriteLine(finalAnswer.Text);
+```
+
+The same conversation works with streaming and `ToChatResponseAsync`. Partial tool arguments remain in raw updates; each complete call is emitted once with the finish update, ordered by tool index. Malformed model-generated arguments populate `FunctionCallContent.Exception` and retain their original string in raw JSON. Tool-result strings are sent unchanged, other values are serialized as JSON, and null becomes an empty string. Function execution can also use `ChatClientBuilder.UseFunctionInvocation` from the consumer's `Microsoft.Extensions.AI` package; the library depends only on `Microsoft.Extensions.AI.Abstractions` version `11.1.0`. Set middleware iteration limits to bound tool loops. `Auto`, `None`, `RequireAny`, and `RequireSpecific` tool modes are supported; parallel-call settings depend on model compliance.
+
+Request separate reasoning and inspect it independently of the final text:
+
+```csharp
+ChatOptions reasoningOptions = new()
+{
+    MaxOutputTokens = 512,
+    Reasoning = new() { Effort = ReasoningEffort.Low, Output = ReasoningOutput.Full }
+};
+ChatResponse reasoned = await chatClient.GetResponseAsync(
+    [new(ChatRole.User, "Calculate 17 times 19 and give a brief final answer.")], reasoningOptions, chatTimeout.Token);
+foreach (TextReasoningContent reasoning in reasoned.Messages.SelectMany(message => message.Contents)
+    .OfType<TextReasoningContent>())
+{
+    Console.WriteLine(reasoning.Text);
+}
+Console.WriteLine(reasoned.Text);
+```
+
+`ReasoningOutput.Full` requests native `deepseek` reasoning format. `None` requests separate reasoning and suppresses semantic reasoning content while keeping raw JSON; it does not prevent generation. Efforts map to `none`, `low`, `medium`, `high`, and `xhigh`; template support is decided by the server. In particular, `ReasoningEffort.None` does not guarantee zero Qwen reasoning tokens. Unspecified reasoning settings preserve server defaults, and ordinary text is returned without parsing thought tags. Assistant `TextReasoningContent` is preserved when sent back as history.
+
+Use schema-free JSON with `ChatResponseFormat.Json`, or supply a schema, name, and description:
+
+```csharp
+ChatOptions jsonOptions = new()
+{
+    MaxOutputTokens = 128,
+    ResponseFormat = ChatResponseFormat.ForJsonSchema(JsonSerializer.Deserialize<JsonElement>("""
+        {"type":"object","properties":{"color":{"type":"string","enum":["red"]}},
+         "required":["color"],"additionalProperties":false}
+        """), "Color", "The requested color.")
+};
+ChatResponse jsonAnswer = await chatClient.GetResponseAsync(
+    [new(ChatRole.User, "Return a JSON object whose color is red.")], jsonOptions, chatTimeout.Token);
+using JsonDocument json = JsonDocument.Parse(jsonAnswer.Text);
+Console.WriteLine(json.RootElement.GetProperty("color").GetString());
+
+jsonOptions.ResponseFormat = ChatResponseFormat.Json;
+```
+
+Schemas are passed through without rewriting. The server controls grammar and template compatibility; active tools combined with JSON constraints can return HTTP 400, which the client preserves.
+
+For models whose current `InputModalities` support the input, compose ordered text and media using `DataContent` or `UriContent`:
+
+```csharp
+byte[] image = await File.ReadAllBytesAsync("image.png", chatTimeout.Token);
+ChatMessage imageMessage = new(ChatRole.User,
+    [new TextContent("Describe this image briefly."), new DataContent(image, "image/png")]);
+ChatResponse imageAnswer = await chatClient.GetResponseAsync([imageMessage], chatOptions, chatTimeout.Token);
+Console.WriteLine(imageAnswer.Text);
+
+ChatMessage imageReference = new(ChatRole.User,
+    [new TextContent("Describe this image."), new UriContent(new Uri("https://example.com/image.png"), "image/png")]);
+```
+
+Image, audio, and video MIME types map to `image_url`, `input_audio`, and `input_video`. Embedded bytes must be nonempty and are sent as image data URIs or audio/video base64. For example, use `new DataContent(audioBytes, "audio/wav")` or `new DataContent(videoBytes, "video/mp4")` with compatible models. HTTP(S), data, and `file://` references are sent unchanged; the server loads and decodes them under its media-path rules. Media and text ordering is preserved. Qwen4-35B-A3B supports text/image/video input, and does not support audio; audio requires a different compatible selected model. The chat API returns text, reasoning, and function calls, with media output unsupported.
+
+Typed sampling options map to native fields: `Temperature`, `TopP`, `TopK`, frequency/presence penalties, `Seed`, stop sequences, and `MaxOutputTokens` (`max_completion_tokens`). Supply llama.cpp-specific options through `AdditionalProperties`:
+
+```csharp
+ChatOptions nativeOptions = new()
+{
+    MaxOutputTokens = 128,
+    AdditionalProperties = new()
+    {
+        ["min_p"] = 0.05,
+        ["reasoning_budget_tokens"] = 0,
+        ["stream_options"] = new Dictionary<string, object?> { ["include_usage"] = true }
+    }
+};
+```
+
+The zero reasoning budget above bounds text/tool/schema/media smoke requests; actual reasoning requests should allow reasoning. Native options are copied, then nonnull typed options take precedence, including removal of conflicting token-limit aliases. A `RawRepresentationFactory` may return a `System.Text.Json.Nodes.JsonObject`, which is cloned as the initial payload; additional properties override it and typed options override both. Other nonnull raw representations are unsupported. The adapter controls messages, model routing, and streaming mode and rejects conflicting overrides. Streaming requests usage by default; explicitly setting `stream_options.include_usage=false` disables it.
+
+Only one completion is supported (`n` and `n_cmpl` must be 1). Hosted tools, conversation/continuation identifiers, background responses, reasoning summaries, opaque protected reasoning, unsupported content types, and tool results mixed with unrelated content are rejected. Structural response or chunk errors throw `JsonException`; model argument errors stay on the function call. HTTP errors preserve status and server details; in-band SSE errors contain server details with no HTTP status. Streams read finish, optional usage, and `[DONE]`; premature EOF throws `IOException`, and streams are never replayed automatically.
+
+Chat shares the model semaphore with load/unload and other inference. Loaded and sleeping models need current initialized properties; chat does not load, unload, or explicitly wake models. Sleeping inference may wake through server behavior, and status follows server events. Cancellation, model removal, terminal event failures, and server shutdown interrupt active and queued requests; caller cancellation takes precedence. Streaming begins lazily and holds the gate until enumeration completes or is disposed. `await foreach` disposes it when breaking early; dispose manually created enumerators too. `ChatCompletionModel.Dispose()` is a no-op, including when a middleware pipeline disposes it. `LLamaServer` owns transport lifetime; dispose it with `await using`, and retain ownership of any supplied `HttpClient`. `GetService` returns the adapter itself or `ChatClientMetadata` with provider `llamacpp`, endpoint, and model ID; keyed or unknown services return null. See the [chat completion master plan](docs/chat-completion-master-plan.md) for the full contract and phase verification records.
+
 Select an `EmbeddingModel` and explicitly load it before using the native POST `/embedding` endpoint:
 
 ```csharp
@@ -188,7 +330,29 @@ Event processing retries transient failures and reconciles model states and regi
 
 Build the library with `dotnet build src/LLamaServerClient/LLamaServerClient.csproj`. Builds produce XML API documentation alongside the assembly.
 
-Run the unit suite with `dotnet test tests/UnitTests/UnitTests.csproj`. Embedding integration smoke tests use a running server and explicitly configured, already installed models; they do not download or register models. Set `LLAMA_SERVER_ENDPOINT` and the optional `LLAMA_SERVER_API_KEY`, then configure the cases to run:
+Run the full unit suite and chat integration smoke tests with:
+
+```powershell
+dotnet build src/LLamaServerClient/LLamaServerClient.csproj
+dotnet test tests/UnitTests/UnitTests.csproj
+dotnet build tests/IntegrationTests/IntegrationTests.csproj
+dotnet test tests/IntegrationTests/IntegrationTests.csproj --no-restore --filter "TestCategory=ChatSmoke"
+```
+
+Chat smoke tests use an explicitly configured running server and an already installed selected model:
+
+| Environment variable | Smoke coverage |
+|---|---|
+| `LLAMA_SERVER_ENDPOINT` | Required server URI; missing configuration makes live cases inconclusive. |
+| `LLAMA_SERVER_API_KEY` | Optional authentication key, read from the environment. |
+| `LLAMA_SERVER_CHAT_MODEL` | Exact discovered chat model ID; defaults to `Qwen4-35B-A3B` for text, streaming, reasoning, tools/results, JSON, and images. |
+| `LLAMA_SERVER_CHAT_IMAGE` | Optional image path; defaults to the checked-in red 64x64 PNG fixture for a vision-capable model. |
+| `LLAMA_SERVER_CHAT_AUDIO` | Optional audio path; requires a selected model with audio input support. Qwen audio is not verified. |
+| `LLAMA_SERVER_CHAT_VIDEO` | Optional video path; requires a selected model with video input support. |
+
+Cases run sequentially, with bounded output and cancellation deadlines. Unconfigured audio/video cases are inconclusive; configured unavailable, wrong-kind, incompatible models, or invalid files fail. Tests reuse loaded/sleeping models and may load an installed nonresident selected model. They leave residency under server control and do not download, register, unload, or reconfigure models. Text/tool/schema/media cases set native `reasoning_budget_tokens=0`; reasoning cases enable actual separate reasoning. Assertions check semantic output, identities, complete tool arguments/results, JSON properties, finish reasons, usage, and stream aggregation without fixed token counts or timing values. Final Qwen verification passed all 12 required cases; a configured video run passed both video modes, with audio inconclusive. See [phase 09](docs/chat-completion-phase-09-final-verification.md) for build/model details and limitations.
+
+Embedding integration smoke tests also use a running server and explicitly configured, already installed models; they do not download or register models. Set `LLAMA_SERVER_ENDPOINT` and the optional `LLAMA_SERVER_API_KEY`, then configure the cases to run:
 
 | Environment variable | Smoke coverage |
 |---|---|
