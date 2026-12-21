@@ -133,6 +133,58 @@ internal static class ResponseValidation
     }
 
     /// <summary>
+    /// Requires the Jina envelope, usage, and an ordered, unique subset of original document indices.
+    /// </summary>
+    internal static void ValidateReranking(RerankingResponseDto response, int documentCount, int? topN)
+    {
+        Require(response, "Reranking response");
+        ValidateIdentity(response.Model, "Reranking response.model");
+        if (!string.Equals(response.Object, "list", StringComparison.Ordinal))
+        {
+            throw new JsonException("Reranking response.object must be list.");
+        }
+
+        Require(response.Usage, "Reranking response.usage");
+        if (response.Usage.PromptTokens < 0 || response.Usage.TotalTokens < 0)
+        {
+            throw new JsonException("Reranking response.usage token counts must be nonnegative.");
+        }
+
+        Require(response.Results, "Reranking response.results");
+        int expectedCount = Math.Min(topN ?? documentCount, documentCount);
+        if (response.Results.Length != expectedCount)
+        {
+            throw new JsonException($"Reranking response must contain {expectedCount} results; actual count: {response.Results.Length}.");
+        }
+
+        bool[] indices = new bool[documentCount];
+        double previousScore = double.PositiveInfinity;
+        for (int i = 0; i < response.Results.Length; i++)
+        {
+            RerankingResultDto result = response.Results[i];
+            string context = $"Reranking response.results[{i}]";
+            Require(result, context);
+            if (result.Index < 0 || result.Index >= documentCount || indices[result.Index])
+            {
+                throw new JsonException($"{context}.index must be unique and between 0 and {documentCount - 1}.");
+            }
+
+            indices[result.Index] = true;
+            if (!double.IsFinite(result.RelevanceScore))
+            {
+                throw new JsonException($"{context}.relevance_score must be finite.");
+            }
+
+            if (result.RelevanceScore > previousScore)
+            {
+                throw new JsonException($"{context}.relevance_score must be in non-increasing order.");
+            }
+
+            previousScore = result.RelevanceScore;
+        }
+    }
+
+    /// <summary>
     /// Requires architecture data and modality lists without null entries.
     /// </summary>
     private static void ValidateArchitecture(ModelArchitectureDto architecture, string context)
