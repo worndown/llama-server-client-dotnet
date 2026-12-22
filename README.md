@@ -230,6 +230,35 @@ EmbeddingResponse mixed = await embeddingModel.EmbedAsync(request, timeout.Token
 
 Embedding requests share the model's semaphore with load/unload operations. `Loaded` and `Sleeping` models require properties initialized for their current residency; embedding does not load a model automatically. A sleeping model may wake through server inference, and status continues to follow server events. Cancellation, model removal, terminal event failures, and shutdown interrupt active and queued requests. Malformed responses, missing or duplicate indices, empty vectors, nonfinite values, and inconsistent dimensions throw `JsonException`.
 
+`EmbeddingModel` also implements `IEmbeddingGenerator<string, Embedding<float>>` from `Microsoft.Extensions.AI`. Configure server pooling to return exactly one vector per input; per-token output throws `NotSupportedException` identifying the input. Explicitly load the model before generation. The interface accepts text only and preserves text, whitespace, and input order:
+
+```csharp
+await embeddingModel.LoadAsync(timeout.Token);
+IEmbeddingGenerator<string, Embedding<float>> generator = embeddingModel;
+GeneratedEmbeddings<Embedding<float>> full = await generator.GenerateAsync(
+    new[] { "The quick brown fox", "A quiet morning" }, cancellationToken: timeout.Token);
+ReadOnlyMemory<float> single = await generator.GenerateVectorAsync("The quick brown fox",
+    cancellationToken: timeout.Token);
+```
+
+For a model suitable for Matryoshka prefix reduction, set `EmbeddingGenerationOptions.Dimensions` to an integer strictly greater than zero and strictly less than `embeddingModel.EmbeddingDimensions`. Native default dimensions must be known and positive when the request acquires the model's semaphore. Reduction copies the requested prefix and applies local L2 normalization using double-precision accumulation and division. For example, `[3, 4, 12]` reduced to two dimensions becomes `[0.6, 0.8]`:
+
+```csharp
+// Select a model suitable for prefix reduction with native dimensions greater than one.
+EmbeddingGenerationOptions options = new()
+{
+    Dimensions = embeddingModel.EmbeddingDimensions / 2,
+    ModelId = embeddingModel.Id,
+    AdditionalProperties = new() { ["embd_normalize"] = -1 }
+};
+GeneratedEmbeddings<Embedding<float>> reduced = await generator.GenerateAsync(
+    new[] { "The quick brown fox", "A quiet morning" }, options, timeout.Token);
+```
+
+Reduced vectors always receive local L2 normalization, including when `embd_normalize = -1` disables server normalization. The native option is forwarded unchanged; null omits it. With `Dimensions` unset, full server values are preserved. Reduction requires each full vector to match the captured native dimension count; a mismatch or zero-norm prefix (even with a nonzero discarded suffix) throws `JsonException` and rejects the entire operation. The client does not detect whether a model supports meaningful Matryoshka reduction or change model/server configuration.
+
+Inputs and supported options are snapshotted before asynchronous work. `ModelId` may be null or match the model ID ordinally. Only `AdditionalProperties["embd_normalize"]` is supported, as null or `Int32` with the native bounds described above. Other additional properties and nonnull `RawRepresentationFactory` are rejected, and the factory is never invoked. Each result has the selected `ModelId`; unavailable timestamps and usage remain unset. `GetService` exposes the generator and `EmbeddingGeneratorMetadata` with provider `llamacpp`, the base URI, model ID, and native default dimensions (null when unknown). Disposing a generator or an `EmbeddingGeneratorBuilder` pipeline leaves transport ownership with `LLamaServer`; repeated disposal has no effect. `EmbedAsync` continues to preserve multimodal and per-token results.
+
 Select a `RerankerModel` and explicitly load it when it is not already resident before using the native POST `/reranking` endpoint. Text convenience methods accept one document or a batch and use the server's default result limit:
 
 ```csharp
@@ -356,7 +385,7 @@ Embedding integration smoke tests also use a running server and explicitly confi
 
 | Environment variable | Smoke coverage |
 |---|---|
-| `LLAMA_SERVER_EMBEDDING_MODEL` | Exact discovered model ID for single text and a text batch. |
+| `LLAMA_SERVER_EMBEDDING_MODEL` | Exact discovered pooled model ID for native text plus interface full and reduced single/batch output. |
 | `LLAMA_SERVER_UNPOOLED_EMBEDDING_MODEL` | Exact discovered model ID configured with pooling disabled (`--pooling none`), preserving multiple per-token vectors. |
 | `LLAMA_SERVER_MULTIMODAL_EMBEDDING_MODEL` | Exact discovered model ID supporting the supplied media and text. |
 | `LLAMA_SERVER_EMBEDDING_IMAGE` | Path to an image file for mixed text/image and media-only inputs. |
