@@ -90,6 +90,11 @@ public sealed partial class ChatCompletionExtendedTests
 
             if (features.HasFlag(ChatFeature.Image))
             {
+                if (features.HasFlag(ChatFeature.Audio | ChatFeature.Video))
+                {
+                    contents.Add(new TextContent("The following still image is a separate source. Name its main color."));
+                }
+
                 contents.Add(ChatFixtures.Media("red.png"));
             }
 
@@ -104,6 +109,16 @@ public sealed partial class ChatCompletionExtendedTests
 
             if (features.HasFlag(ChatFeature.Video))
             {
+                if (features.HasFlag(ChatFeature.Audio))
+                {
+                    contents.Add(new TextContent(
+                        "The preceding audio is a separate recording. Transcribe it verbatim. "
+                        + "The following video is a separate source; describe its landscape and surrounding vegetation. "
+                        + (features.HasFlag(ChatFeature.Image)
+                            ? "Return the image color, audio transcript and video description."
+                            : "Return both the audio transcript and video description.")));
+                }
+
                 contents.Add(ChatFixtures.Media("video.mp4"));
                 if (variant.EndsWith("interleaved", StringComparison.Ordinal))
                 {
