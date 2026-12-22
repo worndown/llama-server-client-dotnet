@@ -47,6 +47,27 @@ public sealed partial class ChatNonstreamingTests
     }
 
     [TestMethod]
+    [DataRow("\n")]
+    [DataRow("\r\n")]
+    public async Task JsonTextPreservesUnicodeEscapesAndWhitespace(string lineEnding)
+    {
+        using Context context = new();
+        string literal = "café 🌍 \"cedar\" \\ path\n  spaced\t終わり".Replace("\n", lineEnding, StringComparison.Ordinal);
+        string content = """{"value":"café 🌍 \"cedar\" \\ path\n  spaced\t終わり"}""";
+        if (lineEnding == "\r\n") { content = content.Replace("\\n", "\\r\\n", StringComparison.Ordinal); }
+        context.Respond = (_, _) => Task.FromResult(Json(ChangeResponse("choices.0.message.content", JsonSerializer.Serialize(content))));
+
+        ChatResponse response = await context.Model.GetResponseAsync(
+            [new(ChatRole.User, literal)], new ChatOptions { ResponseFormat = ChatResponseFormat.Json }).WaitAsync(Watchdog);
+
+        Assert.AreEqual(literal, context.Payload.GetProperty("messages")[0].GetProperty("content").GetString());
+        Assert.AreEqual("json_object", context.Payload.GetProperty("response_format").GetProperty("type").GetString());
+        Assert.AreEqual(content, response.Text);
+        using JsonDocument json = JsonDocument.Parse(response.Text);
+        Assert.AreEqual(literal, json.RootElement.GetProperty("value").GetString());
+    }
+
+    [TestMethod]
     [DataRow(null)]
     [DataRow("null")]
     [DataRow("\"\"")]

@@ -24,7 +24,7 @@ public sealed partial class ChatCompletionExtendedTests
         string question = variant switch
         {
             "pdf" => "From this extracted document, report the adoption date and the statement about equality.",
-            "csv" => "Parse this CSV including the quoted comma and escaped quotes. Return JSON with id as the common row ID string, total as the sum of quantity times unit_price, and first_description as the first row's description string.",
+            "csv" => "Parse this CSV including the quoted comma and escaped quotes. Return JSON with id as the common row ID string, first_description as the first row's description string, and rows as an array in CSV order with each row's quantity and unit_price as integers.",
             "json" => "Read this JSON. Return JSON with id, label, note (preserve null), enabled (preserve boolean), and sum of values.",
             _ => "Extract this plain text. Return JSON with id equal to the Identifier and phrase equal to the Secret phrase."
         };
@@ -34,14 +34,14 @@ public sealed partial class ChatCompletionExtendedTests
         {
             string schema = variant switch
             {
-                "csv" => """{"type":"object","properties":{"id":{"type":"string"},"total":{"type":"integer"},"first_description":{"type":"string"}},"required":["id","total","first_description"],"additionalProperties":false}""",
+                "csv" => """{"type":"object","properties":{"id":{"type":"string"},"first_description":{"type":"string"},"rows":{"type":"array","items":{"type":"object","properties":{"quantity":{"type":"integer"},"unit_price":{"type":"integer"}},"required":["quantity","unit_price"],"additionalProperties":false}}},"required":["id","first_description","rows"],"additionalProperties":false}""",
                 "json" => """{"type":"object","properties":{"id":{"type":"string"},"label":{"type":"string"},"note":{"type":["string","null"]},"enabled":{"type":"boolean"},"sum":{"type":"integer"}},"required":["id","label","note","enabled","sum"],"additionalProperties":false}""",
                 _ => """{"type":"object","properties":{"id":{"type":"string"},"phrase":{"type":"string"}},"required":["id","phrase"],"additionalProperties":false}"""
             };
 
             options.ResponseFormat = ChatResponseFormat.ForJsonSchema(JsonSerializer.Deserialize<JsonElement>(schema), "ExtractedDocument");
         }
-        ChatResponse response = await run.InferAsync([new(ChatRole.User, [new TextContent(question), new TextContent(text)])], options);
+        ChatResponse response = await run.InferAsync([new(ChatRole.User, [new TextContent(question + "\n\n"), new TextContent(text)])], options);
         ChatAssertions.Stopped(response);
         if (variant == "pdf")
         {
@@ -57,8 +57,15 @@ public sealed partial class ChatCompletionExtendedTests
         if (variant == "csv")
         {
             Assert.AreEqual("CSV-KITE-47", value.GetProperty("id").GetString());
-            Assert.AreEqual(42, value.GetProperty("total").GetInt32());
             Assert.AreEqual("Cedar, \"quoted\" box", value.GetProperty("first_description").GetString());
+            JsonElement rows = value.GetProperty("rows");
+            Assert.AreEqual(2, rows.GetArrayLength());
+            Assert.AreEqual(3, rows[0].GetProperty("quantity").GetInt32());
+            Assert.AreEqual(8, rows[0].GetProperty("unit_price").GetInt32());
+            Assert.AreEqual(2, rows[1].GetProperty("quantity").GetInt32());
+            Assert.AreEqual(9, rows[1].GetProperty("unit_price").GetInt32());
+            // Verify extracted numeric values without making model arithmetic part of this extraction test.
+            Assert.AreEqual(42, rows.EnumerateArray().Sum(row => row.GetProperty("quantity").GetInt32() * row.GetProperty("unit_price").GetInt32()));
         }
         else if (variant == "json")
         {

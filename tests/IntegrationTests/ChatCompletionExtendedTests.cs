@@ -9,7 +9,7 @@ namespace IntegrationTests;
 [DoNotParallelize]
 public sealed partial class ChatCompletionExtendedTests : ChatLiveTests
 {
-    public static IEnumerable<object[]> TextCases() => Variants("system", "instructions", "parts", "unicode", "history", "next-streaming", "next-nonstreaming");
+    public static IEnumerable<object[]> TextCases() => Variants("system", "instructions", "parts", "history", "next-streaming", "next-nonstreaming");
     public static IEnumerable<object[]> ToolModes() => Variants("default", "auto", "none", "any", "specific");
     public static IEnumerable<object[]> ComplexCases() => Variants("omitted", "null");
     public static IEnumerable<object[]> AgentCases() => Variants("weather-manual", "weather-middleware", "search-manual", "search-middleware", "empty-manual", "empty-middleware", "recovery-manual", "recovery-middleware");
@@ -45,20 +45,6 @@ public sealed partial class ChatCompletionExtendedTests : ChatLiveTests
                 {
                     messages.Add(new ChatMessage(ChatRole.User, [new TextContent("The identifier is PARTS-"), new TextContent("CEDAR-66. Return the joined identifier only.")]));
                     expected = "PARTS-CEDAR-66";
-                }
-                else if (variant == "unicode")
-                {
-                    const string literal = "café 🌍 \"cedar\" \\ path\n  spaced\t終わり";
-                    options.ResponseFormat = ChatResponseFormat.Json;
-                    ChatResponse response = await run.InferAsync(
-                        [
-                            new ChatMessage(ChatRole.User, $"Return JSON with one property value, copying this string exactly, including newline, two spaces and tab: <value>{literal}</value>")
-                        ],
-                        options);
-                    ChatAssertions.Stopped(response);
-                    using JsonDocument json = JsonDocument.Parse(response.Text);
-                    Assert.AreEqual(literal, json.RootElement.GetProperty("value").GetString());
-                    return;
                 }
                 else
                 {
