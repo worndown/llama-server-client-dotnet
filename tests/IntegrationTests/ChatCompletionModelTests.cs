@@ -38,9 +38,8 @@ public sealed class ChatCompletionModelTests
         ChatCompletionModel model = await LoadModelAsync(server, timeout.Token);
         ChatOptions options = new()
         {
-            MaxOutputTokens = 384, Temperature = 0,
-            Reasoning = new() { Effort = ReasoningEffort.Low, Output = ReasoningOutput.Full },
-            AdditionalProperties = new() { ["reasoning_budget_tokens"] = 128 }
+            MaxOutputTokens = 2048, Temperature = 0,
+            Reasoning = new() { Effort = ReasoningEffort.Low, Output = ReasoningOutput.Full }
         };
 
         ChatResponse response = await InferAsync(model,
