@@ -1,3 +1,5 @@
+using LLamaServerClient.Extensions;
+
 namespace LLamaServerClient;
 
 /// <summary>

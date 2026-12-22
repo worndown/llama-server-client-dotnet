@@ -160,7 +160,7 @@ ChatMessage imageReference = new(ChatRole.User,
 
 Image, audio, and video MIME types map to `image_url`, `input_audio`, and `input_video`. Embedded bytes must be nonempty and are sent as image data URIs or audio/video base64. For example, use `new DataContent(audioBytes, "audio/wav")` or `new DataContent(videoBytes, "video/mp4")` with compatible models. HTTP(S), data, and `file://` references are sent unchanged; the server loads and decodes them under its media-path rules. Media and text ordering is preserved. Qwen4-35B-A3B supports text/image/video input, and does not support audio; audio requires a different compatible selected model. The chat API returns text, reasoning, and function calls, with media output unsupported.
 
-Typed sampling options map to native fields: `Temperature`, `TopP`, `TopK`, frequency/presence penalties, `Seed`, stop sequences, and `MaxOutputTokens` (`max_completion_tokens`). Supply llama.cpp-specific options through `AdditionalProperties`:
+Typed sampling options map to native fields: `Temperature`, `TopP`, `TopK`, frequency/presence penalties, `Seed`, stop sequences, and `MaxOutputTokens` (`max_completion_tokens`). The `MinP` extension property provides typed access to `min_p`. Supply other llama.cpp-specific options through `AdditionalProperties`:
 
 ```csharp
 ChatOptions nativeOptions = new()
@@ -168,12 +168,14 @@ ChatOptions nativeOptions = new()
     MaxOutputTokens = 128,
     AdditionalProperties = new()
     {
-        ["min_p"] = 0.05,
         ["reasoning_budget_tokens"] = 0,
         ["stream_options"] = new Dictionary<string, object?> { ["include_usage"] = true }
     }
 };
+nativeOptions.MinP = 0.05f;
 ```
+
+The `MinP` extension property (available with `using LLamaServerClient;`) stores a `float` in `AdditionalProperties["min_p"]` and accepts only finite values from `0` through `1`, inclusive. Setting null removes the key, preserving any raw-factory value or the server default. The getter returns null for a missing key or null value, throws `ArgumentException` for incompatible stored types (including `double`), and throws `ArgumentOutOfRangeException` for nonfinite or out-of-range values. Both chat request modes snapshot the stored value. Native dictionary and raw JSON values continue to be forwarded without invoking the extension getter.
 
 The zero reasoning budget above bounds text/tool/schema/media smoke requests; actual reasoning requests should allow reasoning. Native options are copied, then nonnull typed options take precedence, including removal of conflicting token-limit aliases. A `RawRepresentationFactory` may return a `System.Text.Json.Nodes.JsonObject`, which is cloned as the initial payload; additional properties override it and typed options override both. Other nonnull raw representations are unsupported. The adapter controls messages, model routing, and streaming mode and rejects conflicting overrides. Streaming requests usage by default; explicitly setting `stream_options.include_usage=false` disables it.
 

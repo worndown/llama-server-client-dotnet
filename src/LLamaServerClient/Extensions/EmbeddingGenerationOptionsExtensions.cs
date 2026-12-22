@@ -1,6 +1,6 @@
 using Microsoft.Extensions.AI;
 
-namespace LLamaServerClient;
+namespace LLamaServerClient.Extensions;
 
 /// <summary>
 /// Provides typed access to native embedding generation options.

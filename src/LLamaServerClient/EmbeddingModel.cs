@@ -1,6 +1,7 @@
 ﻿using System.Text;
 using System.Text.Json;
 using LLamaServerClient.DTO;
+using LLamaServerClient.Extensions;
 using Microsoft.Extensions.AI;
 
 namespace LLamaServerClient;

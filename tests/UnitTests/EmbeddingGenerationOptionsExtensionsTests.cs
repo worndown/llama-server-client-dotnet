@@ -1,5 +1,5 @@
 using System.Text.Json;
-using LLamaServerClient;
+using LLamaServerClient.Extensions;
 using Microsoft.Extensions.AI;
 
 namespace UnitTests;
