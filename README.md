@@ -248,14 +248,16 @@ For a model suitable for Matryoshka prefix reduction, set `EmbeddingGenerationOp
 EmbeddingGenerationOptions options = new()
 {
     Dimensions = embeddingModel.EmbeddingDimensions / 2,
-    ModelId = embeddingModel.Id,
-    AdditionalProperties = new() { ["embd_normalize"] = -1 }
+    ModelId = embeddingModel.Id
 };
+options.Normalization = -1;
 GeneratedEmbeddings<Embedding<float>> reduced = await generator.GenerateAsync(
     new[] { "The quick brown fox", "A quiet morning" }, options, timeout.Token);
 ```
 
 Reduced vectors always receive local L2 normalization, including when `embd_normalize = -1` disables server normalization. The native option is forwarded unchanged; null omits it. With `Dimensions` unset, full server values are preserved. Reduction requires each full vector to match the captured native dimension count; a mismatch or zero-norm prefix (even with a nonzero discarded suffix) throws `JsonException` and rejects the entire operation. The client does not detect whether a model supports meaningful Matryoshka reduction or change model/server configuration.
+
+The `Normalization` extension property (available with `using LLamaServerClient;`) provides typed access to `AdditionalProperties["embd_normalize"]`. Its setter accepts null or integers at least `-1`, creates the dictionary when needed, and removes the key when set to null. The getter returns null for a missing key or null value and validates values supplied directly through the dictionary: incompatible types throw `ArgumentException`, and integers below `-1` throw `ArgumentOutOfRangeException`.
 
 Inputs and supported options are snapshotted before asynchronous work. `ModelId` may be null or match the model ID ordinally. Only `AdditionalProperties["embd_normalize"]` is supported, as null or `Int32` with the native bounds described above. Other additional properties and nonnull `RawRepresentationFactory` are rejected, and the factory is never invoked. Each result has the selected `ModelId`; unavailable timestamps and usage remain unset. `GetService` exposes the generator and `EmbeddingGeneratorMetadata` with provider `llamacpp`, the base URI, model ID, and native default dimensions (null when unknown). Disposing a generator or an `EmbeddingGeneratorBuilder` pipeline leaves transport ownership with `LLamaServer`; repeated disposal has no effect. `EmbedAsync` continues to preserve multimodal and per-token results.
 

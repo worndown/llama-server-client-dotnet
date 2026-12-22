@@ -47,14 +47,6 @@ public sealed class EmbeddingRequest
     public int? Normalization
     {
         get => this.normalization;
-        init
-        {
-            if (value < -1)
-            {
-                throw new ArgumentOutOfRangeException(nameof(value), value, "Normalization must be at least -1.");
-            }
-
-            this.normalization = value;
-        }
+        init => this.normalization = EmbeddingGenerationOptionsExtensions.ValidateNormalization(value);
     }
 }

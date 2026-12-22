@@ -141,8 +141,9 @@ public class EmbeddingModel : Model, IEmbeddingGenerator<string, Embedding<float
     /// Dimensions requests local prefix truncation followed by L2 normalization, even with embd_normalize = -1.
     /// Choose a model suitable for Matryoshka reduction; capabilities are not detected. Reduced dimensions must be
     /// greater than zero and less than the native default captured when the request acquires the load/unload gate.
-    /// With Dimensions unset, server vector values are preserved. Only AdditionalProperties["embd_normalize"]
-    /// is supported, as null or Int32; its native value is forwarded unchanged. RawRepresentationFactory is never invoked.
+    /// With Dimensions unset, server vector values are preserved. The Normalization extension property uses
+    /// AdditionalProperties["embd_normalize"], the only supported additional option, as null or Int32.
+    /// Its native value is forwarded unchanged. RawRepresentationFactory is never invoked.
     /// Generation shares native embedding lifecycle and cancellation handling and does not load automatically.
     /// </remarks>
     /// <example>
@@ -152,6 +153,7 @@ public class EmbeddingModel : Model, IEmbeddingGenerator<string, Embedding<float
     /// GeneratedEmbeddings&lt;Embedding&lt;float&gt;&gt; full = await generator.GenerateAsync(
     ///     new[] { "The quick brown fox", "A quiet morning" }, cancellationToken: cancellationToken);
     /// var options = new EmbeddingGenerationOptions { Dimensions = model.EmbeddingDimensions / 2 };
+    /// options.Normalization = -1;
     /// GeneratedEmbeddings&lt;Embedding&lt;float&gt;&gt; reduced = await generator.GenerateAsync(
     ///     new[] { "The quick brown fox" }, options, cancellationToken);
     /// </code>
@@ -170,25 +172,18 @@ public class EmbeddingModel : Model, IEmbeddingGenerator<string, Embedding<float
             throw new NotSupportedException("RawRepresentationFactory is not supported for embedding generation.");
         }
 
-        int? normalization = null;
         if (options?.AdditionalProperties is { } additionalProperties)
         {
-            foreach ((string name, object? value) in additionalProperties)
+            foreach (string name in additionalProperties.Keys)
             {
-                if (!string.Equals(name, "embd_normalize", StringComparison.Ordinal))
+                if (!string.Equals(name, EmbeddingGenerationOptionsExtensions.NormalizationKey, StringComparison.Ordinal))
                 {
                     throw new NotSupportedException($"Embedding option '{name}' is not supported.");
                 }
-
-                normalization = value switch
-                {
-                    null => null,
-                    int number => number,
-                    _ => throw new ArgumentException("embd_normalize must be null or an Int32.", nameof(options))
-                };
             }
         }
 
+        int? normalization = options?.Normalization;
         EmbeddingRequest request = new(values.Select(EmbeddingContent.Text)) { Normalization = normalization };
         if (dimensions <= 0)
         {
@@ -300,6 +295,18 @@ public class EmbeddingModel : Model, IEmbeddingGenerator<string, Embedding<float
     #endregion
 
     /// <summary>
+    /// Builds the native /embedding payload using current input modalities and the media marker.
+    /// </summary>
+    /// <param name="request">The contents and optional server normalization.</param>
+    /// <returns>A payload routed to this model, with scalar content for one input or an array for a batch.</returns>
+    /// <exception cref="ArgumentNullException">request is null.</exception>
+    /// <exception cref="ArgumentException">Multimodal text contains the current media marker.</exception>
+    /// <exception cref="NotSupportedException">An input modality is unsupported by this model.</exception>
+    /// <exception cref="InvalidOperationException">Media is present but the current media marker is empty.</exception>
+    internal EmbeddingRequestDto CreateRequestPayload(EmbeddingRequest request)
+        => this.CreateRequestPayload(request, this.InputModalities, this.MediaMarker);
+
+    /// <summary>
     /// Sends the prepared native payload and snapshots validated results without changing model status.
     /// </summary>
     private async Task<EmbeddingResponse> SendEmbeddingRequestAsync(
@@ -312,18 +319,6 @@ public class EmbeddingModel : Model, IEmbeddingGenerator<string, Embedding<float
         return new EmbeddingResponse(results.Select(result => new EmbeddingResult(
             result.Index, result.Embedding.Select(vector => (ReadOnlyMemory<float>)vector))));
     }
-
-    /// <summary>
-    /// Builds the native /embedding payload using current input modalities and the media marker.
-    /// </summary>
-    /// <param name="request">The contents and optional server normalization.</param>
-    /// <returns>A payload routed to this model, with scalar content for one input or an array for a batch.</returns>
-    /// <exception cref="ArgumentNullException">request is null.</exception>
-    /// <exception cref="ArgumentException">Multimodal text contains the current media marker.</exception>
-    /// <exception cref="NotSupportedException">An input modality is unsupported by this model.</exception>
-    /// <exception cref="InvalidOperationException">Media is present but the current media marker is empty.</exception>
-    internal EmbeddingRequestDto CreateRequestPayload(EmbeddingRequest request)
-        => this.CreateRequestPayload(request, this.InputModalities, this.MediaMarker);
 
     /// <summary>
     /// Builds the native payload using the input properties captured by the request runner.
@@ -417,17 +412,6 @@ public class EmbeddingModel : Model, IEmbeddingGenerator<string, Embedding<float
         {
             throw new NotSupportedException($"Model '{this.Id}' does not support {unsupportedModalities} input.");
         }
-    }
-
-    /// <summary>
-    /// Sets loaded model properties.
-    /// </summary>
-    /// <param name="props">Response returned by the /props endpoint.</param>
-    internal override void UpdateModelProperties(ModelPropsDto props)
-    {
-        base.UpdateModelProperties(props);
-
-        // TODO: extract embedding model properties
     }
 }
 

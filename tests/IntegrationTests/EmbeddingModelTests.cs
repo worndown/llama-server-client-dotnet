@@ -42,9 +42,9 @@ public sealed class EmbeddingModelTests
             : ["The quick brown fox jumps over the lazy dog."];
         EmbeddingGenerationOptions options = new()
         {
-            ModelId = modelId, Dimensions = reduce ? model.EmbeddingDimensions / 2 : null,
-            AdditionalProperties = new() { ["embd_normalize"] = -1 }
+            ModelId = modelId, Dimensions = reduce ? model.EmbeddingDimensions / 2 : null
         };
+        options.Normalization = -1;
 
         GeneratedEmbeddings<Embedding<float>> result = await generator.GenerateAsync(texts, options, timeout.Token);
 

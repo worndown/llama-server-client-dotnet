@@ -87,9 +87,9 @@ public sealed partial class EmbeddingModelTests
         context.Respond = (_, _) => Task.FromResult(Json("""[{"index":0,"embedding":[[3,4,12]]}]"""));
         EmbeddingGenerationOptions options = new()
         {
-            Dimensions = reduce ? 2 : null,
-            AdditionalProperties = new() { ["embd_normalize"] = normalization }
+            Dimensions = reduce ? 2 : null
         };
+        options.Normalization = normalization;
 
         GeneratedEmbeddings<Embedding<float>> result = await context.Model.GenerateAsync(["text"], options).WaitAsync(Watchdog);
 
@@ -202,15 +202,17 @@ public sealed partial class EmbeddingModelTests
 
         EmbeddingGenerationOptions options = new()
         {
-            Dimensions = 2, ModelId = context.Model.Id, AdditionalProperties = new() { ["embd_normalize"] = -1 }
+            Dimensions = 2, ModelId = context.Model.Id
         };
+        options.Normalization = -1;
         Task<GeneratedEmbeddings<Embedding<float>>> queued = context.Model.GenerateAsync(Values(), options);
         Assert.AreEqual(1, enumerations);
         Assert.IsFalse(queued.IsCompleted);
         texts[0] = "changed";
         options.Dimensions = 3;
         options.ModelId = "changed";
-        options.AdditionalProperties["embd_normalize"] = "invalid";
+        options.Normalization = 2;
+        options.AdditionalProperties!["embd_normalize"] = "invalid";
         options.AdditionalProperties["unknown"] = true;
         options.RawRepresentationFactory = _ => throw new AssertFailedException("A queued request must use snapshotted options.");
         context.Respond = (_, _) => Task.FromResult(Json("""
