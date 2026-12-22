@@ -1,4 +1,4 @@
-﻿<Project Sdk="MSTest.Sdk/4.5.2">
+<Project Sdk="MSTest.Sdk/4.5.2">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -9,10 +9,16 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\LLamaServerClient\LLamaServerClient.csproj" />
+    <PackageReference Include="Microsoft.Extensions.AI" Version="11.1.0" />
+    <PackageReference Include="PdfPig" Version="0.1.16" />
   </ItemGroup>
 
   <ItemGroup>
-    <None Update="Fixtures\*.png" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Folder Include="Tools\" />
   </ItemGroup>
 
 </Project>

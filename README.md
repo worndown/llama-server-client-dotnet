@@ -372,18 +372,16 @@ dotnet build tests/IntegrationTests/IntegrationTests.csproj
 dotnet test tests/IntegrationTests/IntegrationTests.csproj --no-restore --filter "TestCategory=ChatSmoke"
 ```
 
-Chat smoke tests use an explicitly configured running server and an already installed selected model:
+Chat integration tests provide a representative `ChatSmoke` tier and an opt-in `ChatSmokeExtended` matrix, with streaming and nonstreaming scenarios for each configured model profile:
 
-| Environment variable | Smoke coverage |
-|---|---|
-| `LLAMA_SERVER_ENDPOINT` | Required server URI; missing configuration makes live cases inconclusive. |
-| `LLAMA_SERVER_API_KEY` | Optional authentication key, read from the environment. |
-| `LLAMA_SERVER_CHAT_MODEL` | Exact discovered chat model ID; defaults to `Qwen4-35B-A3B` for text, streaming, reasoning, tools/results, JSON, and images. |
-| `LLAMA_SERVER_CHAT_IMAGE` | Optional image path; defaults to the checked-in red 64x64 PNG fixture for a vision-capable model. |
-| `LLAMA_SERVER_CHAT_AUDIO` | Optional audio path; requires a selected model with audio input support. Qwen audio is not verified. |
-| `LLAMA_SERVER_CHAT_VIDEO` | Optional video path; requires a selected model with video input support. |
+```powershell
+dotnet test tests/IntegrationTests/IntegrationTests.csproj --filter "TestCategory=ChatSmoke"
+dotnet test tests/IntegrationTests/IntegrationTests.csproj --filter "TestCategory=ChatSmokeExtended"
+```
 
-Cases run sequentially, with bounded output and cancellation deadlines. Unconfigured audio/video cases are inconclusive; configured unavailable, wrong-kind, incompatible models, or invalid files fail. Tests reuse loaded/sleeping models and may load an installed nonresident selected model. They leave residency under server control and do not download, register, unload, or reconfigure models. Text/tool/schema/media cases set native `reasoning_budget_tokens=0`; reasoning cases enable actual separate reasoning. Assertions check semantic output, identities, complete tool arguments/results, JSON properties, finish reasons, usage, and stream aggregation without fixed token counts or timing values. Final Qwen verification passed all 12 required cases; a configured video run passed both video modes, with audio inconclusive. See [phase 09](docs/chat-completion-phase-09-final-verification.md) for build/model details and limitations.
+Set `LLAMA_SERVER_ENDPOINT` and optionally `LLAMA_SERVER_API_KEY`. `LLAMA_SERVER_CHAT_PROFILES` points to a JSON file containing exact model IDs, required features and optional native options. Without profiles, `LLAMA_SERVER_CHAT_MODEL` defaults to `Qwen4-35B-A3B`. Current metadata selects applicable scenarios; declared capabilities must pass. Missing endpoint or unsupported undeclared scenarios are explicitly inconclusive; invalid configuration, unavailable models and missing fixtures fail.
+
+The tiers cover real conversations, deterministic local tool/agent workflows, structured output, reasoning, supplied image/audio/video fixtures, extracted document text, cancellation, disposal and recovery. `LLAMA_SERVER_CHAT_IMAGE`, `LLAMA_SERVER_CHAT_AUDIO` and `LLAMA_SERVER_CHAT_VIDEO` override smoke fixture paths; audio/video retain the existing `LLAMA_SERVER_TEST_*` aliases. Tests may load installed models and leave residency under server control. See [chat integration coverage](docs/chat-integration-tests.md) for profile examples, fixtures, URI configuration, commands, acceptance and diagnostic/usage limitations.
 
 Embedding integration smoke tests also use a running server and explicitly configured, already installed models; they do not download or register models. Set `LLAMA_SERVER_ENDPOINT` and the optional `LLAMA_SERVER_API_KEY`, then configure the cases to run:
 

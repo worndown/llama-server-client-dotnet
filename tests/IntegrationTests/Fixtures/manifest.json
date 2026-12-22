@@ -1,0 +1,12 @@
+{
+  "red.png": { "mimeType": "image/png", "facts": ["red square"] },
+  "blue.png": { "mimeType": "image/png", "facts": ["blue square"] },
+  "parrot.jpg": { "mimeType": "image/jpeg", "facts": ["bird or parrot", "blue plumage", "yellow plumage", "macaw"] },
+  "speech.wav": { "mimeType": "audio/wav", "anchors": ["old beer", "heat", "cold dip", "pickle"], "minimumAnchors": 3 },
+  "video.mp4": { "mimeType": "video/mp4", "facts": ["snowy mountain or peak", "surrounding trees"], "description": "Mount Hood; geographic identification is not required" },
+  "document.pdf": { "mimeType": "application/pdf", "facts": ["Declaration of Independence", "July 4, 1776", "all men are created equal"], "submission": "extracted text only" },
+  "inventory.csv": { "mimeType": "text/csv", "identifier": "CSV-KITE-47", "total": 42 },
+  "record.json": { "mimeType": "application/json", "identifier": "JSON-FOX-82", "nullable": null },
+  "note.txt": { "mimeType": "text/plain", "identifier": "TEXT-MOON-39", "answer": "café 🌍" },
+  "binary.bin": { "mimeType": "application/octet-stream", "submission": "unsupported" }
+}

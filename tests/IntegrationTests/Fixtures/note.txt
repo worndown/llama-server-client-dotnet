@@ -1,0 +1,4 @@
+Identifier: TEXT-MOON-39
+Secret phrase: café 🌍
+Keep this quote: "cedar \ moon".
+The answer to the local arithmetic question is 42.

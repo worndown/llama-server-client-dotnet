@@ -1,5 +1,6 @@
 using System.Text.Json;
-using LLamaServerClient;
+using System.Text.Json.Nodes;
+using IntegrationTests.Tools;
 using Microsoft.Extensions.AI;
 
 namespace IntegrationTests;
@@ -7,295 +8,290 @@ namespace IntegrationTests;
 [TestClass]
 [TestCategory("ChatSmoke")]
 [DoNotParallelize]
-public sealed class ChatCompletionModelTests
+public sealed class ChatCompletionModelTests : ChatLiveTests
 {
-    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(120);
+    [TestMethod]
+    [DynamicData(nameof(ChatCases.Profiles), typeof(ChatCases))]
+    public Task BasicCompletion(ChatProfile profile, bool streaming) =>
+        this.RunAsync(profile, streaming, ChatFeature.Text, async run =>
+        {
+            ChatResponse response = await run.InferAsync([new ChatMessage(ChatRole.User, "What is 2 + 2? Reply with the number only.")]);
+            ChatAssertions.Stopped(response);
+            StringAssert.Contains(response.Text, "4");
+        });
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task ConfiguredModelReturnsTextAndAggregatesStreaming(bool streaming)
-    {
-        using CancellationTokenSource timeout = new(RequestTimeout);
-        await using LLamaServer server = await ConnectAsync(timeout.Token);
-        ChatCompletionModel model = await LoadModelAsync(server, timeout.Token);
-
-        ChatResponse response = await InferAsync(model, [new(ChatRole.User, "What is 2 + 2? Reply with the number only.")],
-            Options(), streaming, timeout.Token);
-
-        AssertResponse(response, model.Id, ChatFinishReason.Stop);
-        StringAssert.Contains(response.Text, "4");
-        Assert.IsFalse(response.Messages[0].Contents.OfType<FunctionCallContent>().Any());
-    }
+    [DynamicData(nameof(ChatCases.Profiles), typeof(ChatCases))]
+    public Task ReturnedAssistantMessagesFormARealConversation(ChatProfile profile, bool streaming) =>
+        this.RunAsync(profile, streaming, ChatFeature.Text, async run =>
+        {
+            List<ChatMessage> history = [new(ChatRole.User, "Remember the secret identifier CEDAR-71 and the number 17. Acknowledge briefly.")];
+            ChatResponse first = await run.InferAsync(history);
+            ChatAssertions.Stopped(first);
+            string raw = JsonSerializer.Serialize(first.Messages[0].RawRepresentation);
+            history.AddRange(first.Messages);
+            history.Add(new ChatMessage(ChatRole.User, "What was the identifier, and what is the remembered number plus 25?"));
+            ChatResponse final = await run.InferAsync(history);
+            ChatAssertions.Stopped(final);
+            StringAssert.Contains(final.Text, "CEDAR-71");
+            StringAssert.Contains(final.Text, "42");
+            Assert.AreEqual(raw, JsonSerializer.Serialize(first.Messages[0].RawRepresentation), "Raw data must remain owned across subsequent requests.");
+        });
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task ConfiguredModelReturnsActualReasoningAndText(bool streaming)
-    {
-        using CancellationTokenSource timeout = new(RequestTimeout);
-        await using LLamaServer server = await ConnectAsync(timeout.Token);
-        ChatCompletionModel model = await LoadModelAsync(server, timeout.Token);
-        ChatOptions options = new()
+    [DynamicData(nameof(ChatCases.Profiles), typeof(ChatCases))]
+    public Task SeparateReasoningAndCorrectFinalText(ChatProfile profile, bool streaming) =>
+        this.RunAsync(profile, streaming, ChatFeature.Reasoning, async run =>
         {
-            MaxOutputTokens = 2048, Temperature = 0,
-            Reasoning = new() { Effort = ReasoningEffort.Low, Output = ReasoningOutput.Full }
-        };
-
-        ChatResponse response = await InferAsync(model,
-            [new(ChatRole.User, "Calculate 17 times 19. Think through the multiplication, then give a brief final answer.")],
-            options, streaming, timeout.Token);
-
-        AssertResponse(response, model.Id, ChatFinishReason.Stop);
-        Assert.IsTrue(response.Messages[0].Contents.OfType<TextReasoningContent>().Any(content => !string.IsNullOrWhiteSpace(content.Text)),
-            "The reasoning case must return actual separate reasoning, not just ordinary text.");
-        StringAssert.Contains(response.Text, "323");
-    }
+            ChatResponse response = await run.InferAsync([new ChatMessage(ChatRole.User, "Calculate 17 times 19. Think through multiplication, then give a brief final answer.")], run.Options(reasoning: true));
+            ChatAssertions.Stopped(response);
+            Assert.IsTrue(response.Messages.SelectMany(m => m.Contents).OfType<TextReasoningContent>().Any(c => !string.IsNullOrWhiteSpace(c.Text)), "Actual separate reasoning is required.");
+            StringAssert.Contains(response.Text, "323");
+        });
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task ConfiguredModelCallsFunctionAndConsumesMatchingResult(bool streaming)
-    {
-        using CancellationTokenSource timeout = new(RequestTimeout);
-        await using LLamaServer server = await ConnectAsync(timeout.Token);
-        ChatCompletionModel model = await LoadModelAsync(server, timeout.Token);
-        AIFunctionDeclaration function = AIFunctionFactory.CreateDeclaration("AddNumbers", "Add two integers.",
-            JsonSerializer.Deserialize<JsonElement>("""
-                {"type":"object","properties":{"a":{"type":"integer"},"b":{"type":"integer"}},
-                 "required":["a","b"],"additionalProperties":false}
-                """));
-        ChatOptions options = Options();
-        options.Tools = [function];
-        options.ToolMode = ChatToolMode.RequireSpecific("AddNumbers");
-        options.AllowMultipleToolCalls = false;
-        List<ChatMessage> messages = [new(ChatRole.User, "Use AddNumbers to add a=17 and b=25. Report the sum returned by the tool.")];
-
-        ChatResponse first = await InferAsync(model, messages, options, streaming, timeout.Token);
-
-        AssertResponse(first, model.Id, ChatFinishReason.ToolCalls);
-        FunctionCallContent call = first.Messages[0].Contents.OfType<FunctionCallContent>().Single();
-        Assert.IsFalse(string.IsNullOrWhiteSpace(call.CallId));
-        Assert.AreEqual("AddNumbers", call.Name);
-        Assert.IsNull(call.Exception);
-        Assert.IsNotNull(call.Arguments);
-        JsonElement arguments = JsonSerializer.SerializeToElement(call.Arguments);
-        Assert.AreEqual(2, arguments.EnumerateObject().Count());
-        Assert.AreEqual(17, arguments.GetProperty("a").GetInt32());
-        Assert.AreEqual(25, arguments.GetProperty("b").GetInt32());
-        JsonElement raw = (JsonElement)call.RawRepresentation!;
-        Assert.AreEqual(call.CallId, raw.GetProperty("id").GetString());
-        using JsonDocument rawArguments = JsonDocument.Parse(raw.GetProperty("function").GetProperty("arguments").GetString()!);
-        Assert.IsTrue(JsonElement.DeepEquals(arguments, rawArguments.RootElement));
-
-        int sum = arguments.GetProperty("a").GetInt32() + arguments.GetProperty("b").GetInt32();
-        FunctionResultContent result = new(call.CallId, new { sum });
-        Assert.AreEqual(call.CallId, result.CallId);
-        Assert.AreEqual(42, JsonSerializer.SerializeToElement(result.Result).GetProperty("sum").GetInt32());
-        messages.AddRange(first.Messages);
-        messages.Add(new(ChatRole.Tool, [result]));
-        options.ToolMode = ChatToolMode.None;
-
-        ChatResponse final = await InferAsync(model, messages, options, streaming, timeout.Token);
-
-        AssertResponse(final, model.Id, ChatFinishReason.Stop);
-        StringAssert.Contains(final.Text, "42");
-        Assert.IsFalse(final.Messages[0].Contents.OfType<FunctionCallContent>().Any());
-    }
+    [DynamicData(nameof(ChatCases.Profiles), typeof(ChatCases))]
+    public Task ParameterizedCallConsumesItsMatchingResult(ChatProfile profile, bool streaming) =>
+        this.RunAsync(profile, streaming, ChatFeature.Tools, async run =>
+        {
+            CalculationTool tool = new(run.Ledger);
+            ChatOptions options = run.Options();
+            options.Tools = [tool];
+            options.ToolMode = ChatToolMode.RequireSpecific(tool.Name);
+            options.AllowMultipleToolCalls = false;
+            List<ChatMessage> history = [new(ChatRole.User, "Use calculate with a=17 and b=25. Report the sum AND the receipt returned by the tool.")];
+            ChatResponse first = await run.InferAsync(history, options);
+            Assert.AreEqual(ChatFinishReason.ToolCalls, first.FinishReason);
+            FunctionCallContent call = first.Messages[0].Contents.OfType<FunctionCallContent>().Single();
+            JsonElement arguments = ChatAssertions.Call(call);
+            Assert.AreEqual(17, arguments.GetProperty("a").GetInt32());
+            Assert.AreEqual(25, arguments.GetProperty("b").GetInt32());
+            Assert.AreEqual(2, arguments.EnumerateObject().Count());
+            FunctionResultContent result = await tool.InvokeCallAsync(call, run.Token);
+            Assert.AreEqual(call.CallId, result.CallId);
+            Assert.AreEqual(42, JsonSerializer.SerializeToElement(result.Result).GetProperty("sum").GetInt32());
+            history.AddRange(first.Messages);
+            history.Add(new ChatMessage(ChatRole.Tool, [result]));
+            options.ToolMode = ChatToolMode.None;
+            ChatResponse final = await run.InferAsync(history, options);
+            ChatAssertions.Stopped(final);
+            StringAssert.Contains(final.Text, "42");
+            StringAssert.Contains(final.Text, "CALC-CEDAR-91");
+            Assert.HasCount(1, run.Ledger.Entries);
+        });
 
     [TestMethod]
-    [DataRow(false, false)]
-    [DataRow(true, false)]
-    [DataRow(false, true)]
-    [DataRow(true, true)]
-    public async Task ConfiguredModelReturnsJsonWithAndWithoutSchema(bool streaming, bool schema)
-    {
-        using CancellationTokenSource timeout = new(RequestTimeout);
-        await using LLamaServer server = await ConnectAsync(timeout.Token);
-        ChatCompletionModel model = await LoadModelAsync(server, timeout.Token);
-        ChatOptions options = Options();
-        options.ResponseFormat = schema
-            ? ChatResponseFormat.ForJsonSchema(JsonSerializer.Deserialize<JsonElement>("""
-                {"type":"object","properties":{"color":{"type":"string","enum":["red"]},"count":{"type":"integer","enum":[2]}},
-                 "required":["color","count"],"additionalProperties":false}
-                """), "ColorCount", "A color and its count.")
-            : ChatResponseFormat.Json;
-
-        ChatResponse response = await InferAsync(model,
-            [new(ChatRole.User, "Return a JSON object with color set to red and count set to 2. No other properties or commentary.")],
-            options, streaming, timeout.Token);
-
-        AssertResponse(response, model.Id, ChatFinishReason.Stop);
-        using JsonDocument document = JsonDocument.Parse(response.Text);
-        JsonElement value = document.RootElement;
-        Assert.AreEqual(JsonValueKind.Object, value.ValueKind);
-        Assert.AreEqual(2, value.EnumerateObject().Count());
-        Assert.AreEqual("red", value.GetProperty("color").GetString());
-        Assert.AreEqual(2, value.GetProperty("count").GetInt32());
-    }
+    [DynamicData(nameof(ChatCases.Profiles), typeof(ChatCases))]
+    public Task ParameterlessCallConsumesItsMatchingResult(ChatProfile profile, bool streaming) =>
+        this.RunAsync(profile, streaming, ChatFeature.Tools, async run =>
+        {
+            DateTimeTool tool = new(run.Ledger);
+            ChatOptions options = run.Options();
+            options.Tools = [tool];
+            options.ToolMode = ChatToolMode.RequireSpecific(tool.Name);
+            List<ChatMessage> history = [new(ChatRole.User, "Call get_datetime with no arguments. Report the exact date and time returned.")];
+            ChatResponse first = await run.InferAsync(history, options);
+            Assert.AreEqual(ChatFinishReason.ToolCalls, first.FinishReason);
+            FunctionCallContent call = first.Messages[0].Contents.OfType<FunctionCallContent>().Single();
+            Assert.AreEqual(0, ChatAssertions.Call(call).EnumerateObject().Count());
+            history.AddRange(first.Messages);
+            history.Add(new ChatMessage(ChatRole.Tool, [await tool.InvokeCallAsync(call, run.Token)]));
+            options.ToolMode = ChatToolMode.None;
+            ChatResponse final = await run.InferAsync(history, options);
+            ChatAssertions.Stopped(final);
+            StringAssert.Contains(final.Text, DateTimeTool.Date);
+            StringAssert.Contains(final.Text, "10:30");
+            Assert.HasCount(1, run.Ledger.Entries);
+        });
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task ConfiguredVisionModelDescribesImage(bool streaming)
-    {
-        using CancellationTokenSource timeout = new(RequestTimeout);
-        await using LLamaServer server = await ConnectAsync(timeout.Token);
-        ChatCompletionModel model = await LoadModelAsync(server, timeout.Token);
-        Assert.IsTrue(model.InputModalities.HasFlag(ModelModalities.Image), $"Model '{model.Id}' must support image input.");
-        string? configured = Environment.GetEnvironmentVariable("LLAMA_SERVER_CHAT_IMAGE");
-        bool fixture = string.IsNullOrWhiteSpace(configured);
-        string path = fixture ? Path.Combine(AppContext.BaseDirectory, "Fixtures", "red.png") : configured!;
-        byte[] bytes = await File.ReadAllBytesAsync(path, timeout.Token);
-        ChatMessage message = new(ChatRole.User,
-            [new TextContent("Briefly describe the image and name its main color."), new DataContent(bytes, MediaType(path, ModelModalities.Image))]);
+    [DynamicData(nameof(ChatCases.Profiles), typeof(ChatCases))]
+    public Task ProducesTwoActualDistinctParallelCalls(ChatProfile profile, bool streaming) =>
+        this.RunAsync(profile, streaming, ChatFeature.ParallelCalls, async run =>
+        {
+            LocalTool[] tools = [new DateTimeTool(run.Ledger), new LocationTool(run.Ledger)];
+            ChatOptions options = run.Options();
+            options.Tools = tools.Cast<AITool>().ToList();
+            options.ToolMode = ChatToolMode.RequireAny;
+            options.AllowMultipleToolCalls = true;
+            List<ChatMessage> history = [new(ChatRole.User, "In one response call BOTH get_datetime and get_location in parallel, with no arguments. Then report the returned date and city.")];
+            ChatResponse first = await run.InferAsync(history, options);
+            Assert.AreEqual(ChatFinishReason.ToolCalls, first.FinishReason);
+            FunctionCallContent[] calls = first.Messages[0].Contents.OfType<FunctionCallContent>().ToArray();
+            Assert.HasCount(2, calls);
+            Assert.AreEqual(2, calls.Select(c => c.CallId).Distinct().Count());
+            CollectionAssert.AreEquivalent(tools.Select(t => t.Name).ToArray(), calls.Select(c => c.Name).ToArray());
+            List<AIContent> results = [];
+            foreach (FunctionCallContent call in calls)
+            {
+                Assert.AreEqual(0, ChatAssertions.Call(call).EnumerateObject().Count());
+                FunctionResultContent result = await tools.Single(t => t.Name == call.Name).InvokeCallAsync(call, run.Token);
+                Assert.AreEqual(call.CallId, result.CallId);
+                results.Add(result);
+            }
 
-        ChatResponse response = await InferAsync(model, [message], Options(), streaming, timeout.Token);
-
-        AssertResponse(response, model.Id, ChatFinishReason.Stop);
-        Assert.IsFalse(string.IsNullOrWhiteSpace(response.Text));
-        if (fixture) { StringAssert.Contains(response.Text.ToLowerInvariant(), "red"); }
-    }
+            history.AddRange(first.Messages);
+            history.Add(new ChatMessage(ChatRole.Tool, results));
+            options.ToolMode = ChatToolMode.None;
+            ChatResponse final = await run.InferAsync(history, options);
+            ChatAssertions.Stopped(final);
+            StringAssert.Contains(final.Text, DateTimeTool.Date);
+            StringAssert.Contains(final.Text, "Portland");
+            Assert.HasCount(2, run.Ledger.Entries);
+        });
 
     [TestMethod]
-    [DataRow(ModelModalities.Audio, "LLAMA_SERVER_TEST_AUDIO", false)]
-    [DataRow(ModelModalities.Audio, "LLAMA_SERVER_TEST_AUDIO", true)]
-    [DataRow(ModelModalities.Video, "LLAMA_SERVER_TEST_VIDEO", false)]
-    [DataRow(ModelModalities.Video, "LLAMA_SERVER_TEST_VIDEO", true)]
-    public async Task ConfiguredCompatibleModelDescribesOptionalMedia(ModelModalities modality, string variable, bool streaming)
-    {
-        string path = RequireConfiguration(variable);
-        using CancellationTokenSource timeout = new(RequestTimeout);
-        await using LLamaServer server = await ConnectAsync(timeout.Token);
-        ChatCompletionModel model = await LoadModelAsync(server, timeout.Token);
-        Assert.IsTrue(model.InputModalities.HasFlag(modality), $"Model '{model.Id}' must support {modality} input; configured incompatible cases fail.");
-        byte[] bytes = await File.ReadAllBytesAsync(path, timeout.Token);
-        ChatMessage message = new(ChatRole.User,
-            [new TextContent($"Briefly describe the supplied {modality.ToString().ToLowerInvariant()}."), new DataContent(bytes, MediaType(path, modality))]);
-
-        ChatResponse response = await InferAsync(model, [message], Options(), streaming, timeout.Token);
-
-        AssertResponse(response, model.Id, ChatFinishReason.Stop);
-        Assert.IsFalse(string.IsNullOrWhiteSpace(response.Text));
-    }
-
-    private static ChatOptions Options()
-        => new()
+    [DynamicData(nameof(ChatCases.Profiles), typeof(ChatCases))]
+    public Task MiddlewareManagedRoundTrip(ChatProfile profile, bool streaming) =>
+        this.RunAsync(profile, streaming, ChatFeature.Tools, async run =>
         {
-            MaxOutputTokens = 128, Temperature = 0,
-            AdditionalProperties = new() { ["reasoning_budget_tokens"] = 0 }
-        };
+            ChatOptions options = run.Options();
+            options.Tools = [new CalculationTool(run.Ledger)];
+            options.ToolMode = ChatToolMode.Auto;
+            options.AllowMultipleToolCalls = false;
+            ChatResponse response = await run.MiddlewareAsync([new ChatMessage(ChatRole.User, "You must call calculate with a=17 and b=25. Report the returned sum and receipt. Do not invent a receipt.")], options);
+            StringAssert.Contains(response.Text, "42");
+            StringAssert.Contains(response.Text, "CALC-CEDAR-91");
+            Assert.HasCount(1, run.Ledger.Entries);
+            Assert.HasCount(2, run.Rounds);
+            Assert.AreEqual(17, run.Ledger.Entries[0].Arguments.GetProperty("a").GetInt32());
+            Assert.AreEqual(25, run.Ledger.Entries[0].Arguments.GetProperty("b").GetInt32());
+        });
 
-    private static string RequireConfiguration(string variable)
-    {
-        string? value = Environment.GetEnvironmentVariable(variable);
-        if (string.IsNullOrWhiteSpace(value))
+    [TestMethod]
+    [DynamicData(nameof(ChatCases.Profiles), typeof(ChatCases))]
+    public Task JsonObject(ChatProfile profile, bool streaming) => this.JsonAsync(profile, streaming, false);
+
+    [TestMethod]
+    [DynamicData(nameof(ChatCases.Profiles), typeof(ChatCases))]
+    public Task JsonSchema(ChatProfile profile, bool streaming) => this.JsonAsync(profile, streaming, true);
+
+    [TestMethod]
+    [DynamicData(nameof(ChatCases.Profiles), typeof(ChatCases))]
+    public Task PngImage(ChatProfile profile, bool streaming) =>
+        this.RunAsync(profile, streaming, ChatFeature.Image, async run =>
         {
-            Assert.Inconclusive($"Set {variable} to enable this chat smoke test.");
-        }
+            ChatResponse response = await run.InferAsync([new ChatMessage(ChatRole.User, [new TextContent("Name the main color of this image."), ChatFixtures.Media("red.png", useOverride: true)])]);
+            ChatAssertions.Stopped(response);
+            StringAssert.Contains(response.Text.ToLowerInvariant(), "red");
+        });
 
-        return value;
-    }
-
-    private static Task<LLamaServer> ConnectAsync(CancellationToken cancellationToken)
-        => LLamaServer.ConnectAsync(new Uri(RequireConfiguration("LLAMA_SERVER_ENDPOINT")),
-            Environment.GetEnvironmentVariable("LLAMA_SERVER_API_KEY"), cancellationToken: cancellationToken);
-
-    private static async Task<ChatCompletionModel> LoadModelAsync(LLamaServer server, CancellationToken cancellationToken)
-    {
-        string? configured = Environment.GetEnvironmentVariable("LLAMA_SERVER_CHAT_MODEL");
-        string modelId = string.IsNullOrWhiteSpace(configured) ? "Qwen4-35B-A3B" : configured;
-        Model? selected = server.Models.SingleOrDefault(model => model.Id == modelId);
-        Assert.IsNotNull(selected, $"Install and configure model '{modelId}' on the server before running this test.");
-        Assert.IsInstanceOfType<ChatCompletionModel>(selected, $"Model '{modelId}' must be classified for chat completion.");
-        Assert.IsTrue(selected.Status is ModelStatus.Loaded or ModelStatus.Sleeping or ModelStatus.Unloaded or ModelStatus.Loading,
-            $"Model '{modelId}' must be available without downloading before running this test.");
-        ChatCompletionModel model = (ChatCompletionModel)selected;
-        if (model.Status is not (ModelStatus.Loaded or ModelStatus.Sleeping))
+    [TestMethod]
+    [DynamicData(nameof(ChatCases.Profiles), typeof(ChatCases))]
+    public Task JpegParrot(ChatProfile profile, bool streaming) =>
+        this.RunAsync(profile, streaming, ChatFeature.Image, async run =>
         {
-            await model.LoadAsync(cancellationToken);
-        }
+            ChatResponse response = await run.InferAsync([new ChatMessage(ChatRole.User, [new TextContent("Describe the animal and its plumage colors."), ChatFixtures.Media("parrot.jpg")])]);
+            ChatAssertions.Stopped(response);
+            string text = response.Text.ToLowerInvariant();
+            Assert.IsTrue(text.Contains("parrot") || text.Contains("bird"));
+            StringAssert.Contains(text, "blue");
+            StringAssert.Contains(text, "yellow");
+        });
 
-        Assert.IsTrue(model.InputModalities.HasFlag(ModelModalities.Text));
-        Assert.IsTrue(model.OutputModalities.HasFlag(ModelModalities.Text));
-        return model;
-    }
-
-    private static async Task<ChatResponse> InferAsync(IChatClient client, IEnumerable<ChatMessage> messages,
-        ChatOptions options, bool streaming, CancellationToken cancellationToken)
-    {
-        if (!streaming) { return await client.GetResponseAsync(messages, options, cancellationToken); }
-
-        List<ChatResponseUpdate> updates = [];
-        await foreach (ChatResponseUpdate update in client.GetStreamingResponseAsync(messages, options, cancellationToken))
+    [TestMethod]
+    [DynamicData(nameof(ChatCases.Profiles), typeof(ChatCases))]
+    public Task MultipleImagesInOneMessage(ChatProfile profile, bool streaming) =>
+        this.RunAsync(profile, streaming, ChatFeature.Image, async run =>
         {
-            updates.Add(update);
-        }
+            ChatOptions options = run.Options();
+            options.ResponseFormat = ChatResponseFormat.Json;
+            ChatResponse response = await run.InferAsync(
+                [
+                    new ChatMessage(
+                        ChatRole.User,
+                        [
+                            new TextContent("Return JSON with first and second set to each image's main color, in supplied order."),
+                            ChatFixtures.Media("red.png"),
+                            ChatFixtures.Media("blue.png")
+                        ])
+                ],
+                options);
+            using JsonDocument json = JsonDocument.Parse(response.Text);
+            Assert.AreEqual("red", json.RootElement.GetProperty("first").GetString()?.ToLowerInvariant());
+            Assert.AreEqual("blue", json.RootElement.GetProperty("second").GetString()?.ToLowerInvariant());
+            ChatAssertions.Stopped(response);
+        });
 
-        ChatResponse response = updates.ToChatResponse();
-        Assert.IsTrue(updates.Count > 0);
-        Assert.IsTrue(updates.All(update => update.ResponseId == response.ResponseId && update.ModelId == response.ModelId));
-        Assert.IsTrue(updates.Where(update => update.MessageId is not null).All(update => update.MessageId == response.ResponseId));
-        Assert.AreEqual(1, updates.Count(update => update.FinishReason is not null));
-        Assert.AreEqual(1, updates.Count(update => update.Contents.OfType<UsageContent>().Any()));
-        Assert.AreEqual(string.Concat(updates.SelectMany(update => update.Contents).OfType<TextContent>().Select(content => content.Text)), response.Text);
-        Assert.AreEqual(string.Concat(updates.SelectMany(update => update.Contents).OfType<TextReasoningContent>().Select(content => content.Text)),
-            string.Concat(response.Messages.SelectMany(message => message.Contents).OfType<TextReasoningContent>().Select(content => content.Text)));
-        Assert.AreEqual(updates.SelectMany(update => update.Contents).OfType<FunctionCallContent>().Count(),
-            response.Messages.SelectMany(message => message.Contents).OfType<FunctionCallContent>().Count());
-        UsageDetails usage = updates.SelectMany(update => update.Contents).OfType<UsageContent>().Single().Details;
-        Assert.IsNotNull(response.Usage);
-        Assert.AreEqual(usage.InputTokenCount, response.Usage.InputTokenCount);
-        Assert.AreEqual(usage.OutputTokenCount, response.Usage.OutputTokenCount);
-        Assert.AreEqual(usage.TotalTokenCount, response.Usage.TotalTokenCount);
-        return response;
-    }
+    [TestMethod]
+    [DynamicData(nameof(ChatCases.Profiles), typeof(ChatCases))]
+    public Task SpeechTranscription(ChatProfile profile, bool streaming) =>
+        this.RunAsync(profile, streaming, ChatFeature.Audio, async run =>
+        {
+            ChatResponse response = await run.InferAsync(
+                [
+                    new ChatMessage(
+                        ChatRole.User,
+                        [
+                            new TextContent("Transcribe the entire spoken recording verbatim."),
+                            ChatFixtures.Media("speech.wav", useOverride: true)
+                        ])
+                ]);
+            ChatAssertions.Stopped(response);
+            ChatFixtures.Speech(response.Text);
+        });
 
-    private static void AssertResponse(ChatResponse response, string modelId, ChatFinishReason finishReason)
-    {
-        Assert.AreEqual(modelId, response.ModelId);
-        Assert.IsFalse(string.IsNullOrWhiteSpace(response.ResponseId));
-        Assert.IsNotNull(response.CreatedAt);
-        Assert.AreEqual(finishReason, response.FinishReason);
-        Assert.HasCount(1, response.Messages);
-        Assert.AreEqual(ChatRole.Assistant, response.Messages[0].Role);
-        Assert.AreEqual(response.ResponseId, response.Messages[0].MessageId);
-        Assert.IsNotNull(response.Usage);
-        Assert.IsTrue(response.Usage.InputTokenCount is > 0);
-        Assert.IsTrue(response.Usage.OutputTokenCount is >= 0);
-        Assert.IsTrue(response.Usage.TotalTokenCount is > 0);
-        Assert.IsTrue(response.Usage.CachedInputTokenCount is null or >= 0);
-        Assert.IsTrue(response.Usage.ReasoningTokenCount is null or >= 0);
-        Assert.IsTrue(response.Usage.TotalTokenCount >= response.Usage.InputTokenCount);
-        Assert.IsTrue(response.Usage.TotalTokenCount >= response.Usage.OutputTokenCount);
-        if (response.AdditionalProperties?.TryGetValue("timings", out object? timings) == true)
+    [TestMethod]
+    [DynamicData(nameof(ChatCases.Profiles), typeof(ChatCases))]
+    public Task SnowyMountainVideo(ChatProfile profile, bool streaming) =>
+        this.RunAsync(profile, streaming, ChatFeature.Video, async run =>
         {
-            AssertFiniteNonnegative((JsonElement)timings!);
-        }
-    }
+            ChatResponse response = await run.InferAsync(
+                [
+                    new ChatMessage(
+                        ChatRole.User,
+                        [
+                            new TextContent("Describe the landscape and surrounding vegetation in this video."),
+                            ChatFixtures.Media("video.mp4", useOverride: true)
+                        ])
+                ]);
+            ChatAssertions.Stopped(response);
+            ChatFixtures.Mountain(response.Text);
+        });
 
-    private static void AssertFiniteNonnegative(JsonElement value)
-    {
-        if (value.ValueKind == JsonValueKind.Number)
+    [TestMethod]
+    [DynamicData(nameof(ChatCases.Profiles), typeof(ChatCases))]
+    public Task EarlyStreamDisposalReleasesGate(ChatProfile profile, bool streaming) =>
+        this.RunAsync(profile, streaming, ChatFeature.Text, async run =>
         {
-            Assert.IsTrue(value.TryGetDouble(out double number) && double.IsFinite(number) && number >= 0);
-        }
-        else if (value.ValueKind == JsonValueKind.Object)
-        {
-            foreach (JsonProperty property in value.EnumerateObject()) { AssertFiniteNonnegative(property.Value); }
-        }
-        else if (value.ValueKind == JsonValueKind.Array)
-        {
-            foreach (JsonElement item in value.EnumerateArray()) { AssertFiniteNonnegative(item); }
-        }
-    }
+            using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(run.Token);
+            timeout.CancelAfter(ChatRun.RequestTimeout);
+            await using (IAsyncEnumerator<ChatResponseUpdate> iterator =
+                         run.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "Count from 1 to 100, one number per line.")], run.Options(), timeout.Token).GetAsyncEnumerator())
+            {
+                Assert.IsTrue(await iterator.MoveNextAsync());
+                Assert.IsNotNull(iterator.Current.RawRepresentation);
+            }
 
-    private static string MediaType(string path, ModelModalities modality)
-        => Path.GetExtension(path).ToLowerInvariant() switch
+            await run.RecoverAsync();
+        });
+
+    [TestMethod]
+    [DynamicData(nameof(ChatCases.Profiles), typeof(ChatCases))]
+    public Task StreamingUsageExplicitlyDisabled(ChatProfile profile, bool streaming) =>
+        this.RunAsync(profile, streaming, ChatFeature.Text, async run =>
         {
-            ".png" => "image/png", ".jpg" or ".jpeg" => "image/jpeg", ".webp" => "image/webp", ".gif" => "image/gif",
-            ".wav" => "audio/wav", ".mp3" => "audio/mpeg", ".m4a" => "audio/mp4", ".flac" => "audio/flac", ".ogg" => "audio/ogg",
-            ".mp4" => "video/mp4", ".webm" => "video/webm", ".mov" => "video/quicktime", ".avi" => "video/x-msvideo",
-            _ => throw new AssertFailedException($"Use a supported {modality} file extension for the smoke input.")
-        };
+            ChatOptions options = run.Options();
+            options.AdditionalProperties!["stream_options"] = new JsonObject { ["include_usage"] = false };
+            ChatResponse response = await run.InferAsync([new ChatMessage(ChatRole.User, "What is 2 + 2? Reply with the number only.")], options, useStreaming: true);
+            ChatAssertions.Stopped(response);
+            Assert.IsNull(response.Usage);
+            StringAssert.Contains(response.Text, "4");
+        });
+
+    private Task JsonAsync(ChatProfile profile, bool streaming, bool schema) =>
+        this.RunAsync(profile, streaming, ChatFeature.Text, async run =>
+        {
+            ChatOptions options = run.Options();
+            options.ResponseFormat = schema
+                ? ChatResponseFormat.ForJsonSchema(JsonSerializer.Deserialize<JsonElement>(
+                    """{"type":"object","properties":{"color":{"type":"string","enum":["red"]},"count":{"type":"integer","enum":[2]}},"required":["color","count"],"additionalProperties":false}"""), "ColorCount")
+                : ChatResponseFormat.Json;
+            ChatResponse response = await run.InferAsync([new ChatMessage(ChatRole.User, "Return a JSON object with color red and count 2, exactly those two properties.")], options);
+            ChatAssertions.Stopped(response);
+            using JsonDocument document = JsonDocument.Parse(response.Text);
+            Assert.AreEqual(2, document.RootElement.EnumerateObject().Count());
+            Assert.AreEqual("red", document.RootElement.GetProperty("color").GetString());
+            Assert.AreEqual(2, document.RootElement.GetProperty("count").GetInt32());
+        });
 }
