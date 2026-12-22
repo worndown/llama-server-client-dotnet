@@ -104,7 +104,14 @@ public sealed class MediaFactsTool(ToolLedger ledger, ChatFeature features = Cha
         type = "object",
         properties = new
         {
-            color = new { type = features.HasFlag(ChatFeature.Image) ? "string" : "null" },
+            color = features.HasFlag(ChatFeature.Image)
+                ? (object)new
+                {
+                    type = "string",
+                    description = "The supplied still image's main color as one lowercase basic English color name.",
+                    @enum = new[] { "black", "blue", "brown", "gray", "green", "orange", "pink", "purple", "red", "white", "yellow" }
+                }
+                : new { type = "null" },
             transcript = new { type = features.HasFlag(ChatFeature.Audio) ? "string" : "null" },
             landscape = new { type = features.HasFlag(ChatFeature.Video) ? "string" : "null" }
         },

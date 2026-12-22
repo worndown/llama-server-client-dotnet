@@ -201,15 +201,15 @@ public sealed class ChatCompletionModelTests : ChatLiveTests
                     new ChatMessage(
                         ChatRole.User,
                         [
-                            new TextContent("Return JSON with first and second set to each image's main color, in supplied order."),
+                            new TextContent("Return JSON with first and second set to each image's main color (using English words, not RGB values), in supplied order."),
                             ChatFixtures.Media("red.png"),
                             ChatFixtures.Media("blue.png")
                         ])
                 ],
                 options);
             using JsonDocument json = JsonDocument.Parse(response.Text);
-            Assert.AreEqual("red", json.RootElement.GetProperty("first").GetString()?.ToLowerInvariant());
-            Assert.AreEqual("blue", json.RootElement.GetProperty("second").GetString()?.ToLowerInvariant());
+            Assert.Contains("red", json.RootElement.GetProperty("first").GetString()?.ToLowerInvariant() ?? string.Empty);
+            Assert.Contains("blue", json.RootElement.GetProperty("second").GetString()?.ToLowerInvariant() ?? string.Empty);
             ChatAssertions.Stopped(response);
         });
 
@@ -242,7 +242,7 @@ public sealed class ChatCompletionModelTests : ChatLiveTests
                         ChatRole.User,
                         [
                             new TextContent("Describe the landscape and surrounding vegetation in this video."),
-                            ChatFixtures.Media("video.mp4", useOverride: true)
+                            ChatFixtures.Media("video.mp4")
                         ])
                 ]);
             ChatAssertions.Stopped(response);

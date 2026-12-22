@@ -150,7 +150,7 @@ public sealed partial class ChatCompletionExtendedTests
     }
 
     private static string MediaPrompt(ChatFeature features) => "Describe each supplied source independently. "
-        + (features.HasFlag(ChatFeature.Image) ? "Name the image's main color. " : "")
+        + (features.HasFlag(ChatFeature.Image) ? "Name the image's main color in one English word. " : "")
         + (features.HasFlag(ChatFeature.Audio) ? "Transcribe the spoken audio verbatim, including all phrases. " : "")
         + (features.HasFlag(ChatFeature.Video) ? "Describe the video's landscape and surrounding vegetation. " : "");
 
@@ -214,7 +214,7 @@ public sealed partial class ChatCompletionExtendedTests
         options.AllowMultipleToolCalls = false;
         string fields =
             (features.HasFlag(ChatFeature.Image)
-                ? "Set color to the supplied still image's main color. "
+                ? "Set color to the supplied still image's main color as one lowercase basic English color name from the tool schema. Do not use hexadecimal codes or RGB values. "
                 : "Set color explicitly to JSON null. ")
             + (features.HasFlag(ChatFeature.Audio)
                 ? "Set transcript to the verbatim supplied audio recording. "
@@ -261,7 +261,14 @@ public sealed partial class ChatCompletionExtendedTests
             if (features.HasFlag(feature))
             {
                 Assert.AreEqual(JsonValueKind.String, value.ValueKind);
-                AssertMedia(value.GetString()!, feature);
+                if (feature == ChatFeature.Image)
+                {
+                    Assert.AreEqual("red", value.GetString());
+                }
+                else
+                {
+                    AssertMedia(value.GetString()!, feature);
+                }
             }
             else
             {

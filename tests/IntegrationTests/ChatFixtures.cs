@@ -24,7 +24,14 @@ public static partial class ChatFixtures
     {
         using JsonDocument manifest = JsonDocument.Parse(Text("manifest.json"));
         string mime = manifest.RootElement.GetProperty(name).GetProperty("mimeType").GetString()!;
-        string? variable = name switch { "red.png" => "IMAGE", "speech.wav" => "AUDIO", "video.mp4" => "VIDEO", _ => null };
+        string? variable = name switch
+        {
+            "red.png" => "IMAGE",
+            "speech.wav" => "AUDIO",
+            "video.mp4" => "VIDEO",
+            _ => null
+        };
+
         string? configured = useOverride && variable is not null ? Environment.GetEnvironmentVariable($"LLAMA_SERVER_CHAT_{variable}") : null;
         if (useOverride && string.IsNullOrWhiteSpace(configured) && variable is "AUDIO" or "VIDEO")
         {
@@ -37,9 +44,19 @@ public static partial class ChatFixtures
         {
             mime = Path.GetExtension(path).ToLowerInvariant() switch
             {
-                ".png" => "image/png", ".jpg" or ".jpeg" => "image/jpeg", ".webp" => "image/webp", ".gif" => "image/gif",
-                ".wav" => "audio/wav", ".mp3" => "audio/mpeg", ".m4a" => "audio/mp4", ".flac" => "audio/flac", ".ogg" => "audio/ogg",
-                ".mp4" => "video/mp4", ".webm" => "video/webm", ".mov" => "video/quicktime", _ => throw new AssertFailedException("Unsupported fixture extension.")
+                ".png" => "image/png",
+                ".jpg" or ".jpeg" => "image/jpeg",
+                ".webp" => "image/webp",
+                ".gif" => "image/gif",
+                ".wav" => "audio/wav",
+                ".mp3" => "audio/mpeg",
+                ".m4a" => "audio/mp4",
+                ".flac" => "audio/flac",
+                ".ogg" => "audio/ogg",
+                ".mp4" => "video/mp4",
+                ".webm" => "video/webm",
+                ".mov" => "video/quicktime",
+                _ => throw new AssertFailedException("Unsupported fixture extension.")
             };
         }
 
