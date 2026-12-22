@@ -45,9 +45,9 @@ public sealed class EmbeddingModelTests
     }
 
     [TestMethod]
-    [DataRow(ModelModalities.Image, "LLAMA_SERVER_EMBEDDING_IMAGE")]
-    [DataRow(ModelModalities.Audio, "LLAMA_SERVER_EMBEDDING_AUDIO")]
-    [DataRow(ModelModalities.Video, "LLAMA_SERVER_EMBEDDING_VIDEO")]
+    [DataRow(ModelModalities.Image, "LLAMA_SERVER_TEST_IMAGE")]
+    [DataRow(ModelModalities.Audio, "LLAMA_SERVER_TEST_AUDIO")]
+    [DataRow(ModelModalities.Video, "LLAMA_SERVER_TEST_VIDEO")]
     public async Task ConfiguredMultimodalModelEmbedsTextMixedAndMediaOnlyInputs(ModelModalities modality, string variable)
     {
         string modelId = RequireConfiguration("LLAMA_SERVER_MULTIMODAL_EMBEDDING_MODEL");

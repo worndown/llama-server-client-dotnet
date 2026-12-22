@@ -158,10 +158,10 @@ public sealed class ChatCompletionModelTests
     }
 
     [TestMethod]
-    [DataRow(ModelModalities.Audio, "LLAMA_SERVER_CHAT_AUDIO", false)]
-    [DataRow(ModelModalities.Audio, "LLAMA_SERVER_CHAT_AUDIO", true)]
-    [DataRow(ModelModalities.Video, "LLAMA_SERVER_CHAT_VIDEO", false)]
-    [DataRow(ModelModalities.Video, "LLAMA_SERVER_CHAT_VIDEO", true)]
+    [DataRow(ModelModalities.Audio, "LLAMA_SERVER_TEST_AUDIO", false)]
+    [DataRow(ModelModalities.Audio, "LLAMA_SERVER_TEST_AUDIO", true)]
+    [DataRow(ModelModalities.Video, "LLAMA_SERVER_TEST_VIDEO", false)]
+    [DataRow(ModelModalities.Video, "LLAMA_SERVER_TEST_VIDEO", true)]
     public async Task ConfiguredCompatibleModelDescribesOptionalMedia(ModelModalities modality, string variable, bool streaming)
     {
         string path = RequireConfiguration(variable);
