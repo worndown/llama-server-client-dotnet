@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/LLamaServerClient/LLamaServerClient.csproj" />
+    <PackageReference Include="Microsoft.Extensions.AI" Version="11.1.0" />
   </ItemGroup>
 
 </Project>

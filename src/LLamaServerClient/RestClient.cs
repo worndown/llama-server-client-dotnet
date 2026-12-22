@@ -46,6 +46,11 @@ internal sealed class RestClient : IDisposable
     }
 
     /// <summary>
+    /// Gets the configured base URI without changing endpoint resolution.
+    /// </summary>
+    internal Uri BaseUri => this.baseUri;
+
+    /// <summary>
     /// Requires an absolute HTTP or HTTPS URI without embedded user information.
     /// </summary>
     internal static void ValidateBaseUri(Uri baseUri)
