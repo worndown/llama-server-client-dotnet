@@ -8,6 +8,15 @@ namespace IntegrationTests;
 
 public static partial class ChatFixtures
 {
+    public static FunctionCallContent Call(Tools.LocalTool tool, string id, string json)
+    {
+        JsonElement arguments = JsonSerializer.Deserialize<JsonElement>(json);
+        return new FunctionCallContent(id, tool.Name, arguments.EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value.Clone()))
+        {
+            RawRepresentation = JsonSerializer.SerializeToElement(new { id, type = "function", function = new { name = tool.Name, arguments = json } })
+        };
+    }
+
     public static string Text(string name) => File.ReadAllText(PathFor(name), Encoding.UTF8);
 
     public static void ValidateManifest()
@@ -97,22 +106,6 @@ public static partial class ChatFixtures
     }
 
     public static string Normalize(string text) => Whitespace().Replace(Punctuation().Replace(text.ToLowerInvariant(), " "), " ").Trim();
-
-    public static void Speech(string text)
-    {
-        using JsonDocument manifest = JsonDocument.Parse(Text("manifest.json"));
-        string normalized = Normalize(text);
-        int anchors = manifest.RootElement.GetProperty("speech.wav").GetProperty("anchors").EnumerateArray().Count(a => normalized.Contains(a.GetString()!));
-        Assert.IsTrue(anchors >= 3, $"Expected at least three supplied speech anchors; found {anchors}: {text}");
-    }
-
-    public static void Mountain(string text)
-    {
-        string normalized = Normalize(text);
-        Assert.IsTrue(normalized.Contains("snow"));
-        Assert.IsTrue(normalized.Contains("mountain") || normalized.Contains("peak"));
-        Assert.IsTrue(normalized.Contains("tree") || normalized.Contains("forest"));
-    }
 
     private static string PathFor(string name)
     {

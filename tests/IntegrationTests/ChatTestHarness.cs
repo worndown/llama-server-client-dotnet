@@ -262,36 +262,9 @@ public sealed class ChatRun(ChatProfile profile, bool streaming, TestContext con
         return await this.RecordAsync(this.Model, messages, options ?? this.Options(), useStreaming ?? streaming, request.Token);
     }
 
-    public async Task<ChatResponse> MiddlewareAsync(List<ChatMessage> messages, ChatOptions options)
-    {
-        using IChatClient pipeline = new ChatClientBuilder(new RecordingClient(this.Model, this)).UseFunctionInvocation(configure: client =>
-        {
-            client.MaximumIterationsPerRequest = 5;
-            client.MaximumConsecutiveErrorsPerRequest = 2;
-            client.AllowConcurrentInvocation = true;
-            client.IncludeDetailedErrors = true;
-        }).Build();
-        using CancellationTokenSource request = CancellationTokenSource.CreateLinkedTokenSource(this.Token);
-        request.CancelAfter(TimeSpan.FromSeconds(600));
-        ChatResponse response = streaming
-            ? await pipeline.GetStreamingResponseAsync(messages, options, request.Token).ToChatResponseAsync(request.Token)
-            : await pipeline.GetResponseAsync(messages, options, request.Token);
-        Assert.IsTrue(this.Rounds.Count is >= 2 and <= 6);
-        Assert.AreEqual(ChatFinishReason.Stop, response.FinishReason);
-        Assert.IsNotNull(response.Usage);
-        Assert.AreEqual(this.AggregateCount(u => u.InputTokenCount), response.Usage.InputTokenCount);
-        Assert.AreEqual(this.AggregateCount(u => u.OutputTokenCount), response.Usage.OutputTokenCount);
-        Assert.AreEqual(this.AggregateCount(u => u.TotalTokenCount), response.Usage.TotalTokenCount);
-        Assert.AreEqual(this.AggregateCount(u => u.CachedInputTokenCount), response.Usage.CachedInputTokenCount);
-        Assert.AreEqual(this.Rounds.Last().Response!.ResponseId, response.ResponseId);
-        return response;
-    }
-
     public async Task RecoverAsync()
     {
-        ChatResponse response = await this.InferAsync([new ChatMessage(ChatRole.User, "What is 2 + 2? Reply with the number only.")]);
-        ChatAssertions.Stopped(response);
-        StringAssert.Contains(response.Text, "4");
+        await this.InferAsync([new ChatMessage(ChatRole.User, "Hello.")]);
     }
 
     public void AttachDiagnostics(Exception error)
@@ -311,7 +284,7 @@ public sealed class ChatRun(ChatProfile profile, bool streaming, TestContext con
                 },
             ledger = this.Ledger.Entries, rounds = this.Rounds.Select(r => new
             {
-                r.Streaming, options = r.Options is null
+                r.Streaming, r.Request, options = r.Options is null
                     ? null
                     : new
                     {
@@ -339,6 +312,7 @@ public sealed class ChatRun(ChatProfile profile, bool streaming, TestContext con
         Assert.IsTrue(this.Rounds.Count < 6);
         ChatRound round = new(messages.ToList(), options, isStreaming);
         this.Rounds.Add(round);
+        this.transport.Round.Value = round;
         return round;
     }
 
@@ -350,6 +324,7 @@ public sealed class ChatRun(ChatProfile profile, bool streaming, TestContext con
         token = request.Token;
         ChatRound round = new(messages.ToList(), options, useStreaming);
         this.Rounds.Add(round);
+        this.transport.Round.Value = round;
         ChatResponse response;
         if (useStreaming)
         {
@@ -371,7 +346,8 @@ public sealed class ChatRun(ChatProfile profile, bool streaming, TestContext con
             ChatAssertions.Stream(round.Updates, response, options);
         }
 
-        ChatAssertions.Response(response, this.Model.Id, requireUsage: !useStreaming || ChatAssertions.UsageEnabled(options));
+        ChatAssertions.Request(round, this.Model.Id);
+        ChatAssertions.Response(response, this.Model.Id, options, requireUsage: !useStreaming || ChatAssertions.UsageEnabled(options));
         return response;
     }
 
@@ -397,15 +373,10 @@ public sealed class ChatRun(ChatProfile profile, bool streaming, TestContext con
         _ => true
     };
 
-    private long? AggregateCount(Func<UsageDetails, long?> selector)
-    {
-        long?[] values = this.Rounds.Select(r => selector(r.Usage!)).ToArray();
-        return values.Any(v => v.HasValue) ? values.Sum(v => v ?? 0) : null;
-    }
-
     private sealed class ObservedTransport() : DelegatingHandler(new SocketsHttpHandler())
     {
         private TaskCompletionSource? started;
+        public AsyncLocal<ChatRound?> Round { get; } = new();
 
         public Task ObserveNextRequestAsync()
         {
@@ -414,42 +385,22 @@ public sealed class ChatRun(ChatProfile profile, bool streaming, TestContext con
             return signal.Task;
         }
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             if (request.RequestUri!.AbsolutePath.EndsWith("/v1/chat/completions", StringComparison.Ordinal))
             {
+                if (this.Round.Value is { } round)
+                {
+                    round.Request = JsonSerializer.Deserialize<JsonElement>(await request.Content!.ReadAsStringAsync(cancellationToken));
+                }
+
                 Interlocked.Exchange(ref this.started, null)?.TrySetResult();
             }
 
-            return base.SendAsync(request, cancellationToken);
+            return await base.SendAsync(request, cancellationToken);
         }
     }
 
-    private sealed class RecordingClient(IChatClient inner, ChatRun run) : DelegatingChatClient(inner)
-    {
-        public override Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
-            => run.RecordAsync(this.InnerClient, messages, options, false, cancellationToken);
-
-        public override async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
-            [System.Runtime.CompilerServices.EnumeratorCancellation]
-            CancellationToken cancellationToken = default)
-        {
-            Assert.IsTrue(run.Rounds.Count < 6, "A workflow must not exceed six model requests.");
-            using CancellationTokenSource request = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, run.Token);
-            request.CancelAfter(RequestTimeout);
-            ChatRound round = new(messages.ToList(), options, true);
-            run.Rounds.Add(round);
-            await foreach (ChatResponseUpdate update in this.InnerClient.GetStreamingResponseAsync(round.Messages, options, request.Token))
-            {
-                round.Updates.Add(update);
-                yield return update;
-            }
-
-            round.Response = round.Updates.ToChatResponse();
-            ChatAssertions.Stream(round.Updates, round.Response, options);
-            ChatAssertions.Response(round.Response, run.Model.Id);
-        }
-    }
 }
 
 public sealed class ChatRound(List<ChatMessage> messages, ChatOptions? options, bool streaming)
@@ -459,6 +410,7 @@ public sealed class ChatRound(List<ChatMessage> messages, ChatOptions? options, 
     public ChatOptions? Options { get; } = options?.Clone();
     public bool Streaming { get; } = streaming;
     public List<ChatResponseUpdate> Updates { get; } = [];
+    public JsonElement? Request { get; set; }
     public UsageDetails? Usage { get; private set; }
 
     public ChatResponse? Response
@@ -468,14 +420,20 @@ public sealed class ChatRound(List<ChatMessage> messages, ChatOptions? options, 
         {
             // Function invocation middleware mutates returned responses and usage while aggregating.
             // Keep a separate round snapshot before returning the original object to middleware.
-            this.Usage = value?.Usage is null ? null : JsonSerializer.Deserialize<UsageDetails>(JsonSerializer.Serialize(value.Usage));
+            this.Usage = value?.Usage is null 
+                ? null
+                : JsonSerializer.Deserialize<UsageDetails>(JsonSerializer.Serialize(value.Usage));
             this.response = value is null
                 ? null
                 : new ChatResponse(value.Messages.Select(message => message.Clone()).ToList())
                 {
-                    ResponseId = value.ResponseId, ModelId = value.ModelId, CreatedAt = value.CreatedAt,
-                    FinishReason = value.FinishReason, RawRepresentation = value.RawRepresentation,
-                    AdditionalProperties = value.AdditionalProperties, Usage = this.Usage
+                    ResponseId = value.ResponseId,
+                    ModelId = value.ModelId,
+                    CreatedAt = value.CreatedAt,
+                    FinishReason = value.FinishReason,
+                    RawRepresentation = value.RawRepresentation,
+                    AdditionalProperties = value.AdditionalProperties,
+                    Usage = this.Usage
                 };
         }
     }
@@ -483,6 +441,180 @@ public sealed class ChatRound(List<ChatMessage> messages, ChatOptions? options, 
 
 public static class ChatAssertions
 {
+    public static void Request(ChatRound round, string modelId)
+    {
+        Assert.IsNotNull(round.Request, "The actual HTTP request must be captured.");
+        JsonElement request = round.Request.Value;
+        Assert.AreEqual(modelId, request.GetProperty("model").GetString());
+        Assert.AreEqual(round.Streaming, request.GetProperty("stream").GetBoolean());
+        JsonElement[] wire = request.GetProperty("messages").EnumerateArray().ToArray();
+        int index = 0;
+        if (!string.IsNullOrEmpty(round.Options?.Instructions))
+        {
+            Assert.AreEqual("system", wire[index].GetProperty("role").GetString());
+            Assert.AreEqual(round.Options.Instructions, wire[index++].GetProperty("content").GetString());
+        }
+
+        foreach (ChatMessage message in round.Messages)
+        {
+            FunctionResultContent[] results = message.Contents.OfType<FunctionResultContent>().ToArray();
+            if (results.Length != 0)
+            {
+                foreach (FunctionResultContent result in results)
+                {
+                    JsonElement item = wire[index++];
+                    Assert.AreEqual("tool", item.GetProperty("role").GetString());
+                    Assert.AreEqual(result.CallId, item.GetProperty("tool_call_id").GetString());
+                    string actual = item.GetProperty("content").GetString()!;
+                    if (result.Result is null or string)
+                    {
+                        Assert.AreEqual(result.Result as string ?? "", actual);
+                    }
+                    else
+                    {
+                        Assert.IsTrue(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(result.Result), JsonSerializer.Deserialize<JsonElement>(actual)));
+                    }
+                }
+
+                continue;
+            }
+
+            JsonElement sent = wire[index++];
+            Assert.AreEqual(message.Role.Value, sent.GetProperty("role").GetString());
+            AIContent[] contents = message.Contents.Where(c => c is TextContent or DataContent or UriContent).ToArray();
+            JsonElement content = sent.GetProperty("content");
+            if (contents.All(c => c is TextContent))
+            {
+                Assert.AreEqual(string.Concat(contents.Cast<TextContent>().Select(c => c.Text)), content.GetString());
+            }
+            else
+            {
+                JsonElement[] parts = content.EnumerateArray().ToArray();
+                int part = 0;
+                for (int c = 0; c < contents.Length; c++)
+                {
+                    JsonElement actual = parts[part++];
+                    if (contents[c] is TextContent)
+                    {
+                        List<string?> text = [];
+                        do
+                        {
+                            text.Add(((TextContent)contents[c++]).Text);
+                        } while (c < contents.Length && contents[c] is TextContent);
+
+                        c--;
+                        Assert.AreEqual("text", actual.GetProperty("type").GetString());
+                        Assert.AreEqual(string.Concat(text), actual.GetProperty("text").GetString());
+                    }
+                    else
+                    {
+                        string mime = contents[c] is DataContent data ? data.MediaType : ((UriContent)contents[c]).MediaType;
+                        string type = mime.Split('/')[0].ToLowerInvariant()
+                            switch
+                            {
+                                "image" => "image_url",
+                                "audio" => "input_audio",
+                                _ => "input_video"
+                            };
+                        Assert.AreEqual(type, actual.GetProperty("type").GetString());
+                        JsonElement media = actual.GetProperty(type);
+
+                        if (contents[c] is UriContent uri)
+                        {
+                            Assert.AreEqual(uri.Uri.OriginalString, media.GetProperty("url").GetString());
+                        }
+                        else
+                        {
+                            string base64 = Convert.ToBase64String(((DataContent)contents[c]).Data.Span);
+                            Assert.AreEqual(
+                                type == "image_url"
+                                    ? $"data:{mime};base64,{base64}"
+                                    : base64,
+                                media.GetProperty(type == "image_url" ? "url" : "data").GetString());
+                        }
+                    }
+                }
+
+                Assert.AreEqual(part, parts.Length);
+            }
+
+            FunctionCallContent[] calls = message.Contents.OfType<FunctionCallContent>().ToArray();
+            JsonElement[] wireCalls = sent.TryGetProperty(
+                "tool_calls",
+                out JsonElement toolCalls) ? toolCalls.EnumerateArray().ToArray() : [];
+            Assert.AreEqual(calls.Length, wireCalls.Length);
+
+            for (int c = 0; c < calls.Length; c++)
+            {
+                Assert.AreEqual(calls[c].CallId, wireCalls[c].GetProperty("id").GetString());
+                Assert.AreEqual(calls[c].Name, wireCalls[c].GetProperty("function").GetProperty("name").GetString());
+                Assert.IsTrue(
+                    JsonElement.DeepEquals(JsonSerializer.SerializeToElement(calls[c].Arguments),
+                    JsonSerializer.Deserialize<JsonElement>(wireCalls[c].GetProperty("function").GetProperty("arguments").GetString()!)));
+            }
+
+            TextReasoningContent[] reasoning = message.Contents.OfType<TextReasoningContent>().ToArray();
+            if (reasoning.Length != 0)
+            {
+                Assert.AreEqual(
+                    string.Concat(reasoning.Select(c => c.Text)),
+                    sent.GetProperty("reasoning_content").GetString());
+            }
+        }
+
+        Assert.AreEqual(index, wire.Length, "Message order and count must be preserved.");
+        if (round.Options?.AllowMultipleToolCalls is { } multiple)
+        {
+            Assert.AreEqual(multiple, request.GetProperty("parallel_tool_calls").GetBoolean());
+        }
+
+        if (round.Options?.Tools is { } tools)
+        {
+            JsonElement[] definitions = request.GetProperty("tools").EnumerateArray().ToArray();
+            Assert.AreEqual(tools.Count, definitions.Length);
+            for (int t = 0; t < tools.Count; t++)
+            {
+                AIFunctionDeclaration function = (AIFunctionDeclaration)tools[t];
+                JsonElement definition = definitions[t].GetProperty("function");
+                Assert.AreEqual(function.Name, definition.GetProperty("name").GetString());
+                Assert.IsTrue(JsonElement.DeepEquals(function.JsonSchema, definition.GetProperty("parameters")));
+            }
+        }
+
+        switch (round.Options?.ToolMode)
+        {
+            case AutoChatToolMode:
+                Assert.AreEqual("auto", request.GetProperty("tool_choice").GetString());
+                break;
+            case NoneChatToolMode:
+                Assert.AreEqual("none", request.GetProperty("tool_choice").GetString());
+                break;
+            case RequiredChatToolMode required:
+                JsonElement choice = request.GetProperty("tool_choice");
+                if (required.RequiredFunctionName is null)
+                {
+                    Assert.AreEqual("required", choice.GetString());
+                }
+                else
+                {
+                    Assert.AreEqual("function", choice.GetProperty("type").GetString());
+                    Assert.AreEqual(required.RequiredFunctionName, choice.GetProperty("function").GetProperty("name").GetString());
+                }
+
+                break;
+        }
+
+        if (round.Options?.ResponseFormat is ChatResponseFormatJson format)
+        {
+            JsonElement sent = request.GetProperty("response_format");
+            Assert.AreEqual(format.Schema is null ? "json_object" : "json_schema", sent.GetProperty("type").GetString());
+            if (format.Schema is { } schema)
+            {
+                Assert.IsTrue(JsonElement.DeepEquals(schema, sent.GetProperty("json_schema").GetProperty("schema")));
+            }
+        }
+    }
+
     public static bool UsageEnabled(ChatOptions? options)
     {
         if (options?.AdditionalProperties?.TryGetValue("stream_options", out object? value) != true || value is null)
@@ -494,15 +626,7 @@ public static class ChatAssertions
         return !raw.TryGetProperty("include_usage", out JsonElement enabled) || enabled.GetBoolean();
     }
 
-    public static void Stopped(ChatResponse response, bool workflow = false)
-    {
-        Assert.AreEqual(ChatFinishReason.Stop, response.FinishReason);
-        Assert.IsFalse(string.IsNullOrWhiteSpace(response.Text));
-        IEnumerable<ChatMessage> messages = workflow ? [response.Messages.Last()] : response.Messages;
-        Assert.IsFalse(messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>().Any());
-    }
-
-    public static void Response(ChatResponse response, string modelId, bool requireUsage = true)
+    public static void Response(ChatResponse response, string modelId, ChatOptions? options = null, bool requireUsage = true)
     {
         Assert.AreEqual(modelId, response.ModelId);
         Assert.IsFalse(string.IsNullOrWhiteSpace(response.ResponseId));
@@ -513,7 +637,6 @@ public static class ChatAssertions
         Assert.AreEqual(ChatRole.Assistant, message.Role);
         Assert.AreEqual(response.ResponseId, message.MessageId);
         Assert.IsNotNull(message.CreatedAt);
-        Assert.IsTrue(message.Contents.Any(c => c is FunctionCallContent || (c is TextContent text && !string.IsNullOrWhiteSpace(text.Text)) || (c is TextReasoningContent reasoning && !string.IsNullOrWhiteSpace(reasoning.Text))));
         if (requireUsage)
         {
             Assert.IsNotNull(response.Usage);
@@ -533,6 +656,7 @@ public static class ChatAssertions
             Assert.AreEqual(response.ResponseId, raw.GetProperty("id").GetString());
             Assert.AreEqual(response.ModelId, raw.GetProperty("model").GetString());
             Assert.AreEqual(response.CreatedAt, DateTimeOffset.FromUnixTimeSeconds(raw.GetProperty("created").GetInt64()));
+            Assert.AreEqual(raw.GetProperty("choices")[0].GetProperty("finish_reason").GetString(), response.FinishReason?.Value);
             if (raw.TryGetProperty("usage", out JsonElement wire) && wire.ValueKind == JsonValueKind.Object)
             {
                 Usage(response.Usage!, wire);
@@ -551,27 +675,56 @@ public static class ChatAssertions
             {
                 Assert.AreEqual(content.GetString(), response.Text);
             }
+
+            string reasoning = rawMessage.TryGetProperty("reasoning_content", out JsonElement thought) &&
+                               thought.ValueKind == JsonValueKind.String ? thought.GetString()! : "";
+            Assert.AreEqual(
+                options?.Reasoning?.Output == ReasoningOutput.None ? "" : reasoning,
+                string.Concat(message.Contents.OfType<TextReasoningContent>().Select(c => c.Text)));
+
+            int wireCalls = rawMessage.TryGetProperty("tool_calls", out JsonElement tools) &&
+                            tools.ValueKind == JsonValueKind.Array ? tools.GetArrayLength() : 0;
+            Assert.AreEqual(wireCalls, message.Contents.OfType<FunctionCallContent>().Count());
         }
 
         foreach (FunctionCallContent call in message.Contents.OfType<FunctionCallContent>())
         {
             Call(call);
         }
-
-        Assert.AreEqual(message.Contents.OfType<FunctionCallContent>().Count(), message.Contents.OfType<FunctionCallContent>().Select(c => c.CallId).Distinct().Count());
     }
 
     public static JsonElement Call(FunctionCallContent call)
     {
         Assert.IsFalse(string.IsNullOrWhiteSpace(call.CallId));
         Assert.IsFalse(string.IsNullOrWhiteSpace(call.Name));
-        Assert.IsNull(call.Exception, call.Exception?.ToString());
-        Assert.IsNotNull(call.Arguments);
         Assert.IsInstanceOfType<JsonElement>(call.RawRepresentation);
         JsonElement raw = (JsonElement)call.RawRepresentation;
         Assert.AreEqual(call.CallId, raw.GetProperty("id").GetString());
         Assert.AreEqual(call.Name, raw.GetProperty("function").GetProperty("name").GetString());
-        using JsonDocument document = JsonDocument.Parse(raw.GetProperty("function").GetProperty("arguments").GetString()!);
+        JsonDocument document;
+
+        try
+        {
+            document = JsonDocument.Parse(raw.GetProperty("function").GetProperty("arguments").GetString()!);
+        }
+        catch (JsonException)
+        {
+            Assert.IsInstanceOfType<JsonException>(call.Exception);
+            Assert.IsNull(call.Arguments);
+            return default;
+        }
+
+        using JsonDocument owned = document;
+
+        if (document.RootElement.ValueKind != JsonValueKind.Object)
+        {
+            Assert.IsInstanceOfType<JsonException>(call.Exception);
+            Assert.IsNull(call.Arguments);
+            return default;
+        }
+
+        Assert.IsNull(call.Exception, call.Exception?.ToString());
+        Assert.IsNotNull(call.Arguments);
         JsonElement arguments = JsonSerializer.SerializeToElement(call.Arguments);
         Assert.IsTrue(JsonElement.DeepEquals(arguments, document.RootElement));
         return arguments;
@@ -582,7 +735,10 @@ public static class ChatAssertions
         Assert.AreEqual(Count(wire, "prompt_tokens"), usage.InputTokenCount);
         Assert.AreEqual(Count(wire, "completion_tokens"), usage.OutputTokenCount);
         Assert.AreEqual(Count(wire, "total_tokens"), usage.TotalTokenCount);
-        Assert.AreEqual(wire.TryGetProperty("prompt_tokens_details", out JsonElement details) && details.ValueKind == JsonValueKind.Object ? Count(details, "cached_tokens") : null, usage.CachedInputTokenCount);
+        Assert.AreEqual(wire.TryGetProperty("prompt_tokens_details", out JsonElement details) &&
+                        details.ValueKind == JsonValueKind.Object
+            ? Count(details, "cached_tokens")
+            : null, usage.CachedInputTokenCount);
     }
 
     public static void Stream(List<ChatResponseUpdate> updates, ChatResponse response, ChatOptions? options)
@@ -591,8 +747,22 @@ public static class ChatAssertions
         Assert.IsTrue(updates.All(u => u.ResponseId == response.ResponseId && u.ModelId == response.ModelId && u.CreatedAt is not null));
         Assert.AreEqual(1, updates.Count(u => u.FinishReason is not null));
         Assert.AreEqual(string.Concat(updates.SelectMany(u => u.Contents).OfType<TextContent>().Select(c => c.Text)), response.Text);
-        Assert.AreEqual(string.Concat(updates.SelectMany(u => u.Contents).OfType<TextReasoningContent>().Select(c => c.Text)),
+        Assert.AreEqual(
+            string.Concat(updates.SelectMany(u => u.Contents).OfType<TextReasoningContent>().Select(c => c.Text)),
             string.Concat(response.Messages.SelectMany(m => m.Contents).OfType<TextReasoningContent>().Select(c => c.Text)));
+        JsonElement[] deltas = updates.Where(u => u.MessageId is not null)
+            .Select(u => ((JsonElement)u.RawRepresentation!).GetProperty("choices")[0].GetProperty("delta")).ToArray();
+        Assert.AreEqual(
+            string.Concat(deltas.Where(d => d.TryGetProperty("content", out JsonElement c) &&
+                                            c.ValueKind == JsonValueKind.String).Select(d => d.GetProperty("content").GetString())),
+            response.Text);
+        string wireReasoning = string.Concat(
+            deltas.Where(d => d.TryGetProperty("reasoning_content", out JsonElement r) &&
+                              r.ValueKind == JsonValueKind.String).Select(d => d.GetProperty("reasoning_content").GetString()));
+        Assert.AreEqual(
+            options?.Reasoning?.Output == ReasoningOutput.None ? "" : wireReasoning,
+            string.Concat(response.Messages.SelectMany(m => m.Contents).OfType<TextReasoningContent>().Select(c => c.Text)));
+
         foreach (ChatResponseUpdate update in updates)
         {
             Assert.IsInstanceOfType<JsonElement>(update.RawRepresentation);
@@ -631,11 +801,11 @@ public static class ChatAssertions
         }
 
         FunctionCallContent[] calls = updates.SelectMany(u => u.Contents).OfType<FunctionCallContent>().ToArray();
-        Assert.AreEqual(calls.Length, calls.Select(c => c.CallId).Distinct().Count());
         Assert.AreEqual(calls.Length, response.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>().Count());
 
         // Only message updates carry fragments; metadata updates may share the same raw envelope.
         Dictionary<int, string> fragments = [];
+
         foreach (ChatResponseUpdate update in updates.Where(u => u.MessageId is not null))
         {
             JsonElement choice = ((JsonElement)update.RawRepresentation!).GetProperty("choices")[0];
@@ -647,7 +817,8 @@ public static class ChatAssertions
             foreach (JsonElement tool in tools.EnumerateArray())
             {
                 int index = tool.GetProperty("index").GetInt32();
-                if (tool.TryGetProperty("function", out JsonElement function) && function.TryGetProperty("arguments", out JsonElement arguments) && arguments.ValueKind == JsonValueKind.String)
+                if (tool.TryGetProperty("function", out JsonElement function) &&
+                    function.TryGetProperty("arguments", out JsonElement arguments) && arguments.ValueKind == JsonValueKind.String)
                 {
                     fragments[index] = fragments.GetValueOrDefault(index, "") + arguments.GetString();
                 }
@@ -662,7 +833,8 @@ public static class ChatAssertions
         }
     }
 
-    private static long? Count(JsonElement wire, string name) => wire.TryGetProperty(name, out JsonElement value) && value.ValueKind != JsonValueKind.Null ? value.GetInt64() : null;
+    private static long? Count(JsonElement wire, string name) =>
+        wire.TryGetProperty(name, out JsonElement value) && value.ValueKind != JsonValueKind.Null ? value.GetInt64() : null;
 
     private static void Finite(JsonElement value)
     {

@@ -127,9 +127,8 @@ public sealed partial class ChatCompletionExtendedTests
 
             round.Response = round.Updates.ToChatResponse();
             ChatAssertions.Stream(round.Updates, round.Response, options);
-            ChatAssertions.Response(round.Response, run.Model.Id);
-            ChatAssertions.Stopped(round.Response);
-            StringAssert.Contains(round.Response.Text, "4");
+            ChatAssertions.Request(round, run.Model.Id);
+            ChatAssertions.Response(round.Response, run.Model.Id, options);
             return round.Response;
         }
 
@@ -156,10 +155,7 @@ public sealed partial class ChatCompletionExtendedTests
         Task<ChatResponse> first = run.InferAsync([new(ChatRole.User, "Return only CONCURRENT-CEDAR-14.")]);
         Task<ChatResponse> second = run.InferAsync([new(ChatRole.User, "Return only CONCURRENT-BIRCH-27.")]);
         ChatResponse[] responses = await Task.WhenAll(first, second);
-        ChatAssertions.Stopped(responses[0]);
-        ChatAssertions.Stopped(responses[1]);
-        Assert.AreEqual("CONCURRENT-CEDAR-14", responses[0].Text.Trim());
-        Assert.AreEqual("CONCURRENT-BIRCH-27", responses[1].Text.Trim());
+        Assert.AreNotSame(responses[0].Messages[0], responses[1].Messages[0]);
         await run.RecoverAsync();
     });
 

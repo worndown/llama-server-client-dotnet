@@ -363,13 +363,13 @@ Event processing retries transient failures and reconciles model states and regi
 
 Build the library with `dotnet build src/LLamaServerClient/LLamaServerClient.csproj`. Builds produce XML API documentation alongside the assembly.
 
-Run the full unit suite and chat integration smoke tests with:
+Run SDK acceptance checks with:
 
 ```powershell
 dotnet build src/LLamaServerClient/LLamaServerClient.csproj
 dotnet test tests/UnitTests/UnitTests.csproj
 dotnet build tests/IntegrationTests/IntegrationTests.csproj
-dotnet test tests/IntegrationTests/IntegrationTests.csproj --no-restore --filter "TestCategory=ChatSmoke"
+dotnet test tests/IntegrationTests/IntegrationTests.csproj --no-restore --filter "TestCategory=ChatHarness"
 ```
 
 Chat integration tests provide a representative `ChatSmoke` tier and an opt-in `ChatSmokeExtended` matrix, with streaming and nonstreaming scenarios for each configured model profile:
@@ -383,9 +383,9 @@ Set `LLAMA_SERVER_ENDPOINT` and optionally `LLAMA_SERVER_API_KEY`. `LLAMA_SERVER
 
 Chat tests leave the output token limit to the server and retain request/workflow timeouts. When the model advertises reasoning-effort support, tests select its lowest recognized supported level; reasoning-specific scenarios exclude `none` to exercise reasoning. Explicit native profile options override these defaults. Failure diagnostics include the advertised and selected reasoning efforts.
 
-SDK conformance is verified by deterministic unit and offline harness tests. Repeated same-function calls, reversed results, call-ID association and exact final-response preservation are tested with controlled HTTP/SSE responses in both inference modes. Live chat tiers are optional end-to-end smoke checks; generated-answer accuracy is separate from SDK acceptance.
+SDK conformance is verified by deterministic unit and offline harness tests. Repeated same-function calls, distinct parallel functions, reversed results, call-ID association, middleware invocation and exact final-response preservation are tested with controlled HTTP/SSE responses in both inference modes. Live chat tiers compare SDK inputs and outputs with actual wire requests and responses; they do not assert model answer accuracy, phrasing, recognition or tool-use decisions.
 
-The tiers cover real conversations, deterministic local tool/agent workflows, structured output, reasoning, supplied image/audio/video fixtures, extracted document text, cancellation, disposal and recovery. `LLAMA_SERVER_CHAT_IMAGE` and `LLAMA_SERVER_CHAT_AUDIO` override smoke fixture paths; audio retains the existing `LLAMA_SERVER_TEST_AUDIO` alias. `SnowyMountainVideo` always uses the supplied `Fixtures/video.mp4`, ignoring video path overrides. Tests may load installed models and leave residency under server control. See [chat integration coverage](docs/chat-integration-tests.md) for profile examples, fixtures, URI configuration, commands, acceptance and diagnostic/usage limitations.
+The live tiers cover conversations, test-owned tool histories, structured-output request options, reasoning preservation, supplied image/audio/video inputs, extracted document text, cancellation, disposal and recovery. `LLAMA_SERVER_CHAT_IMAGE` and `LLAMA_SERVER_CHAT_AUDIO` override smoke fixture paths; audio retains the existing `LLAMA_SERVER_TEST_AUDIO` alias. `VideoInput` always uses the supplied `Fixtures/video.mp4`, ignoring video path overrides. Tests may load installed models and leave residency under server control. See [chat integration coverage](docs/chat-integration-tests.md) for profile examples, fixtures, URI configuration, commands, acceptance and diagnostic/usage limitations.
 
 Embedding integration smoke tests also use a running server and explicitly configured, already installed models; they do not download or register models. Set `LLAMA_SERVER_ENDPOINT` and the optional `LLAMA_SERVER_API_KEY`, then configure the cases to run:
 
