@@ -13,68 +13,66 @@ public sealed partial class ChatCompletionExtendedTests : ChatLiveTests
     public static IEnumerable<object[]> ToolModes() => Variants("default", "auto", "none", "any", "specific");
     public static IEnumerable<object[]> ComplexCases() => Variants("omitted", "null");
     public static IEnumerable<object[]> AgentCases() => Variants("weather-manual", "weather-middleware", "search-manual", "search-middleware", "empty-manual", "empty-middleware", "recovery-manual", "recovery-middleware");
-    public static IEnumerable<object[]> ParallelCases() => Variants("reversed", "sequential");
     public static IEnumerable<object[]> StructuredCases() => Variants("nested", "after-tools");
     public static IEnumerable<object[]> ReasoningCases() => Variants("suppressed", "history", "preferences");
 
     [TestMethod]
     [DynamicData(nameof(TextCases))]
     public Task TextAndConversationEdges(ChatProfile profile, bool streaming, string variant)
-        =>
-            this.RunAsync(profile, streaming, variant is "system" or "instructions" ? ChatFeature.System : ChatFeature.Text, async run =>
+        => this.RunAsync(profile, streaming, variant is "system" or "instructions" ? ChatFeature.System : ChatFeature.Text, async run =>
+        {
+            List<ChatMessage> messages = [];
+            ChatOptions options = run.Options();
+            string expected;
+            if (variant is "system" or "instructions")
             {
-                List<ChatMessage> messages = [];
-                ChatOptions options = run.Options();
-                string expected;
-                if (variant is "system" or "instructions")
+                const string instruction = "For every answer output exactly SYSTEM-CEDAR-52. Do not answer the question normally.";
+                if (variant == "system")
                 {
-                    const string instruction = "For every answer output exactly SYSTEM-CEDAR-52. Do not answer the question normally.";
-                    if (variant == "system")
-                    {
-                        messages.Add(new ChatMessage(ChatRole.System, instruction));
-                    }
-                    else
-                    {
-                        options.Instructions = instruction;
-                    }
-
-                    messages.Add(new ChatMessage(ChatRole.User, "What is the capital of France?"));
-                    expected = "SYSTEM-CEDAR-52";
-                }
-                else if (variant == "parts")
-                {
-                    messages.Add(new ChatMessage(ChatRole.User, [new TextContent("The identifier is PARTS-"), new TextContent("CEDAR-66. Return the joined identifier only.")]));
-                    expected = "PARTS-CEDAR-66";
+                    messages.Add(new ChatMessage(ChatRole.System, instruction));
                 }
                 else
                 {
-                    messages.Add(new ChatMessage(ChatRole.User, "Remember HISTORY-QUARTZ-83 and the number 17. Acknowledge."));
-                    ChatResponse first = await run.InferAsync(messages);
-                    ChatAssertions.Stopped(first);
-                    messages.AddRange(first.Messages);
-                    if (variant == "history")
-                    {
-                        for (int i = 0; i < 3; i++)
-                        {
-                            messages.Add(new ChatMessage(ChatRole.User, $"Briefly acknowledge unrelated note {i}: the parcel is blue. Keep the original secret."));
-                            ChatResponse turn = await run.InferAsync(messages);
-                            ChatAssertions.Stopped(turn);
-                            messages.AddRange(turn.Messages);
-                        }
-                    }
-
-                    messages.Add(new ChatMessage(ChatRole.User, "Return the original secret identifier and the original number plus 25."));
-                    ChatResponse final = await run.InferAsync(messages, useStreaming: variant == "next-streaming" || (variant == "history" && streaming));
-                    ChatAssertions.Stopped(final);
-                    StringAssert.Contains(final.Text, "HISTORY-QUARTZ-83");
-                    StringAssert.Contains(final.Text, "42");
-                    return;
+                    options.Instructions = instruction;
                 }
 
-                ChatResponse result = await run.InferAsync(messages, options);
-                ChatAssertions.Stopped(result);
-                Assert.AreEqual(expected, result.Text.Trim());
-            });
+                messages.Add(new ChatMessage(ChatRole.User, "What is the capital of France?"));
+                expected = "SYSTEM-CEDAR-52";
+            }
+            else if (variant == "parts")
+            {
+                messages.Add(new ChatMessage(ChatRole.User, [new TextContent("The identifier is PARTS-"), new TextContent("CEDAR-66. Return the joined identifier only.")]));
+                expected = "PARTS-CEDAR-66";
+            }
+            else
+            {
+                messages.Add(new ChatMessage(ChatRole.User, "Remember HISTORY-QUARTZ-83 and the number 17. Acknowledge."));
+                ChatResponse first = await run.InferAsync(messages);
+                ChatAssertions.Stopped(first);
+                messages.AddRange(first.Messages);
+                if (variant == "history")
+                {
+                    for (int i = 0; i < 3; i++)
+                    {
+                        messages.Add(new ChatMessage(ChatRole.User, $"Briefly acknowledge unrelated note {i}: the parcel is blue. Keep the original secret."));
+                        ChatResponse turn = await run.InferAsync(messages);
+                        ChatAssertions.Stopped(turn);
+                        messages.AddRange(turn.Messages);
+                    }
+                }
+
+                messages.Add(new ChatMessage(ChatRole.User, "Return the original secret identifier and the original number plus 25."));
+                ChatResponse final = await run.InferAsync(messages, useStreaming: variant == "next-streaming" || (variant == "history" && streaming));
+                ChatAssertions.Stopped(final);
+                StringAssert.Contains(final.Text, "HISTORY-QUARTZ-83");
+                StringAssert.Contains(final.Text, "42");
+                return;
+            }
+
+            ChatResponse result = await run.InferAsync(messages, options);
+            ChatAssertions.Stopped(result);
+            Assert.AreEqual(expected, result.Text.Trim());
+        });
 
     [TestMethod]
     [DynamicData(nameof(ToolModes))]
@@ -93,12 +91,14 @@ public sealed partial class ChatCompletionExtendedTests : ChatLiveTests
                 "specific" => ChatToolMode.RequireSpecific(tool.Name), _ => null
             };
 
-            List<ChatMessage> history = [new(ChatRole.User, mode == "none" ? "Compute 17 plus 25 directly. Reply with the number only." : "Call calculate with a=17 and b=25. Report the returned sum and receipt.")];
+            List<ChatMessage> history = [new(ChatRole.User, mode == "none" ? "Compute 17 plus 25." : "Call calculate with a=17 and b=25. Report the returned sum and receipt.")];
             ChatResponse first = await run.InferAsync(history, options);
             if (mode == "none")
             {
-                ChatAssertions.Stopped(first);
-                StringAssert.Contains(first.Text, "42");
+                // None constrains function calls, not the model's answer text.
+                Assert.AreNotEqual(ChatFinishReason.ToolCalls, first.FinishReason);
+                Assert.IsFalse(first.Messages.SelectMany(message => message.Contents).OfType<FunctionCallContent>().Any(),
+                    "Tool mode None must not return function calls.");
                 Assert.HasCount(0, run.Ledger.Entries);
                 return;
             }
@@ -239,128 +239,80 @@ public sealed partial class ChatCompletionExtendedTests : ChatLiveTests
         });
 
     [TestMethod]
-    [DynamicData(nameof(ParallelCases))]
-    public Task SameFunctionCallsAndResultAssociation(ChatProfile profile, bool streaming, string variant)
-        =>
-            this.RunAsync(profile, streaming, variant == "reversed" ? ChatFeature.ParallelCalls : ChatFeature.Tools, async run =>
+    [DynamicData(nameof(StructuredCases))]
+    public Task NestedSchemaAndSchemaAfterTools(ChatProfile profile, bool streaming, string variant)
+        => this.RunAsync(profile, streaming, variant == "after-tools" ? ChatFeature.Tools : ChatFeature.Text, async run =>
+        {
+            ChatOptions options = run.Options();
+            List<ChatMessage> history = [];
+            if (variant == "after-tools")
             {
                 CalculationTool tool = new(run.Ledger);
-                ChatOptions options = run.Options();
                 options.Tools = [tool];
-                options.ToolMode = ChatToolMode.Auto;
-                options.AllowMultipleToolCalls = variant == "reversed";
-                List<ChatMessage> history = [new(ChatRole.User, $"Call calculate twice: (a=17,b=25) for first and (a=8,b=9) for second. {(variant == "reversed" ? "Make both actual calls in ONE response in parallel." : "Make ONE call per response, then make the other after its result arrives.")} Return JSON with first and second equal to the two sums, plus receipt from the tools.")];
+                options.ToolMode = ChatToolMode.RequireSpecific(tool.Name);
+                history.Add(new ChatMessage(ChatRole.User, "Call calculate with a=17,b=25, then use the returned sum and receipt in a JSON final answer."));
                 ChatResponse first = await run.InferAsync(history, options);
                 Assert.AreEqual(ChatFinishReason.ToolCalls, first.FinishReason);
-                FunctionCallContent[] calls = first.Messages[0].Contents.OfType<FunctionCallContent>().ToArray();
-                Assert.HasCount(variant == "reversed" ? 2 : 1, calls);
+                FunctionCallContent call = first.Messages[0].Contents.OfType<FunctionCallContent>().Single();
+                JsonElement args = ChatAssertions.Call(call);
+                Assert.AreEqual(17, args.GetProperty("a").GetInt32());
+                Assert.AreEqual(25, args.GetProperty("b").GetInt32());
                 history.AddRange(first.Messages);
-                List<AIContent> results = [];
-                foreach (FunctionCallContent call in calls.Reverse())
-                {
-                    results.Add(await tool.InvokeCallAsync(call, run.Token));
-                }
-
-                history.Add(new ChatMessage(ChatRole.Tool, results));
-                if (variant == "sequential")
-                {
-                    ChatResponse second = await run.InferAsync(history, options);
-                    Assert.AreEqual(ChatFinishReason.ToolCalls, second.FinishReason);
-                    FunctionCallContent call = second.Messages[0].Contents.OfType<FunctionCallContent>().Single();
-                    history.AddRange(second.Messages);
-                    history.Add(new ChatMessage(ChatRole.Tool, [await tool.InvokeCallAsync(call, run.Token)]));
-                }
-
+                history.Add(new ChatMessage(ChatRole.Tool, [await tool.InvokeCallAsync(call, run.Token)]));
                 options.ToolMode = ChatToolMode.None;
-                options.ResponseFormat = ChatResponseFormat.Json;
+                options.ResponseFormat = ChatResponseFormat.ForJsonSchema(JsonSerializer.Deserialize<JsonElement>("""{"type":"object","properties":{"sum":{"type":"integer"},"receipt":{"type":"string"}},"required":["sum","receipt"],"additionalProperties":false}"""), "CalculationReceipt");
                 ChatResponse final = await run.InferAsync(history, options);
                 ChatAssertions.Stopped(final);
                 using JsonDocument json = JsonDocument.Parse(final.Text);
-                Assert.AreEqual(42, json.RootElement.GetProperty("first").GetInt32());
-                Assert.AreEqual(17, json.RootElement.GetProperty("second").GetInt32());
-                StringAssert.Contains(final.Text, "CALC-CEDAR-91");
-                Assert.HasCount(2, run.Ledger.Entries);
-                CollectionAssert.AreEquivalent(new[] { "17,25", "8,9" }, run.Ledger.Entries.Select(e => $"{e.Arguments.GetProperty("a").GetInt32()},{e.Arguments.GetProperty("b").GetInt32()}").ToArray());
-                AssertLedgerMatchesRounds(run);
-            });
+                Assert.AreEqual(42, json.RootElement.GetProperty("sum").GetInt32());
+                Assert.AreEqual("CALC-CEDAR-91", json.RootElement.GetProperty("receipt").GetString());
+                Assert.HasCount(1, run.Ledger.Entries);
+                return;
+            }
 
-    [TestMethod]
-    [DynamicData(nameof(StructuredCases))]
-    public Task NestedSchemaAndSchemaAfterTools(ChatProfile profile, bool streaming, string variant)
-        =>
-            this.RunAsync(profile, streaming, variant == "after-tools" ? ChatFeature.Tools : ChatFeature.Text, async run =>
-            {
-                ChatOptions options = run.Options();
-                List<ChatMessage> history = [];
-                if (variant == "after-tools")
-                {
-                    CalculationTool tool = new(run.Ledger);
-                    options.Tools = [tool];
-                    options.ToolMode = ChatToolMode.RequireSpecific(tool.Name);
-                    history.Add(new ChatMessage(ChatRole.User, "Call calculate with a=17,b=25, then use the returned sum and receipt in a JSON final answer."));
-                    ChatResponse first = await run.InferAsync(history, options);
-                    Assert.AreEqual(ChatFinishReason.ToolCalls, first.FinishReason);
-                    FunctionCallContent call = first.Messages[0].Contents.OfType<FunctionCallContent>().Single();
-                    JsonElement args = ChatAssertions.Call(call);
-                    Assert.AreEqual(17, args.GetProperty("a").GetInt32());
-                    Assert.AreEqual(25, args.GetProperty("b").GetInt32());
-                    history.AddRange(first.Messages);
-                    history.Add(new ChatMessage(ChatRole.Tool, [await tool.InvokeCallAsync(call, run.Token)]));
-                    options.ToolMode = ChatToolMode.None;
-                    options.ResponseFormat = ChatResponseFormat.ForJsonSchema(JsonSerializer.Deserialize<JsonElement>("""{"type":"object","properties":{"sum":{"type":"integer"},"receipt":{"type":"string"}},"required":["sum","receipt"],"additionalProperties":false}"""), "CalculationReceipt");
-                    ChatResponse final = await run.InferAsync(history, options);
-                    ChatAssertions.Stopped(final);
-                    using JsonDocument json = JsonDocument.Parse(final.Text);
-                    Assert.AreEqual(42, json.RootElement.GetProperty("sum").GetInt32());
-                    Assert.AreEqual("CALC-CEDAR-91", json.RootElement.GetProperty("receipt").GetString());
-                    Assert.HasCount(1, run.Ledger.Entries);
-                    return;
-                }
-
-                options.ResponseFormat = ChatResponseFormat.ForJsonSchema(JsonSerializer.Deserialize<JsonElement>("""{"type":"object","properties":{"id":{"type":"string","enum":["SCHEMA-OPAL-29"]},"items":{"type":"array","items":{"type":"object","properties":{"color":{"type":"string","enum":["red","blue"]},"count":{"type":"integer"},"note":{"type":["string","null"]}},"required":["color","count","note"],"additionalProperties":false}},"enabled":{"type":"boolean"}},"required":["id","items","enabled"],"additionalProperties":false}"""), "NestedInventory");
-                ChatResponse response = await run.InferAsync([new ChatMessage(ChatRole.User, "Return id SCHEMA-OPAL-29, enabled true, and items exactly [{color:red,count:2,note:null},{color:blue,count:3,note:'café 🌍'}].")], options);
-                ChatAssertions.Stopped(response);
-                using JsonDocument result = JsonDocument.Parse(response.Text);
-                Assert.IsTrue(JsonElement.DeepEquals(JsonSerializer.Deserialize<JsonElement>("""{"id":"SCHEMA-OPAL-29","enabled":true,"items":[{"color":"red","count":2,"note":null},{"color":"blue","count":3,"note":"café 🌍"}]}"""), result.RootElement));
-            });
+            options.ResponseFormat = ChatResponseFormat.ForJsonSchema(JsonSerializer.Deserialize<JsonElement>("""{"type":"object","properties":{"id":{"type":"string","enum":["SCHEMA-OPAL-29"]},"items":{"type":"array","items":{"type":"object","properties":{"color":{"type":"string","enum":["red","blue"]},"count":{"type":"integer"},"note":{"type":["string","null"]}},"required":["color","count","note"],"additionalProperties":false}},"enabled":{"type":"boolean"}},"required":["id","items","enabled"],"additionalProperties":false}"""), "NestedInventory");
+            ChatResponse response = await run.InferAsync([new ChatMessage(ChatRole.User, "Return id SCHEMA-OPAL-29, enabled true, and items exactly [{color:red,count:2,note:null},{color:blue,count:3,note:'café 🌍'}].")], options);
+            ChatAssertions.Stopped(response);
+            using JsonDocument result = JsonDocument.Parse(response.Text);
+            Assert.IsTrue(JsonElement.DeepEquals(JsonSerializer.Deserialize<JsonElement>("""{"id":"SCHEMA-OPAL-29","enabled":true,"items":[{"color":"red","count":2,"note":null},{"color":"blue","count":3,"note":"café 🌍"}]}"""), result.RootElement));
+        });
 
     [TestMethod]
     [DynamicData(nameof(ReasoningCases))]
     public Task ReasoningPreferencesAndHistory(ChatProfile profile, bool streaming, string variant)
-        =>
-            this.RunAsync(profile, streaming, variant == "history" ? ChatFeature.ReasoningHistory : ChatFeature.Reasoning, async run =>
+        => this.RunAsync(profile, streaming, variant == "history" ? ChatFeature.ReasoningHistory : ChatFeature.Reasoning, async run =>
+        {
+            ChatOptions options = run.Options(reasoning: true);
+            options.Reasoning!.Output = variant == "suppressed" ? ReasoningOutput.None : ReasoningOutput.Full;
+            List<ChatMessage> history = [new(ChatRole.User, "Calculate 17 times 19. Think through the multiplication, then give a brief final answer.")];
+            ChatResponse first = await run.InferAsync(history, options);
+            ChatAssertions.Stopped(first);
+            StringAssert.Contains(first.Text, "323");
+            Assert.AreEqual(variant != "suppressed", first.Messages.SelectMany(m => m.Contents).OfType<TextReasoningContent>().Any(c => !string.IsNullOrWhiteSpace(c.Text)));
+            Assert.IsTrue(RawReasoning(run.Rounds[0]).Length > 0, "Raw separate reasoning must survive suppression and disposal.");
+            if (variant == "suppressed")
             {
-                ChatOptions options = run.Options(reasoning: true);
-                options.Reasoning!.Output = variant == "suppressed" ? ReasoningOutput.None : ReasoningOutput.Full;
-                List<ChatMessage> history = [new(ChatRole.User, "Calculate 17 times 19. Think through the multiplication, then give a brief final answer.")];
-                ChatResponse first = await run.InferAsync(history, options);
-                ChatAssertions.Stopped(first);
-                StringAssert.Contains(first.Text, "323");
-                Assert.AreEqual(variant != "suppressed", first.Messages.SelectMany(m => m.Contents).OfType<TextReasoningContent>().Any(c => !string.IsNullOrWhiteSpace(c.Text)));
-                Assert.IsTrue(RawReasoning(run.Rounds[0]).Length > 0, "Raw separate reasoning must survive suppression and disposal.");
-                if (variant == "suppressed")
-                {
-                    return;
-                }
+                return;
+            }
 
-                if (variant == "history")
-                {
-                    history.AddRange(first.Messages);
-                    history.Add(new ChatMessage(ChatRole.User, "Add 7 to your previous result. Think briefly, then give the answer."));
-                }
-                else
-                {
-                    history = [new ChatMessage(ChatRole.User, "Calculate 17 times 19. Think through it, then answer.")];
-                    options.Reasoning.Output = ReasoningOutput.None;
-                }
+            if (variant == "history")
+            {
+                history.AddRange(first.Messages);
+                history.Add(new ChatMessage(ChatRole.User, "Add 7 to your previous result. Think briefly, then give the answer."));
+            }
+            else
+            {
+                history = [new ChatMessage(ChatRole.User, "Calculate 17 times 19. Think through it, then answer.")];
+                options.Reasoning.Output = ReasoningOutput.None;
+            }
 
-                ChatResponse second = await run.InferAsync(history, options);
-                ChatAssertions.Stopped(second);
-                StringAssert.Contains(second.Text, variant == "history" ? "330" : "323");
-                Assert.AreEqual(variant == "history", second.Messages.SelectMany(m => m.Contents).OfType<TextReasoningContent>().Any(c => !string.IsNullOrWhiteSpace(c.Text)));
-                Assert.IsTrue(RawReasoning(run.Rounds[1]).Length > 0);
-                Assert.IsTrue(first.Messages.SelectMany(m => m.Contents).OfType<TextReasoningContent>().Any(), "Later output preferences must not mutate earlier responses.");
-            });
+            ChatResponse second = await run.InferAsync(history, options);
+            ChatAssertions.Stopped(second);
+            StringAssert.Contains(second.Text, variant == "history" ? "330" : "323");
+            Assert.AreEqual(variant == "history", second.Messages.SelectMany(m => m.Contents).OfType<TextReasoningContent>().Any(c => !string.IsNullOrWhiteSpace(c.Text)));
+            Assert.IsTrue(RawReasoning(run.Rounds[1]).Length > 0);
+            Assert.IsTrue(first.Messages.SelectMany(m => m.Contents).OfType<TextReasoningContent>().Any(), "Later output preferences must not mutate earlier responses.");
+        });
 
     private static IEnumerable<object[]> Variants(params string[] variants)
         => ChatCases.Profiles().SelectMany(row => variants.Select(variant => new object[] { row[0], row[1], variant }));

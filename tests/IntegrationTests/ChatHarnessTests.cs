@@ -1,5 +1,9 @@
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
 using System.Text.Json;
 using IntegrationTests.Tools;
+using LLamaServerClient;
+using LLamaServerClient.DTO;
 using Microsoft.Extensions.AI;
 
 namespace IntegrationTests;
@@ -9,6 +13,8 @@ namespace IntegrationTests;
 [DoNotParallelize]
 public sealed class ChatHarnessTests
 {
+    public TestContext TestContext { get; set; } = null!;
+
     [TestMethod]
     public void ProfilesKeepExactIdsAndNativeOptions()
     {
@@ -19,6 +25,51 @@ public sealed class ChatHarnessTests
         CollectionAssert.AreEqual(new[] { ChatFeature.Tools, ChatFeature.Image }, profiles[0].RequiredFeatures);
         Assert.IsTrue(profiles[0].NativeOptions["chat_template_kwargs"].GetProperty("enable_thinking").GetBoolean());
         Assert.HasCount(0, profiles[1].RequiredFeatures);
+    }
+
+    [TestMethod]
+    public async Task ProfilesSurviveMSTestDataContractRoundTrip()
+    {
+        ChatProfile[] profiles = ChatCases.ParseProfiles("""[{"modelId":"model","requiredFeatures":["Tools","Image"],"nativeOptions":{"top_k":20,"top_p":0.95,"min_p":0,"chat_template_kwargs":{"enable_thinking":true,"values":["café 🌍",false,null]}}},{"modelId":"invalid-profile","requiredFeatures":[]}]""");
+        profiles[1].ConfigurationError = "Invalid LLAMA_SERVER_CHAT_PROFILES: configuration marker";
+
+        foreach (ChatProfile profile in profiles)
+        {
+            // Match MSTest's serialization of DynamicData arguments across discovery and execution.
+            DataContractJsonSerializer serializer = new(typeof(ChatProfile), new DataContractJsonSerializerSettings
+            {
+                UseSimpleDictionaryFormat = true, EmitTypeInformation = EmitTypeInformation.Always
+            });
+            using MemoryStream stream = new();
+            serializer.WriteObject(stream, profile);
+            stream.Position = 0;
+            ChatProfile restored = (ChatProfile)serializer.ReadObject(stream)!;
+
+            Assert.AreEqual(profile.ModelId, restored.ModelId);
+            CollectionAssert.AreEqual(profile.RequiredFeatures, restored.RequiredFeatures);
+            Assert.AreEqual(profile.ConfigurationError, restored.ConfigurationError);
+            Assert.IsTrue(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(profile), JsonSerializer.SerializeToElement(restored)));
+
+            await using ChatRun run = new(restored, false, this.TestContext);
+            ChatOptions options = run.Options();
+            foreach (KeyValuePair<string, JsonElement> pair in profile.NativeOptions)
+            {
+                Assert.IsTrue(JsonElement.DeepEquals(pair.Value, (JsonElement)options.AdditionalProperties![pair.Key]!));
+            }
+        }
+    }
+
+    [TestMethod]
+    public async Task OriginalTestFailureSurvivesDiagnosticsSerializationFailure()
+    {
+        ChatProfile profile = new()
+        {
+            ModelId = "invalid-profile", ConfigurationError = "original failure marker",
+            NativeOptions = new() { ["undefined"] = default }
+        };
+        FailingHarness harness = new() { TestContext = this.TestContext };
+        AssertFailedException error = await Assert.ThrowsAsync<AssertFailedException>(() => harness.ExecuteAsync(profile));
+        StringAssert.Contains(error.Message, profile.ConfigurationError);
     }
 
     [TestMethod]
@@ -116,5 +167,71 @@ public sealed class ChatHarnessTests
         Assert.AreEqual(13L, round.Usage.TotalTokenCount);
         Assert.AreEqual("first-id", round.Response!.ResponseId);
         Assert.HasCount(1, round.Response.Messages);
+    }
+
+    [TestMethod]
+    [DataRow(true, "xhigh,medium,low", false, "low")]
+    [DataRow(true, "xhigh,medium,low", true, "low")]
+    [DataRow(true, "low,none", false, "none")]
+    [DataRow(true, "none,low", true, "low")]
+    [DataRow(true, "high,medium", false, "medium")]
+    [DataRow(true, "xhigh,high", true, "high")]
+    [DataRow(true, "xhigh", false, "xhigh")]
+    [DataRow(true, "none", true, null)]
+    [DataRow(true, "", false, null)]
+    [DataRow(true, "future", true, null)]
+    [DataRow(false, "low", false, null)]
+    [DataRow(false, "low", true, null)]
+    public void ChatDefaultsUseAdvertisedEffortWithoutAnOutputCap(bool supportsEffort, string levels, bool reasoning, string? expected)
+    {
+        using HttpClient http = new();
+        using RestClient client = new(new Uri("http://localhost/"), null, http);
+        ChatCompletionModel model = new("model", client);
+        model.InitializeModelProperties(new ModelPropsDto
+        {
+            ChatTemplateCaps = new() { SupportsReasoningEffort = supportsEffort, ReasoningEffortLevels = levels.Split(',', StringSplitOptions.RemoveEmptyEntries).ToList() }
+        });
+        ChatOptions options = ChatRun.CreateOptions(new ChatProfile { ModelId = model.Id }, model, reasoning);
+        var payload = new ChatCompletionRequestBuilder(model, [new(ChatRole.User, "Describe the landscape.")], options, false).Build(ModelModalities.Text);
+
+        Assert.IsNull(options.MaxOutputTokens);
+        Assert.IsFalse(payload.ContainsKey("max_completion_tokens"));
+        Assert.IsFalse(payload.ContainsKey("max_tokens"));
+        Assert.IsFalse(payload.ContainsKey("n_predict"));
+        Assert.AreEqual(expected, payload["reasoning_effort"]?.GetValue<string>());
+        Assert.AreEqual(expected is not null, payload.ContainsKey("reasoning_effort"));
+        Assert.AreEqual(reasoning ? "deepseek" : null, payload["reasoning_format"]?.GetValue<string>());
+        Assert.AreEqual(!reasoning, payload.ContainsKey("reasoning_budget_tokens"));
+        if (!reasoning)
+        {
+            Assert.AreEqual(0, payload["reasoning_budget_tokens"]!.GetValue<int>());
+        }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ExplicitNativeEffortAndOutputLimitOverrideChatDefaults(bool reasoning)
+    {
+        using HttpClient http = new();
+        using RestClient client = new(new Uri("http://localhost/"), null, http);
+        ChatCompletionModel model = new("model", client);
+        model.InitializeModelProperties(new ModelPropsDto
+        {
+            ChatTemplateCaps = new() { SupportsReasoningEffort = true, ReasoningEffortLevels = ["low", "high"] }
+        });
+        ChatProfile profile = ChatCases.ParseProfiles("""[{"modelId":"model","requiredFeatures":[],"nativeOptions":{"reasoning_effort":"high","max_completion_tokens":4096,"reasoning_budget_tokens":32}}]""")[0];
+        ChatOptions options = ChatRun.CreateOptions(profile, model, reasoning);
+        var payload = new ChatCompletionRequestBuilder(model, [new(ChatRole.User, "text")], options, false).Build(ModelModalities.Text);
+
+        Assert.AreEqual("high", payload["reasoning_effort"]!.GetValue<string>());
+        Assert.AreEqual(4096, payload["max_completion_tokens"]!.GetValue<int>());
+        Assert.AreEqual(32, payload["reasoning_budget_tokens"]!.GetValue<int>());
+    }
+
+    private sealed class FailingHarness : ChatLiveTests
+    {
+        public Task ExecuteAsync(ChatProfile profile)
+            => this.RunAsync(profile, false, ChatFeature.Text, _ => Task.CompletedTask);
     }
 }

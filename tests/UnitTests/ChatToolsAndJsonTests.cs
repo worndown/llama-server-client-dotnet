@@ -272,8 +272,13 @@ public sealed partial class ChatToolsAndJsonTests
                 Assert.AreEqual("Bearer", request.Headers.Authorization?.Scheme);
                 Assert.AreEqual("test-key", request.Headers.Authorization?.Parameter);
                 Assert.AreEqual("application/json", request.Content!.Headers.ContentType?.MediaType);
-                this.Payloads.Add(JsonNode.Parse(await request.Content.ReadAsStringAsync(token))!.AsObject());
-                return new HttpResponseMessage(this.Status) { Content = new StringContent(this.Respond(this.Payloads.Count)) };
+                JsonObject payload = JsonNode.Parse(await request.Content.ReadAsStringAsync(token))!.AsObject();
+                this.Payloads.Add(payload);
+                return new HttpResponseMessage(this.Status)
+                {
+                    Content = new StringContent(this.Respond(this.Payloads.Count), null,
+                        payload["stream"]!.GetValue<bool>() ? "text/event-stream" : "application/json")
+                };
             }));
             this.client = new RestClient(new Uri("http://localhost/api/"), "test-key", this.httpClient);
             this.Model = new ChatCompletionModel("test-model", this.client);

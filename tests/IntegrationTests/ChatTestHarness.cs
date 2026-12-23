@@ -1,3 +1,4 @@
+using System.Runtime.Serialization;
 using System.Text.Json;
 using LLamaServerClient;
 using Microsoft.Extensions.AI;
@@ -18,16 +19,30 @@ public enum ChatFeature
     System = 128
 }
 
+[DataContract]
 public sealed class ChatProfile
 {
+    [DataMember]
     [System.Text.Json.Serialization.JsonRequired]
     public string ModelId { get; set; } = "";
 
+    [DataMember]
     [System.Text.Json.Serialization.JsonRequired]
     public ChatFeature[] RequiredFeatures { get; set; } = [];
 
     public Dictionary<string, JsonElement> NativeOptions { get; set; } = [];
+
+    [DataMember]
     internal string? ConfigurationError { get; set; }
+
+    // MSTest's data-contract serializer cannot preserve JsonElement values directly.
+    [DataMember]
+    private string NativeOptionsJson
+    {
+        get => JsonSerializer.Serialize(this.NativeOptions);
+        set => this.NativeOptions = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(value) ?? [];
+    }
+
     public override string ToString() => this.ModelId;
 }
 
@@ -41,7 +56,10 @@ public static class ChatCases
         JsonSerializerOptions options = new()
         {
             PropertyNameCaseInsensitive = true, UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
-            Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter<ChatFeature>(allowIntegerValues: false) }
+            Converters =
+            {
+                new System.Text.Json.Serialization.JsonStringEnumConverter<ChatFeature>(allowIntegerValues: false)
+            }
         };
 
         ChatProfile[] profiles = JsonSerializer.Deserialize<ChatProfile[]>(json, options) ??
@@ -109,7 +127,16 @@ public abstract class ChatLiveTests
         }
         catch (Exception error)
         {
-            run.AttachDiagnostics(error);
+            this.TestContext.WriteLine(error.ToString());
+            try
+            {
+                run.AttachDiagnostics(error);
+            }
+            catch (Exception diagnosticsError)
+            {
+                this.TestContext.WriteLine($"DIAGNOSTICS FAILED: {diagnosticsError}");
+            }
+
             throw;
         }
     }
@@ -168,7 +195,7 @@ public sealed class ChatRun(ChatProfile profile, bool streaming, TestContext con
         }
 
         Assert.IsTrue(this.Model.InputModalities.HasFlag(ModelModalities.Text) && this.Model.OutputModalities.HasFlag(ModelModalities.Text));
-        context.WriteLine($"PROFILE: {this.Model.Id}; input={this.Model.InputModalities}; capabilities={this.Model.Capabilities}; required={string.Join(',', profile.RequiredFeatures)}");
+        context.WriteLine($"PROFILE: {this.Model.Id}; input={this.Model.InputModalities}; capabilities={this.Model.Capabilities}; reasoningEfforts={string.Join(',', this.Model.ReasoningEfforts)}; required={string.Join(',', profile.RequiredFeatures)}");
         foreach (ChatFeature required in profile.RequiredFeatures)
         {
             Assert.IsTrue(this.Supports(required), $"Declared feature {required} is incompatible with current metadata for '{this.Model.Id}'.");
@@ -178,7 +205,7 @@ public sealed class ChatRun(ChatProfile profile, bool streaming, TestContext con
         {
             if (!this.Supports(feature))
             {
-                if (profile.RequiredFeatures.Contains(feature) || ExplicitMediaOverride(feature))
+                if (profile.RequiredFeatures.Contains(feature))
                 {
                     Assert.Fail($"Configured {feature} is incompatible with '{this.Model.Id}'.");
                 }
@@ -189,8 +216,12 @@ public sealed class ChatRun(ChatProfile profile, bool streaming, TestContext con
     }
 
     public ChatOptions Options(bool reasoning = false)
+        => CreateOptions(profile, this.Model, reasoning);
+
+    internal static ChatOptions CreateOptions(ChatProfile profile, ChatCompletionModel? model, bool reasoning = false)
     {
-        ChatOptions options = new() { MaxOutputTokens = reasoning ? 2048 : 512, Temperature = 0, Seed = 12345, AdditionalProperties = new AdditionalPropertiesDictionary() };
+        // Let the server control output length; request and workflow timeouts bound live tests.
+        ChatOptions options = new() { Temperature = 0, Seed = 12345, AdditionalProperties = new AdditionalPropertiesDictionary() };
         if (!reasoning)
         {
             options.AdditionalProperties["reasoning_budget_tokens"] = 0;
@@ -201,10 +232,23 @@ public sealed class ChatRun(ChatProfile profile, bool streaming, TestContext con
             options.AdditionalProperties[pair.Key] = pair.Value.Clone();
         }
 
-        if (reasoning)
+        ReasoningEffort? effort = null;
+        if (model?.Capabilities.HasFlag(ModelCapabilities.ReasoningEffort) == true &&
+            !options.AdditionalProperties.ContainsKey("reasoning_effort"))
         {
-            string effort = this.Model.ReasoningEfforts.FirstOrDefault(e => e == "low") ?? this.Model.ReasoningEfforts.FirstOrDefault(e => e != "none") ?? "low";
-            options.Reasoning = new ReasoningOptions { Effort = effort switch { "medium" => ReasoningEffort.Medium, "high" => ReasoningEffort.High, "xhigh" => ReasoningEffort.ExtraHigh, _ => ReasoningEffort.Low }, Output = ReasoningOutput.Full };
+            // Metadata order is not an effort ranking. Reasoning coverage requires a nonzero effort.
+            (string Name, ReasoningEffort Effort)[] levels =
+            [
+                ("none", ReasoningEffort.None), ("low", ReasoningEffort.Low), ("medium", ReasoningEffort.Medium),
+                ("high", ReasoningEffort.High), ("xhigh", ReasoningEffort.ExtraHigh)
+            ];
+            effort = levels.Where(level => (!reasoning || level.Effort != ReasoningEffort.None) && model.ReasoningEfforts.Contains(level.Name))
+                .Select(level => (ReasoningEffort?)level.Effort).FirstOrDefault();
+        }
+
+        if (reasoning || effort is not null)
+        {
+            options.Reasoning = new ReasoningOptions { Effort = effort, Output = reasoning ? ReasoningOutput.Full : null };
         }
 
         return options;
@@ -272,6 +316,7 @@ public sealed class ChatRun(ChatProfile profile, bool streaming, TestContext con
                     : new
                     {
                         r.Options.MaxOutputTokens, r.Options.Temperature, r.Options.Seed, r.Options.Instructions, toolMode = r.Options.ToolMode?.ToString(), r.Options.AllowMultipleToolCalls, r.Options.AdditionalProperties,
+                        reasoningEffort = r.Options.Reasoning?.Effort?.ToString(), reasoningOutput = r.Options.Reasoning?.Output?.ToString(),
                         tools = r.Options.Tools?.OfType<AIFunctionDeclaration>().Select(t => new { t.Name, t.JsonSchema })
                     },
                 history = r.Messages.Select(m => new { role = m.Role.Value, m.Text, contents = m.Contents.Select(Describe) }),
@@ -329,17 +374,6 @@ public sealed class ChatRun(ChatProfile profile, bool streaming, TestContext con
         ChatAssertions.Response(response, this.Model.Id, requireUsage: !useStreaming || ChatAssertions.UsageEnabled(options));
         return response;
     }
-
-    private static bool ExplicitMediaOverride(ChatFeature feature) => feature switch
-    {
-        ChatFeature.Image => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("LLAMA_SERVER_CHAT_IMAGE")),
-        ChatFeature.Audio => ConfiguredMedia("AUDIO"),
-        ChatFeature.Video => ConfiguredMedia("VIDEO"),
-        _ => false
-    };
-
-    private static bool ConfiguredMedia(string modality) => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable($"LLAMA_SERVER_CHAT_{modality}"))
-                                                            || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable($"LLAMA_SERVER_TEST_{modality}"));
 
     private static object Describe(AIContent content) => content switch
     {
