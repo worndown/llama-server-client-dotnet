@@ -108,7 +108,10 @@ public sealed partial class ChatCompletionExtendedTests : ChatLiveTests
         => this.RunAsync(profile, streaming, variant == "after-tools" ? ChatFeature.Tools : ChatFeature.Text, async run =>
         {
             ChatOptions options = run.Options();
-            List<ChatMessage> history = [new(ChatRole.User, "Return a JSON summary.")];
+            options.MaxOutputTokens = 512;
+            List<ChatMessage> history = [new(ChatRole.User, variant == "after-tools"
+                ? "Return a JSON summary."
+                : """Return a short JSON object with id "inventory", exactly one item: color "blue", count 1, note null; enabled true.""")];
             if (variant == "after-tools")
             {
                 CalculationTool tool = new(run.Ledger);
@@ -126,7 +129,8 @@ public sealed partial class ChatCompletionExtendedTests : ChatLiveTests
                     """{"type":"object","properties":{"id":{"type":"string"},"items":{"type":"array","items":{"type":"object","properties":{"color":{"type":"string"},"count":{"type":"integer"},"note":{"type":["string","null"]}},"required":["color","count","note"],"additionalProperties":false}},"enabled":{"type":"boolean"}},"required":["id","items","enabled"],"additionalProperties":false}"""), "NestedInventory");
             }
 
-            await run.InferAsync(history, options);
+            ChatResponse response = await run.InferAsync(history, options);
+            Assert.AreNotEqual(ChatFinishReason.Length, response.FinishReason, "Structured JSON output was truncated at the 512-token limit.");
         });
 
     [TestMethod]
