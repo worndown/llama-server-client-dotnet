@@ -1,6 +1,7 @@
 ﻿using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using LLamaServerClient.DTO;
+using LLamaServerClient.Extensions;
 
 namespace LLamaServerClient;
 
@@ -354,10 +355,10 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     internal virtual void UpdateModelProperties(ModelPropsDto props)
     {
         ResponseValidation.ValidateProperties(props, $"Properties for '{this.Id}'");
-        this.SamplingSettings = props.DefaultGenerationSettings.Params.Convert();
-        this.Capabilities = props.ChatTemplateCaps.AsFlags();
+        this.SamplingSettings = props.DefaultGenerationSettings.Params.AsSamplingSettings();
+        this.Capabilities = props.ChatTemplateCaps.AsCapabilitiesFlags();
         this.ReasoningEfforts = props.ChatTemplateCaps.ReasoningEffortLevels.AsReadOnly();
-        this.InputModalities = props.Modalities.AsFlags();
+        this.InputModalities = props.Modalities.AsModalitiesFlags();
         this.MediaMarker = props.MediaMarker;
         this.FType = props.ModelFtype;
         this.TotalSlots = props.TotalSlots;

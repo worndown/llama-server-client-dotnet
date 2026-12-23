@@ -23,6 +23,35 @@ public sealed partial class ChatSseResponsesTests
         """;
 
     [TestMethod]
+    [DataRow("\n")]
+    [DataRow("\r\n")]
+    public async Task JsonTextPreservesUnicodeEscapesAndWhitespace(string lineEnding)
+    {
+        using Context context = new();
+        context.Stream.MaximumReadSize = 1;
+        string literal = "café 🌍 \"cedar\" \\ path\n  spaced\t終わり".Replace("\n", lineEnding, StringComparison.Ordinal);
+        string content = """{"value":"café 🌍 \"cedar\" \\ path\n  spaced\t終わり"}""";
+        if (lineEnding == "\r\n") { content = content.Replace("\\n", "\\r\\n", StringComparison.Ordinal); }
+        int split = content.IndexOf(@"\\ path", StringComparison.Ordinal) + 1;
+        context.Stream.Publish(Initial);
+        context.Stream.Publish(Chunk(JsonSerializer.Serialize(new { content = content[..split] })));
+        context.Stream.Publish(Chunk(JsonSerializer.Serialize(new { content = content[split..] })));
+        context.Stream.Publish(Chunk(finish: "stop"));
+        context.Stream.Publish(Usage);
+        context.Stream.Publish("[DONE]");
+
+        ChatResponse response = await context.Model.GetStreamingResponseAsync(
+            [new(ChatRole.User, literal)], new ChatOptions { ResponseFormat = ChatResponseFormat.Json })
+            .ToChatResponseAsync().WaitAsync(Watchdog);
+
+        Assert.AreEqual(literal, context.Payload.GetProperty("messages")[0].GetProperty("content").GetString());
+        Assert.AreEqual("json_object", context.Payload.GetProperty("response_format").GetProperty("type").GetString());
+        Assert.AreEqual(content, response.Text);
+        using JsonDocument json = JsonDocument.Parse(response.Text);
+        Assert.AreEqual(literal, json.RootElement.GetProperty("value").GetString());
+    }
+
+    [TestMethod]
     [DataRow(1)]
     [DataRow(3)]
     [DataRow(int.MaxValue)]

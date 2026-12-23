@@ -1,13 +1,20 @@
 ﻿using System.Text;
 using System.Text.Json;
 using LLamaServerClient.DTO;
+using LLamaServerClient.Extensions;
+using Microsoft.Extensions.AI;
 
 namespace LLamaServerClient;
 
 /// <summary>
 /// Represents a model classified for embedding generation.
 /// </summary>
-public class EmbeddingModel : Model
+/// <remarks>
+/// Implements IEmbeddingGenerator for text inputs with pooled output and optional local Matryoshka prefix reduction.
+/// Call LoadAsync before generation. The owning LLamaServer controls transport lifetime.
+/// Use EmbedAsync to preserve multimodal inputs and per-token vectors.
+/// </remarks>
+public class EmbeddingModel : Model, IEmbeddingGenerator<string, Embedding<float>>
 {
     /// <summary>
     /// Initializes a new instance of the EmbeddingModel class.
@@ -109,6 +116,197 @@ public class EmbeddingModel : Model
         return this.EmbedAsync(new EmbeddingRequest(contents.Select(EmbeddingContent.Text)), cancellationToken);
     }
 
+    #region IEmbeddingGenerator
+
+    /// <summary>
+    /// Generates one embedding per text input using the native /embedding endpoint.
+    /// </summary>
+    /// <param name="values">The nonempty sequence of nonempty texts, preserved exactly in input order.</param>
+    /// <param name="options">Optional reduced dimensions, matching model ID, and native embd_normalize value.</param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
+    /// <returns>Independent embeddings in input order with this model's ID. Unavailable timestamps and usage are unset.</returns>
+    /// <exception cref="ArgumentNullException">values is null or contains a null text.</exception>
+    /// <exception cref="ArgumentException">values is empty, contains empty text, ModelId differs ordinally from this model's ID, or embd_normalize is neither null nor an Int32.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Dimensions is not strictly between zero and the native default, or embd_normalize is less than -1.</exception>
+    /// <exception cref="NotSupportedException">An additional option or RawRepresentationFactory is supplied, text input is unsupported, or an input returns multiple vectors and requires server pooling.</exception>
+    /// <exception cref="InvalidOperationException">The model is not resident with current properties, is no longer listed, or reduction is requested without positive native default dimensions.</exception>
+    /// <exception cref="JsonException">The response is malformed, a full vector has an unexpected dimension count during reduction, or a reduced prefix has zero norm.</exception>
+    /// <exception cref="HttpRequestException">The HTTP request or event connection fails.</exception>
+    /// <exception cref="IOException">The response or event stream fails.</exception>
+    /// <exception cref="OperationCanceledException">The caller cancels, shutdown interrupts generation, or HttpClient times out.</exception>
+    /// <exception cref="ObjectDisposedException">Generation starts after server disposal.</exception>
+    /// <exception cref="TimeoutException">A library-owned event recovery deadline expires.</exception>
+    /// <remarks>
+    /// Inputs and supported options are snapshotted before asynchronous work. Requires a Loaded or Sleeping model
+    /// with current properties and exactly one server vector per input; configure server pooling accordingly.
+    /// Dimensions requests local prefix truncation followed by L2 normalization, even with embd_normalize = -1.
+    /// Choose a model suitable for Matryoshka reduction; capabilities are not detected. Reduced dimensions must be
+    /// greater than zero and less than the native default captured when the request acquires the load/unload gate.
+    /// With Dimensions unset, server vector values are preserved. The Normalization extension property uses
+    /// AdditionalProperties["embd_normalize"], the only supported additional option, as null or Int32.
+    /// Its native value is forwarded unchanged. RawRepresentationFactory is never invoked.
+    /// Generation shares native embedding lifecycle and cancellation handling and does not load automatically.
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// await model.LoadAsync(cancellationToken);
+    /// IEmbeddingGenerator&lt;string, Embedding&lt;float&gt;&gt; generator = model;
+    /// GeneratedEmbeddings&lt;Embedding&lt;float&gt;&gt; full = await generator.GenerateAsync(
+    ///     new[] { "The quick brown fox", "A quiet morning" }, cancellationToken: cancellationToken);
+    /// var options = new EmbeddingGenerationOptions { Dimensions = model.EmbeddingDimensions / 2 };
+    /// options.Normalization = -1;
+    /// GeneratedEmbeddings&lt;Embedding&lt;float&gt;&gt; reduced = await generator.GenerateAsync(
+    ///     new[] { "The quick brown fox" }, options, cancellationToken);
+    /// </code>
+    /// </example>
+    public Task<GeneratedEmbeddings<Embedding<float>>> GenerateAsync(IEnumerable<string> values, EmbeddingGenerationOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        int? dimensions = options?.Dimensions;
+        if (options?.ModelId is { } modelId && !string.Equals(modelId, this.Id, StringComparison.Ordinal))
+        {
+            throw new ArgumentException($"ModelId must match model '{this.Id}'.", nameof(options));
+        }
+
+        if (options?.RawRepresentationFactory is not null)
+        {
+            throw new NotSupportedException("RawRepresentationFactory is not supported for embedding generation.");
+        }
+
+        if (options?.AdditionalProperties is { } additionalProperties)
+        {
+            foreach (string name in additionalProperties.Keys)
+            {
+                if (!string.Equals(name, EmbeddingGenerationOptionsExtensions.NormalizationKey, StringComparison.Ordinal))
+                {
+                    throw new NotSupportedException($"Embedding option '{name}' is not supported.");
+                }
+            }
+        }
+
+        int? normalization = options?.Normalization;
+        EmbeddingRequest request = new(values.Select(EmbeddingContent.Text)) { Normalization = normalization };
+        if (dimensions <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), dimensions, "Dimensions must be greater than zero.");
+        }
+
+        return this.RunRequestAsync(async (inputModalities, mediaMarker, token) =>
+        {
+            int defaultDimensions = this.EmbeddingDimensions;
+            if (dimensions is { } requestedDimensions)
+            {
+                if (defaultDimensions <= 0)
+                {
+                    throw new InvalidOperationException($"Model '{this.Id}' requires positive native default dimensions for reduction.");
+                }
+
+                if (requestedDimensions >= defaultDimensions)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(options), requestedDimensions,
+                        $"Dimensions must be less than the native default of {defaultDimensions}.");
+                }
+            }
+
+            EmbeddingResponse response = await this.SendEmbeddingRequestAsync(request, inputModalities, mediaMarker, token).ConfigureAwait(false);
+            GeneratedEmbeddings<Embedding<float>> embeddings = new(response.Results.Count);
+            foreach (EmbeddingResult result in response.Results)
+            {
+                if (result.Vectors.Count != 1)
+                {
+                    throw new NotSupportedException($"Input {result.Index} returned {result.Vectors.Count} vectors; configure server pooling to return one vector per input.");
+                }
+
+                ReadOnlyMemory<float> vector = result.Vectors[0];
+                if (dimensions is { } count)
+                {
+                    if (vector.Length != defaultDimensions)
+                    {
+                        throw new JsonException($"Input {result.Index} must contain {defaultDimensions} native dimensions; actual count: {vector.Length}.");
+                    }
+
+                    float[] prefix = vector.Span[..count].ToArray();
+                    double sumOfSquares = 0;
+                    foreach (float value in prefix)
+                    {
+                        sumOfSquares += (double)value * value;
+                    }
+
+                    double norm = Math.Sqrt(sumOfSquares);
+                    if (norm == 0)
+                    {
+                        throw new JsonException($"Input {result.Index} has a reduced prefix with zero L2 norm.");
+                    }
+
+                    for (int i = 0; i < prefix.Length; i++)
+                    {
+                        prefix[i] = (float)(prefix[i] / norm);
+                    }
+
+                    vector = prefix;
+                }
+
+                embeddings.Add(new Embedding<float>(vector) { ModelId = this.Id });
+            }
+
+            return embeddings;
+        }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Leaves the shared transport available to the owning server and other models.
+    /// </summary>
+    /// <remarks>The owning LLamaServer controls transport lifetime. Repeated calls have no effect.</remarks>
+    public void Dispose()
+    {
+    }
+
+    /// <summary>
+    /// Gets this generator or its metadata for a compatible unkeyed service type.
+    /// </summary>
+    /// <param name="serviceType">The type of object being requested.</param>
+    /// <param name="serviceKey">An optional key that can be used to help identify the target service.</param>
+    /// <returns>The found object, otherwise <see langword="null" />.</returns>
+    /// <exception cref="T:System.ArgumentNullException"><paramref name="serviceType" /> is <see langword="null" />.</exception>
+    /// <remarks>
+    /// Compatible service types return this instance. EmbeddingGeneratorMetadata reports provider llamacpp,
+    /// the base URI, model ID, and native default dimensions, or null dimensions when unknown or nonpositive.
+    /// Unknown service types and keyed requests return null.
+    /// </remarks>
+    public object? GetService(Type serviceType, object? serviceKey = null)
+    {
+        ArgumentNullException.ThrowIfNull(serviceType);
+        if (serviceKey is not null)
+        {
+            return null;
+        }
+
+        if (serviceType.IsInstanceOfType(this))
+        {
+            return this;
+        }
+
+        int defaultDimensions = this.EmbeddingDimensions;
+        return serviceType == typeof(EmbeddingGeneratorMetadata)
+            ? new EmbeddingGeneratorMetadata("llamacpp", this.Client.BaseUri, this.Id,
+                defaultDimensions > 0 ? defaultDimensions : null)
+            : null;
+    }
+
+    #endregion
+
+    /// <summary>
+    /// Builds the native /embedding payload using current input modalities and the media marker.
+    /// </summary>
+    /// <param name="request">The contents and optional server normalization.</param>
+    /// <returns>A payload routed to this model, with scalar content for one input or an array for a batch.</returns>
+    /// <exception cref="ArgumentNullException">request is null.</exception>
+    /// <exception cref="ArgumentException">Multimodal text contains the current media marker.</exception>
+    /// <exception cref="NotSupportedException">An input modality is unsupported by this model.</exception>
+    /// <exception cref="InvalidOperationException">Media is present but the current media marker is empty.</exception>
+    internal EmbeddingRequestDto CreateRequestPayload(EmbeddingRequest request)
+        => this.CreateRequestPayload(request, this.InputModalities, this.MediaMarker);
+
     /// <summary>
     /// Sends the prepared native payload and snapshots validated results without changing model status.
     /// </summary>
@@ -122,18 +320,6 @@ public class EmbeddingModel : Model
         return new EmbeddingResponse(results.Select(result => new EmbeddingResult(
             result.Index, result.Embedding.Select(vector => (ReadOnlyMemory<float>)vector))));
     }
-
-    /// <summary>
-    /// Builds the native /embedding payload using current input modalities and the media marker.
-    /// </summary>
-    /// <param name="request">The contents and optional server normalization.</param>
-    /// <returns>A payload routed to this model, with scalar content for one input or an array for a batch.</returns>
-    /// <exception cref="ArgumentNullException">request is null.</exception>
-    /// <exception cref="ArgumentException">Multimodal text contains the current media marker.</exception>
-    /// <exception cref="NotSupportedException">An input modality is unsupported by this model.</exception>
-    /// <exception cref="InvalidOperationException">Media is present but the current media marker is empty.</exception>
-    internal EmbeddingRequestDto CreateRequestPayload(EmbeddingRequest request)
-        => this.CreateRequestPayload(request, this.InputModalities, this.MediaMarker);
 
     /// <summary>
     /// Builds the native payload using the input properties captured by the request runner.
@@ -227,17 +413,6 @@ public class EmbeddingModel : Model
         {
             throw new NotSupportedException($"Model '{this.Id}' does not support {unsupportedModalities} input.");
         }
-    }
-
-    /// <summary>
-    /// Sets loaded model properties.
-    /// </summary>
-    /// <param name="props">Response returned by the /props endpoint.</param>
-    internal override void UpdateModelProperties(ModelPropsDto props)
-    {
-        base.UpdateModelProperties(props);
-
-        // TODO: extract embedding model properties
     }
 }
 

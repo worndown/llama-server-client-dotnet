@@ -1,4 +1,6 @@
 using LLamaServerClient;
+using LLamaServerClient.Extensions;
+using Microsoft.Extensions.AI;
 
 namespace IntegrationTests;
 
@@ -21,6 +23,43 @@ public sealed class EmbeddingModelTests
 
         AssertResults(single, 1);
         AssertResults(batch, 2);
+    }
+
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(true, true)]
+    public async Task ConfiguredPooledModelGeneratesFullAndReducedText(bool batch, bool reduce)
+    {
+        string modelId = RequireConfiguration("LLAMA_SERVER_EMBEDDING_MODEL");
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(60));
+        await using LLamaServer server = await ConnectAsync(timeout.Token);
+        EmbeddingModel model = await LoadModelAsync(server, modelId, timeout.Token);
+        Assert.IsTrue(model.EmbeddingDimensions > 1, "Configure a pooled embedding model with known native dimensions greater than one.");
+        IEmbeddingGenerator<string, Embedding<float>> generator = model;
+        string[] texts = batch
+            ? ["The quick brown fox jumps over the lazy dog.", "A quiet morning beside the lake."]
+            : ["The quick brown fox jumps over the lazy dog."];
+        EmbeddingGenerationOptions options = new()
+        {
+            ModelId = modelId, Dimensions = reduce ? model.EmbeddingDimensions / 2 : null
+        };
+        options.Normalization = -1;
+
+        GeneratedEmbeddings<Embedding<float>> result = await generator.GenerateAsync(texts, options, timeout.Token);
+
+        Assert.AreEqual(texts.Length, result.Count);
+        Assert.IsNull(result.Usage);
+        foreach (Embedding<float> embedding in result)
+        {
+            Assert.AreEqual(modelId, embedding.ModelId);
+            Assert.IsNull(embedding.CreatedAt);
+            Assert.AreEqual(options.Dimensions ?? model.EmbeddingDimensions, embedding.Dimensions);
+            float[] vector = embedding.Vector.ToArray();
+            Assert.IsTrue(vector.All(float.IsFinite));
+            if (reduce) { Assert.AreEqual(1d, Math.Sqrt(vector.Sum(value => (double)value * value)), 1e-5); }
+        }
     }
 
     [TestMethod]

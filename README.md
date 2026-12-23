@@ -160,7 +160,7 @@ ChatMessage imageReference = new(ChatRole.User,
 
 Image, audio, and video MIME types map to `image_url`, `input_audio`, and `input_video`. Embedded bytes must be nonempty and are sent as image data URIs or audio/video base64. For example, use `new DataContent(audioBytes, "audio/wav")` or `new DataContent(videoBytes, "video/mp4")` with compatible models. HTTP(S), data, and `file://` references are sent unchanged; the server loads and decodes them under its media-path rules. Media and text ordering is preserved. Qwen4-35B-A3B supports text/image/video input, and does not support audio; audio requires a different compatible selected model. The chat API returns text, reasoning, and function calls, with media output unsupported.
 
-Typed sampling options map to native fields: `Temperature`, `TopP`, `TopK`, frequency/presence penalties, `Seed`, stop sequences, and `MaxOutputTokens` (`max_completion_tokens`). Supply llama.cpp-specific options through `AdditionalProperties`:
+Typed sampling options map to native fields: `Temperature`, `TopP`, `TopK`, frequency/presence penalties, `Seed`, stop sequences, and `MaxOutputTokens` (`max_completion_tokens`). The `MinP` extension property provides typed access to `min_p`. Supply other llama.cpp-specific options through `AdditionalProperties`:
 
 ```csharp
 ChatOptions nativeOptions = new()
@@ -168,12 +168,14 @@ ChatOptions nativeOptions = new()
     MaxOutputTokens = 128,
     AdditionalProperties = new()
     {
-        ["min_p"] = 0.05,
         ["reasoning_budget_tokens"] = 0,
         ["stream_options"] = new Dictionary<string, object?> { ["include_usage"] = true }
     }
 };
+nativeOptions.MinP = 0.05f;
 ```
+
+The `MinP` extension property (available with `using LLamaServerClient;`) stores a `float` in `AdditionalProperties["min_p"]` and accepts only finite values from `0` through `1`, inclusive. Setting null removes the key, preserving any raw-factory value or the server default. The getter returns null for a missing key or null value, throws `ArgumentException` for incompatible stored types (including `double`), and throws `ArgumentOutOfRangeException` for nonfinite or out-of-range values. Both chat request modes snapshot the stored value. Native dictionary and raw JSON values continue to be forwarded without invoking the extension getter.
 
 The zero reasoning budget above bounds text/tool/schema/media smoke requests; actual reasoning requests should allow reasoning. Native options are copied, then nonnull typed options take precedence, including removal of conflicting token-limit aliases. A `RawRepresentationFactory` may return a `System.Text.Json.Nodes.JsonObject`, which is cloned as the initial payload; additional properties override it and typed options override both. Other nonnull raw representations are unsupported. The adapter controls messages, model routing, and streaming mode and rejects conflicting overrides. Streaming requests usage by default; explicitly setting `stream_options.include_usage=false` disables it.
 
@@ -229,6 +231,37 @@ EmbeddingResponse mixed = await embeddingModel.EmbedAsync(request, timeout.Token
 `Normalization` maps to the server's `embd_normalize` option. Omit it to keep the server's configured default, normally L2 normalization; `-1` disables normalization and `2` requests L2 normalization. Values below `-1` are rejected; `0`, `1`, and integers greater than `2` are also accepted and passed unchanged. Pooling remains a server setting.
 
 Embedding requests share the model's semaphore with load/unload operations. `Loaded` and `Sleeping` models require properties initialized for their current residency; embedding does not load a model automatically. A sleeping model may wake through server inference, and status continues to follow server events. Cancellation, model removal, terminal event failures, and shutdown interrupt active and queued requests. Malformed responses, missing or duplicate indices, empty vectors, nonfinite values, and inconsistent dimensions throw `JsonException`.
+
+`EmbeddingModel` also implements `IEmbeddingGenerator<string, Embedding<float>>` from `Microsoft.Extensions.AI`. Configure server pooling to return exactly one vector per input; per-token output throws `NotSupportedException` identifying the input. Explicitly load the model before generation. The interface accepts text only and preserves text, whitespace, and input order:
+
+```csharp
+await embeddingModel.LoadAsync(timeout.Token);
+IEmbeddingGenerator<string, Embedding<float>> generator = embeddingModel;
+GeneratedEmbeddings<Embedding<float>> full = await generator.GenerateAsync(
+    new[] { "The quick brown fox", "A quiet morning" }, cancellationToken: timeout.Token);
+ReadOnlyMemory<float> single = await generator.GenerateVectorAsync("The quick brown fox",
+    cancellationToken: timeout.Token);
+```
+
+For a model suitable for Matryoshka prefix reduction, set `EmbeddingGenerationOptions.Dimensions` to an integer strictly greater than zero and strictly less than `embeddingModel.EmbeddingDimensions`. Native default dimensions must be known and positive when the request acquires the model's semaphore. Reduction copies the requested prefix and applies local L2 normalization using double-precision accumulation and division. For example, `[3, 4, 12]` reduced to two dimensions becomes `[0.6, 0.8]`:
+
+```csharp
+// Select a model suitable for prefix reduction with native dimensions greater than one.
+EmbeddingGenerationOptions options = new()
+{
+    Dimensions = embeddingModel.EmbeddingDimensions / 2,
+    ModelId = embeddingModel.Id
+};
+options.Normalization = -1;
+GeneratedEmbeddings<Embedding<float>> reduced = await generator.GenerateAsync(
+    new[] { "The quick brown fox", "A quiet morning" }, options, timeout.Token);
+```
+
+Reduced vectors always receive local L2 normalization, including when `embd_normalize = -1` disables server normalization. The native option is forwarded unchanged; null omits it. With `Dimensions` unset, full server values are preserved. Reduction requires each full vector to match the captured native dimension count; a mismatch or zero-norm prefix (even with a nonzero discarded suffix) throws `JsonException` and rejects the entire operation. The client does not detect whether a model supports meaningful Matryoshka reduction or change model/server configuration.
+
+The `Normalization` extension property (available with `using LLamaServerClient;`) provides typed access to `AdditionalProperties["embd_normalize"]`. Its setter accepts null or integers at least `-1`, creates the dictionary when needed, and removes the key when set to null. The getter returns null for a missing key or null value and validates values supplied directly through the dictionary: incompatible types throw `ArgumentException`, and integers below `-1` throw `ArgumentOutOfRangeException`.
+
+Inputs and supported options are snapshotted before asynchronous work. `ModelId` may be null or match the model ID ordinally. Only `AdditionalProperties["embd_normalize"]` is supported, as null or `Int32` with the native bounds described above. Other additional properties and nonnull `RawRepresentationFactory` are rejected, and the factory is never invoked. Each result has the selected `ModelId`; unavailable timestamps and usage remain unset. `GetService` exposes the generator and `EmbeddingGeneratorMetadata` with provider `llamacpp`, the base URI, model ID, and native default dimensions (null when unknown). Disposing a generator or an `EmbeddingGeneratorBuilder` pipeline leaves transport ownership with `LLamaServer`; repeated disposal has no effect. `EmbedAsync` continues to preserve multimodal and per-token results.
 
 Select a `RerankerModel` and explicitly load it when it is not already resident before using the native POST `/reranking` endpoint. Text convenience methods accept one document or a batch and use the server's default result limit:
 
@@ -330,33 +363,35 @@ Event processing retries transient failures and reconciles model states and regi
 
 Build the library with `dotnet build src/LLamaServerClient/LLamaServerClient.csproj`. Builds produce XML API documentation alongside the assembly.
 
-Run the full unit suite and chat integration smoke tests with:
+Run SDK acceptance checks with:
 
 ```powershell
 dotnet build src/LLamaServerClient/LLamaServerClient.csproj
 dotnet test tests/UnitTests/UnitTests.csproj
 dotnet build tests/IntegrationTests/IntegrationTests.csproj
-dotnet test tests/IntegrationTests/IntegrationTests.csproj --no-restore --filter "TestCategory=ChatSmoke"
+dotnet test tests/IntegrationTests/IntegrationTests.csproj --no-restore --filter "TestCategory=ChatHarness"
 ```
 
-Chat smoke tests use an explicitly configured running server and an already installed selected model:
+Chat integration tests provide a representative `ChatSmoke` tier and an opt-in `ChatSmokeExtended` matrix, with streaming and nonstreaming scenarios for each configured model profile:
 
-| Environment variable | Smoke coverage |
-|---|---|
-| `LLAMA_SERVER_ENDPOINT` | Required server URI; missing configuration makes live cases inconclusive. |
-| `LLAMA_SERVER_API_KEY` | Optional authentication key, read from the environment. |
-| `LLAMA_SERVER_CHAT_MODEL` | Exact discovered chat model ID; defaults to `Qwen4-35B-A3B` for text, streaming, reasoning, tools/results, JSON, and images. |
-| `LLAMA_SERVER_CHAT_IMAGE` | Optional image path; defaults to the checked-in red 64x64 PNG fixture for a vision-capable model. |
-| `LLAMA_SERVER_CHAT_AUDIO` | Optional audio path; requires a selected model with audio input support. Qwen audio is not verified. |
-| `LLAMA_SERVER_CHAT_VIDEO` | Optional video path; requires a selected model with video input support. |
+```powershell
+dotnet test tests/IntegrationTests/IntegrationTests.csproj --filter "TestCategory=ChatSmoke"
+dotnet test tests/IntegrationTests/IntegrationTests.csproj --filter "TestCategory=ChatSmokeExtended"
+```
 
-Cases run sequentially, with bounded output and cancellation deadlines. Unconfigured audio/video cases are inconclusive; configured unavailable, wrong-kind, incompatible models, or invalid files fail. Tests reuse loaded/sleeping models and may load an installed nonresident selected model. They leave residency under server control and do not download, register, unload, or reconfigure models. Text/tool/schema/media cases set native `reasoning_budget_tokens=0`; reasoning cases enable actual separate reasoning. Assertions check semantic output, identities, complete tool arguments/results, JSON properties, finish reasons, usage, and stream aggregation without fixed token counts or timing values. Final Qwen verification passed all 12 required cases; a configured video run passed both video modes, with audio inconclusive. See [phase 09](docs/chat-completion-phase-09-final-verification.md) for build/model details and limitations.
+Set `LLAMA_SERVER_ENDPOINT` and optionally `LLAMA_SERVER_API_KEY`. `LLAMA_SERVER_CHAT_PROFILES` points to a JSON file containing exact model IDs, required features and optional native options. Without profiles, `LLAMA_SERVER_CHAT_MODEL` defaults to `Qwen4-35B-A3B`. Server metadata selects applicable scenarios and validates declared prerequisites. Missing endpoint or inapplicable undeclared scenarios are explicitly inconclusive; invalid configuration, unavailable models and missing fixtures fail.
+
+Chat tests leave the output token limit to the server and retain request/workflow timeouts. When the model advertises reasoning-effort support, tests select its lowest recognized supported level; reasoning-specific scenarios exclude `none` to exercise reasoning. Explicit native profile options override these defaults. Failure diagnostics include the advertised and selected reasoning efforts.
+
+SDK conformance is verified by deterministic unit and offline harness tests. Repeated same-function calls, distinct parallel functions, reversed results, call-ID association, middleware invocation and exact final-response preservation are tested with controlled HTTP/SSE responses in both inference modes. Live chat tiers compare SDK inputs and outputs with actual wire requests and responses; they do not assert model answer accuracy, phrasing, recognition or tool-use decisions.
+
+The live tiers cover conversations, test-owned tool histories, structured-output request options, reasoning preservation, supplied image/audio/video inputs, extracted document text, cancellation, disposal and recovery. `LLAMA_SERVER_CHAT_IMAGE` and `LLAMA_SERVER_CHAT_AUDIO` override smoke fixture paths; audio retains the existing `LLAMA_SERVER_TEST_AUDIO` alias. `VideoInput` always uses the supplied `Fixtures/video.mp4`, ignoring video path overrides. Tests may load installed models and leave residency under server control. See [chat integration coverage](docs/chat-integration-tests.md) for profile examples, fixtures, URI configuration, commands, acceptance and diagnostic/usage limitations.
 
 Embedding integration smoke tests also use a running server and explicitly configured, already installed models; they do not download or register models. Set `LLAMA_SERVER_ENDPOINT` and the optional `LLAMA_SERVER_API_KEY`, then configure the cases to run:
 
 | Environment variable | Smoke coverage |
 |---|---|
-| `LLAMA_SERVER_EMBEDDING_MODEL` | Exact discovered model ID for single text and a text batch. |
+| `LLAMA_SERVER_EMBEDDING_MODEL` | Exact discovered pooled model ID for native text plus interface full and reduced single/batch output. |
 | `LLAMA_SERVER_UNPOOLED_EMBEDDING_MODEL` | Exact discovered model ID configured with pooling disabled (`--pooling none`), preserving multiple per-token vectors. |
 | `LLAMA_SERVER_MULTIMODAL_EMBEDDING_MODEL` | Exact discovered model ID supporting the supplied media and text. |
 | `LLAMA_SERVER_EMBEDDING_IMAGE` | Path to an image file for mixed text/image and media-only inputs. |
