@@ -20,11 +20,6 @@
     <Compile Include="..\UnitTests\StartupFixture.cs" Link="StartupFixture.cs" />
   </ItemGroup>
 
-  <Target Name="StageServerProcessFixture" AfterTargets="Build">
-    <ItemGroup>
-      <ServerProcessFixtureFiles Include="../ServerProcessFixture/bin/$(Configuration)/net10.0/ServerProcessFixture*" />
-    </ItemGroup>
-    <Copy SourceFiles="@(ServerProcessFixtureFiles)" DestinationFolder="$(OutDir)ServerProcessFixture" />
-  </Target>
+  <Import Project="../ServerProcessFixture/StageServerProcessFixture.targets" />
 
 </Project>

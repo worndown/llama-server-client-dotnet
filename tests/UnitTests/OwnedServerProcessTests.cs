@@ -175,32 +175,28 @@ public sealed partial class OwnedServerProcessTests
 
     private sealed class ProcessFiles : IAsyncDisposable
     {
-        private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("LLamaServerClient-process-模型-");
+        private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("LLamaServerClient-process-");
         private readonly List<Process> processes = [];
         private OwnedServerProcess? owner;
 
         internal ProcessFiles()
         {
-            string source = Path.Combine(AppContext.BaseDirectory, "ServerProcessFixture");
-            string executableDirectory = this.GetPath("executable with spaces 模型");
+            string source = Path.Combine(AppContext.BaseDirectory, "ServerProcessFixture", "launcher");
+            string executableDirectory = this.GetPath("executable with spaces");
             Directory.CreateDirectory(executableDirectory);
             foreach (string file in Directory.GetFiles(source))
             {
                 File.Copy(file, Path.Combine(executableDirectory, Path.GetFileName(file)));
             }
 
-            string apphost = Path.Combine(executableDirectory, OperatingSystem.IsWindows()
-                ? "ServerProcessFixture.exe"
-                : "ServerProcessFixture");
-            File.Move(apphost, Path.Combine(executableDirectory, OperatingSystem.IsWindows() ? "llama-server.exe" : "llama-server"));
             if (!OperatingSystem.IsWindows())
             {
                 File.SetUnixFileMode(Path.Combine(executableDirectory, "llama-server"),
-                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                    File.GetUnixFileMode(Path.Combine(source, "llama-server")));
             }
 
-            this.Write("model with spaces 模型.gguf");
-            this.Write("presets with spaces 模型.ini");
+            this.Write("model with spaces.gguf");
+            this.Write("presets with spaces.ini");
         }
 
         internal ServerLaunchSpec? Spec { get; private set; }
@@ -254,12 +250,12 @@ public sealed partial class OwnedServerProcessTests
             ServerParameters parameters = router
                 ? new RouterParameters
                 {
-                    ModelsPreset = "presets with spaces 模型.ini", Path = "executable with spaces 模型",
+                    ModelsPreset = "presets with spaces.ini", Path = "executable with spaces",
                     ApiKey = mode == "burst" ? "fixture-input-secret" : null, Output = output, OutputBufferCapacity = capacity
                 }
                 : new ModelParameters
                 {
-                    Model = "model with spaces 模型.gguf", Path = "executable with spaces 模型",
+                    Model = "model with spaces.gguf", Path = "executable with spaces",
                     ApiKey = mode == "burst" ? "fixture-input-secret" : null, Output = output, OutputBufferCapacity = capacity
                 };
             parameters.AdditionalProperties.Add("fixture-mode", mode);

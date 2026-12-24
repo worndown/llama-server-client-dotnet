@@ -36,10 +36,21 @@ public sealed class ServerSocketOwnershipTests
 
     [TestMethod]
     [DataRow("127.0.0.1")]
-    [DataRow("0.0.0.0")]
     [DataRow("::1")]
+    public Task RealFixtureSocketIsVerifiedBeforeSendingAnyHttpBytes(string host)
+        => AssertFixtureSocketOwnershipAsync(host);
+
+    [TestMethod]
+    [TestCategory("WildcardNetworkBinding")]
+    [DataRow("0.0.0.0")]
     [DataRow("::")]
-    public async Task RealFixtureSocketIsVerifiedBeforeSendingAnyHttpBytes(string host)
+    public Task RealWildcardFixtureSocketIsVerifiedBeforeSendingAnyHttpBytes(string host)
+    {
+        StartupFixture.RequireWildcardNetworkBinding();
+        return AssertFixtureSocketOwnershipAsync(host);
+    }
+
+    private static async Task AssertFixtureSocketOwnershipAsync(string host)
     {
         if (host.Contains(':') && !Socket.OSSupportsIPv6)
         {

@@ -11,12 +11,25 @@ public sealed partial class ServerStartupTests
     [TestMethod]
     [DataRow(false, "127.0.0.1", false)]
     [DataRow(true, "127.0.0.1", false)]
+    [DataRow(false, "127.0.0.1", true)]
+    [DataRow(true, "127.0.0.1", true)]
+    [DataRow(false, "::1", false)]
+    [DataRow(false, "::ffff:127.0.0.1", false)]
+    public Task PublicFactoriesOwnRealSilentFixtureAndReturnUsableClients(bool router, string host, bool prefix)
+        => AssertPublicFactoryFixtureAsync(router, host, prefix);
+
+    [TestMethod]
+    [TestCategory("WildcardNetworkBinding")]
     [DataRow(false, "0.0.0.0", true)]
     [DataRow(true, "0.0.0.0", true)]
-    [DataRow(false, "::1", false)]
     [DataRow(true, "::", true)]
-    [DataRow(false, "::ffff:127.0.0.1", false)]
-    public async Task PublicFactoriesOwnRealSilentFixtureAndReturnUsableClients(bool router, string host, bool prefix)
+    public Task PublicFactoriesOwnRealSilentWildcardFixtureAndReturnUsableClients(bool router, string host, bool prefix)
+    {
+        StartupFixture.RequireWildcardNetworkBinding();
+        return AssertPublicFactoryFixtureAsync(router, host, prefix);
+    }
+
+    private static async Task AssertPublicFactoryFixtureAsync(bool router, string host, bool prefix)
     {
         if (host.Contains(':') && !Socket.OSSupportsIPv6)
         {
@@ -204,13 +217,26 @@ public sealed partial class ServerStartupTests
     {
         await using StartupFixture first = new();
         await using StartupFixture second = new();
+        string executable = ServerLaunchSpecBuilder.Build(first.Parameters()).Executable;
+        Assert.AreEqual(first.ExecutablePath, executable);
+        Assert.AreEqual(executable, ServerLaunchSpecBuilder.Build(second.Parameters(router: true)).Executable);
+        Assert.AreNotEqual(first.DataDirectory, second.DataDirectory);
+        Assert.AreEqual(first.GetPath("neutral.gguf"), ((ModelParameters)first.Parameters()).Model);
+        Assert.AreEqual(second.GetPath("presets.ini"), ((RouterParameters)second.Parameters(router: true)).ModelsPreset);
         LLamaServer[] servers = await Task.WhenAll(first.StartAsync(), second.StartAsync(router: true)).WaitAsync(Watchdog);
         Assert.AreNotEqual(servers[0].BaseUri.Port, servers[1].BaseUri.Port);
         await servers[0].DisposeAsync();
         first.AssertStopped();
+        await first.DisposeAsync();
+        Assert.IsFalse(Directory.Exists(first.DataDirectory));
+        Assert.IsTrue(Directory.Exists(second.DataDirectory));
+        Assert.IsTrue(File.Exists(executable));
         Assert.IsTrue((await servers[1].CheckHealthAsync()).Success);
         await servers[1].DisposeAsync();
         second.AssertStopped();
+        await second.DisposeAsync();
+        Assert.IsFalse(Directory.Exists(second.DataDirectory));
+        Assert.IsTrue(File.Exists(executable));
     }
 
     [TestMethod]

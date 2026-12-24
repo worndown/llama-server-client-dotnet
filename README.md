@@ -449,6 +449,28 @@ dotnet build tests/IntegrationTests/IntegrationTests.csproj
 dotnet test tests/IntegrationTests/IntegrationTests.csproj --no-restore --filter "TestCategory=ChatHarness"
 ```
 
+Startup and socket-ownership tests share a stable fixture executable in each test project's output: `ServerProcessFixture/launcher/llama-server.exe` on Windows, or `ServerProcessFixture/launcher/llama-server` on Unix, alongside its dependencies. Models, presets, certificates, PID files and control files remain in unique temporary directories. Fixture disposal removes its data and owned processes and leaves the staged executable intact. Process tests retain private executable copies, including cases that delete or corrupt the executable; Unicode arguments and path-validation coverage remain enabled.
+
+The five wildcard-listener cases (`0.0.0.0` and `::`) have category `WildcardNetworkBinding`. An unfiltered Windows unit run skips these cases unless `LLAMA_SERVER_TEST_WILDCARD_BIND=1`; loopback, API-prefix, HTTPS, process, cancellation and concurrent-start cases run normally. Linux runs wildcard cases without opt-in, subject to the existing IPv6 availability checks. To run only wildcard coverage on Linux, use `dotnet test tests/UnitTests/UnitTests.csproj --filter "TestCategory=WildcardNetworkBinding"`.
+
+For a dedicated Windows wildcard run, build the solution first with `dotnet build llama-server-client.slnx`. From the repository root in an elevated PowerShell session, create an inbound TCP rule scoped to the exact staged unit-test executable and loopback remote addresses, then remove the rule after the run. Repeat with the actual output path if using another build configuration or directory. Ordinary Windows runs require no firewall setup.
+
+```powershell
+$launcher = (Resolve-Path 'tests/UnitTests/bin/Debug/net10.0/ServerProcessFixture/launcher/llama-server.exe').Path
+$rule = New-NetFirewallRule -Name ('LLamaServerClient-Wildcard-' + [guid]::NewGuid()) `
+    -DisplayName 'LLamaServerClient wildcard fixture' -Direction Inbound -Action Allow `
+    -Program $launcher -Protocol TCP -RemoteAddress 127.0.0.1,::1 -Profile Any
+$previousWildcardOptIn = $env:LLAMA_SERVER_TEST_WILDCARD_BIND
+try {
+    $env:LLAMA_SERVER_TEST_WILDCARD_BIND = '1'
+    dotnet test tests/UnitTests/UnitTests.csproj --no-build --filter "TestCategory=WildcardNetworkBinding"
+}
+finally {
+    $env:LLAMA_SERVER_TEST_WILDCARD_BIND = $previousWildcardOptIn
+    Remove-NetFirewallRule -Name $rule.Name
+}
+```
+
 Chat integration tests provide a representative `ChatSmoke` tier and an opt-in `ChatSmokeExtended` matrix, with streaming and nonstreaming scenarios for each configured model profile:
 
 ```powershell

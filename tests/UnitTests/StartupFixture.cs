@@ -8,32 +8,22 @@ using LLamaServerClient;
 namespace UnitTests;
 
 /// <summary>
-/// Stages an isolated apphost and launch files without changing PATH or the application directory.
+/// Launches the shared staged apphost with isolated data without changing PATH or the application directory.
 /// </summary>
 internal sealed class StartupFixture : IAsyncDisposable
 {
-    private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("LLamaServerClient-start-模型-");
+    private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("LLamaServerClient-start-");
     private LLamaServer? server;
 
     internal StartupFixture()
     {
-        string source = Path.Combine(AppContext.BaseDirectory, "ServerProcessFixture");
-        foreach (string file in Directory.GetFiles(source))
-        {
-            File.Copy(file, this.GetPath(Path.GetFileName(file)));
-        }
-
-        File.Move(this.GetPath(OperatingSystem.IsWindows() ? "ServerProcessFixture.exe" : "ServerProcessFixture"),
-            this.GetPath(OperatingSystem.IsWindows() ? "llama-server.exe" : "llama-server"));
-        if (!OperatingSystem.IsWindows())
-        {
-            File.SetUnixFileMode(this.GetPath("llama-server"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        }
-
         this.Write("neutral.gguf", "fixture");
         this.Write("presets.ini", "fixture");
     }
 
+    internal string LauncherDirectory { get; } = Path.Combine(AppContext.BaseDirectory, "ServerProcessFixture", "launcher");
+    internal string ExecutablePath => Path.Combine(this.LauncherDirectory, OperatingSystem.IsWindows() ? "llama-server.exe" : "llama-server");
+    internal string DataDirectory => this.directory.FullName;
     internal int Port { get; set; } = FreePort();
     internal string Host { get; set; } = "127.0.0.1";
     internal string? TlsServerName { get; set; }
@@ -43,6 +33,11 @@ internal sealed class StartupFixture : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (!Directory.Exists(this.DataDirectory))
+        {
+            return;
+        }
+
         if (this.server is not null)
         {
             await this.server.DisposeAsync();
@@ -75,7 +70,7 @@ internal sealed class StartupFixture : IAsyncDisposable
             }
             catch (Exception error) when (!deletion.IsCancellationRequested && error is IOException or UnauthorizedAccessException)
             {
-                // Windows can briefly retain an apphost image mapping after process exit has been confirmed.
+                // Windows can briefly retain file handles after process exit has been confirmed.
                 await Task.Delay(10);
             }
         }
@@ -86,6 +81,14 @@ internal sealed class StartupFixture : IAsyncDisposable
         using TcpListener listener = new(IPAddress.Loopback, 0);
         listener.Start();
         return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+
+    internal static void RequireWildcardNetworkBinding()
+    {
+        if (OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("LLAMA_SERVER_TEST_WILDCARD_BIND") != "1")
+        {
+            Assert.Inconclusive("Wildcard listeners on Windows require LLAMA_SERVER_TEST_WILDCARD_BIND=1 and a scoped firewall rule for the staged launcher.");
+        }
     }
 
     internal string GetPath(string name) => Path.Combine(this.directory.FullName, name);
@@ -113,14 +116,14 @@ internal sealed class StartupFixture : IAsyncDisposable
         ServerParameters parameters = router
             ? new RouterParameters
             {
-                Path = this.directory.FullName, ModelsPreset = this.GetPath("presets.ini"), Host = this.Host, Port = this.Port,
+                Path = this.LauncherDirectory, ModelsPreset = this.GetPath("presets.ini"), Host = this.Host, Port = this.Port,
                 StartupTimeout = this.Timeout, ApiKey = "fixture-key", TlsServerName = this.TlsServerName, ServerTrust = this.Trust,
                 SslCertFile = this.Exists("certificate.pem") ? this.GetPath("certificate.pem") : null,
                 SslKeyFile = this.Exists("key.pem") ? this.GetPath("key.pem") : null
             }
             : new ModelParameters
             {
-                Path = this.directory.FullName, Model = this.GetPath("neutral.gguf"), Host = this.Host, Port = this.Port,
+                Path = this.LauncherDirectory, Model = this.GetPath("neutral.gguf"), Host = this.Host, Port = this.Port,
                 StartupTimeout = this.Timeout, ApiKey = "fixture-key", TlsServerName = this.TlsServerName, ServerTrust = this.Trust,
                 SslCertFile = this.Exists("certificate.pem") ? this.GetPath("certificate.pem") : null,
                 SslKeyFile = this.Exists("key.pem") ? this.GetPath("key.pem") : null
