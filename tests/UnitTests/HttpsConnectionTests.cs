@@ -1,6 +1,9 @@
 using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using System.Text.Json;
 using LLamaServerClient;
 using Microsoft.Extensions.AI;
@@ -247,6 +250,42 @@ public sealed class HttpsConnectionTests
         await server.DisposeAsync().AsTask().WaitAsync(Watchdog);
         await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => httpClient.GetAsync(endpoint.BaseUri));
         Assert.AreEqual(IntPtr.Zero, ownedCertificate.Handle);
+    }
+
+    [TestMethod]
+    public async Task WithheldResponseConnectionSignalsClosureAfterTcpReset()
+    {
+        using X509Certificate2 certificate = TestCertificates.CreateServer();
+        await using LoopbackHttpsServer endpoint = new(certificate) { WithholdResponses = true };
+        using CancellationTokenSource timeout = new(Watchdog);
+        using TcpClient connection = new(AddressFamily.InterNetwork);
+        await connection.ConnectAsync(IPAddress.Loopback, endpoint.BaseUri.Port, timeout.Token);
+        await using SslStream stream = new(connection.GetStream(), leaveInnerStreamOpen: true);
+        X509ChainPolicy policy = new()
+        {
+            TrustMode = X509ChainTrustMode.CustomRootTrust,
+            RevocationMode = X509RevocationMode.NoCheck
+        };
+        policy.CustomTrustStore.Add(certificate);
+        await stream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+        {
+            TargetHost = "localhost",
+            CertificateChainPolicy = policy
+        }, timeout.Token);
+        await stream.WriteAsync(Encoding.ASCII.GetBytes("GET /props HTTP/1.1\r\nHost: localhost\r\n\r\n"), timeout.Token);
+        await stream.FlushAsync(timeout.Token);
+        await endpoint.FirstRequest.Task.WaitAsync(Watchdog);
+
+        // Close TCP before disposing SslStream so the peer receives a reset instead of TLS EOF.
+        connection.LingerState = new LingerOption(true, 0);
+        connection.Dispose();
+
+        await endpoint.RequestConnectionClosed.Task.WaitAsync(Watchdog);
+        Assert.IsTrue(endpoint.ConnectionErrors.TryDequeue(out Exception? error));
+        Assert.IsInstanceOfType<IOException>(error);
+        Assert.IsInstanceOfType<SocketException>(error.InnerException);
+        Assert.IsTrue(((SocketException)error.InnerException).SocketErrorCode is
+            SocketError.ConnectionReset or SocketError.ConnectionAborted);
     }
 
     private static object Field(object instance, string name)

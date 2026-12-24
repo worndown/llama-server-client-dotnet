@@ -186,7 +186,18 @@ internal sealed class LoopbackHttpsServer : IAsyncDisposable
                 this.FirstRequest.TrySetResult();
                 if (this.WithholdResponses)
                 {
-                    int count = await stream.ReadAsync(new byte[1], token);
+                    int count = 0;
+                    try
+                    {
+                        count = await stream.ReadAsync(new byte[1], token);
+                    }
+                    catch (IOException error) when (!token.IsCancellationRequested &&
+                        error.InnerException is SocketException { SocketErrorCode: SocketError.ConnectionReset or SocketError.ConnectionAborted })
+                    {
+                        // Client cancellation may reset TCP instead of returning TLS EOF.
+                        this.ConnectionErrors.Enqueue(error);
+                    }
+
                     if (count != 0)
                     {
                         throw new IOException("Unexpected data while waiting for client cancellation.");
