@@ -10,5 +10,6 @@ internal interface IServerProcess
     Task<Exception> Failure { get; }
     bool IsAlive { get; }
     bool IsStopping { get; }
+    int? ExitCode => this.Exit.IsCompletedSuccessfully ? this.Exit.Result : null;
     Task StopAsync(bool rollback = false);
 }

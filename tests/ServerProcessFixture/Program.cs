@@ -6,7 +6,7 @@ using System.Text.Json;
 namespace ServerProcessFixture;
 
 /// <summary>
-/// Provides deterministic process and pipe behavior without llama.cpp or network access.
+/// Provides deterministic process, pipe and loopback server behavior without llama.cpp.
 /// </summary>
 internal static class Program
 {
@@ -17,6 +17,7 @@ internal static class Program
         Directory.CreateDirectory(directory);
         int code = int.Parse(GetOption(args, "--fixture-exit-code") ?? "0");
         File.WriteAllText(Path.Combine(directory, "pid"), Environment.ProcessId.ToString());
+        if (mode == "http") { return await FixtureHttpServer.RunAsync(args, directory, code); }
         if (mode == "echo")
         {
             // Echo tests contain nonsecret arguments only. Never persist credentials supplied by SDK tests.
@@ -115,7 +116,7 @@ internal static class Program
         return code;
     }
 
-    private static string? GetOption(string[] arguments, string name)
+    internal static string? GetOption(string[] arguments, string name)
     {
         int index = Array.IndexOf(arguments, name);
         return index >= 0 && index + 1 < arguments.Length ? arguments[index + 1] : null;

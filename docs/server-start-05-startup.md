@@ -84,10 +84,26 @@ Include no secret arguments or raw process lines. Distinguish a failed key check
 
 ## Success criteria
 
-- [ ] Controlled tests using [TestHttpMessageHandler](../tests/UnitTests/TestHttpMessageHandler.cs), [ControlledEventStream](../tests/UnitTests/ControlledEventStream.cs) and fake time assert exact request order, retry delays, overall timeout, role and bearer handling. Blocking each discovery stage in turn proves the factory cannot complete early.
-- [ ] Extend the process fixture with loopback HTTP and HTTPS listeners implementing health, props, models, per-model properties and an open SSE response. Run both public factories through this fixture. Cover 503 to 200, authenticated requests, IPv6 where available, prefixed paths, redirects and silent output.
-- [ ] Test DNS and IP certificate identities, private CA and self-signed trust, and an HTTPS reconnect. Verify the socket still reaches the owned IP when the DNS name cannot resolve. A certificate error stops startup and releases the child without sending a bearer key or attempting HTTP.
-- [ ] Return a real-shaped single-model listing without `status`. Withhold SSE events and assert immediate inference works. Replay `loaded` while delaying the refresh, then simulate a reconnect and verify readiness recovers. Also cover sleeping, explicit nonresident and malformed entries, and explicit embedding and reranking modes with neutral filenames.
-- [ ] Cover pre-cancellation and cancellation or exit during binding, probe body, backoff, discovery, property reads, SSE open and final handoff. Every unsuccessful case leaves no live fixture, pending HTTP work, open reader or startup timer. Cancellation after success leaves the server usable.
-- [ ] A pre-existing healthy server, a competitor winning the bind race and a later replacement on the same port receive no SDK credentials. None is adopted or stopped. Concurrent starts on distinct ports remain independent.
-- [ ] Bad health payloads, 401/403, malformed discovery, a mismatched role, an invalid single-model count and a failed SSE handshake fail once with the expected cause. Existing `ConnectAsync` and `CheckHealthAsync` tests still pass.
+- [x] Controlled tests using [TestHttpMessageHandler](../tests/UnitTests/TestHttpMessageHandler.cs), [ControlledEventStream](../tests/UnitTests/ControlledEventStream.cs) and fake time assert exact request order, retry delays, overall timeout, role and bearer handling. Blocking each discovery stage in turn proves the factory cannot complete early.
+- [x] Extend the process fixture with loopback HTTP and HTTPS listeners implementing health, props, models, per-model properties and an open SSE response. Run both public factories through this fixture. Cover 503 to 200, authenticated requests, IPv6 where available, prefixed paths, redirects and silent output.
+- [x] Test DNS and IP certificate identities, private CA and self-signed trust, and an HTTPS reconnect. Verify the socket still reaches the owned IP when the DNS name cannot resolve. A certificate error stops startup and releases the child without sending a bearer key or attempting HTTP.
+- [x] Return a real-shaped single-model listing without `status`. Withhold SSE events and assert immediate inference works. Replay `loaded` while delaying the refresh, then simulate a reconnect and verify readiness recovers. Also cover sleeping, explicit nonresident and malformed entries, and explicit embedding and reranking modes with neutral filenames.
+- [x] Cover pre-cancellation and cancellation or exit during binding, probe body, backoff, discovery, property reads, SSE open and final handoff. Every unsuccessful case leaves no live fixture, pending HTTP work, open reader or startup timer. Cancellation after success leaves the server usable.
+- [x] A pre-existing healthy server, a competitor winning the bind race and a later replacement on the same port receive no SDK credentials. None is adopted or stopped. Concurrent starts on distinct ports remain independent.
+- [x] Bad health payloads, 401/403, malformed discovery, a mismatched role, an invalid single-model count and a failed SSE handshake fail once with the expected cause. Existing `ConnectAsync` and `CheckHealthAsync` tests still pass.
+
+## Verification evidence
+
+The offline startup coverage is in [ServerStartupTests](../tests/UnitTests/ServerStartupTests.cs), with separate files for [readiness](../tests/UnitTests/ServerStartupTests.Readiness.cs), [interruption](../tests/UnitTests/ServerStartupTests.Interruption.cs), [events](../tests/UnitTests/ServerStartupTests.Events.cs), [public factory runs](../tests/UnitTests/ServerStartupTests.Fixture.cs) and [unrelated listeners](../tests/UnitTests/ServerStartupTests.Ownership.cs). [ServerSocketOwnershipTests](../tests/UnitTests/ServerSocketOwnershipTests.cs) verifies accepted sockets before any HTTP bytes and checks Linux endpoint records independently of the host OS. The [process fixture](../tests/ServerProcessFixture/FixtureHttpServer.cs) uses real loopback TCP and TLS connections without llama.cpp or a model.
+
+Verified on Windows x64, OS version 10.0.26300, using .NET SDK 11.0.101 and the .NET 10 target. The socket checks ran as an ordinary user without administrator elevation. All 128 startup and ownership rows passed, including IPv6, IPv4-mapped IPv6 and wildcard listeners. The initial subscription also preserves properties-derived modalities when a status-less listing omits architecture, so replay and reconciliation cannot disable immediate text inference.
+
+The solution build passed with zero warnings and errors. The full unit suite passed 2,666 rows, with two Linux-only signal rows skipped on Windows, for 2,668 total. All 31 offline `ChatHarness` rows passed. Failed launches and successful disposal runs confirmed child exit; the final process check found no live test fixture.
+
+Owned socket verification is implemented for Windows TCP owner PID tables and Linux child descriptors matched to TCP records in the child's network namespace. Linux process execution has not been verified in this environment; no Linux runtime or WSL installation is available. Other platforms, including macOS, fail with a specific ownership diagnostic before HTTP or TLS data is sent. Cross-platform and native llama.cpp release verification remains in [phase 6](server-start-06-verification.md).
+
+Run the offline startup coverage from the repository root:
+
+```powershell
+dotnet test tests/UnitTests/UnitTests.csproj --no-restore --filter "FullyQualifiedName~ServerStartupTests|FullyQualifiedName~ServerSocketOwnershipTests"
+```

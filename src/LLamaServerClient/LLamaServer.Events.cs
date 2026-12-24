@@ -11,11 +11,11 @@ namespace LLamaServerClient;
 public partial class LLamaServer
 {
     private readonly Dictionary<Model, ModelLifecycle> lifecycle = new(ReferenceEqualityComparer.Instance);
-    private long registryRevision;
-    private long lifecycleSequence;
-    private SseTiming timing = new();
     private ExceptionDispatchInfo? eventFailure;
-    
+    private long lifecycleSequence;
+    private long registryRevision;
+    private SseTiming timing = new();
+
     /// <summary>
     /// The terminal event-processing failure, or null while processing remains available.
     /// </summary>
@@ -34,6 +34,80 @@ public partial class LLamaServer
     {
         LLamaServer server = new(baseUri, httClient: httpClient) { timing = timing };
         return ConnectInitializedAsync(server, cancellationToken);
+    }
+
+    /// <summary>
+    /// Identifies transient HTTP, transport, cancellation, and deadline failures eligible for retry.
+    /// </summary>
+    private static bool IsRecoverable(Exception error)
+    {
+        for (Exception? cause = error; cause is not null; cause = cause.InnerException)
+        {
+            if (cause is ServerOwnershipException)
+            {
+                return false;
+            }
+        }
+
+        return error switch
+        {
+            HttpRequestException { StatusCode: { } status } =>
+                status is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests || (int)status >= 500,
+            HttpRequestException or IOException or OperationCanceledException or TimeoutException => true,
+            _ => false
+        };
+    }
+
+    /// <summary>
+    /// Reads events into the session channel and completes the writer when reading stops.
+    /// </summary>
+    private static async Task ReadEventsAsync(ServerEventConnection connection, ChannelWriter<SseItem<string>> writer, CancellationToken token)
+    {
+        try
+        {
+            await foreach (SseItem<string> item in connection.ReadAsync(token).ConfigureAwait(false))
+            {
+                writer.TryWrite(item);
+            }
+        }
+        finally
+        {
+            writer.TryComplete();
+        }
+    }
+
+    /// <summary>
+    /// Converts library deadline cancellation to a timeout while preserving caller cancellation.
+    /// </summary>
+    private static async Task<T> WithDeadlineAsync<T>(Func<Task<T>> operation, CancellationToken token,
+        CancellationToken deadline, string message)
+    {
+        try
+        {
+            return await operation().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException error) when (deadline.IsCancellationRequested && !token.IsCancellationRequested)
+        {
+            throw new TimeoutException(message, error);
+        }
+    }
+
+    /// <summary>
+    /// Awaits stopped session work, ignoring cancellation and tracing other failures.
+    /// </summary>
+    private static async Task ObserveStoppedTaskAsync(Task task)
+    {
+        try
+        {
+            await task.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception error)
+        {
+            Trace.TraceError("Stopped SSE work failed: {0}", error);
+        }
     }
 
     /// <summary>
@@ -100,7 +174,7 @@ public partial class LLamaServer
             }
         }
         catch (Exception error) when (token.IsCancellationRequested &&
-            error is OperationCanceledException or HttpRequestException or IOException or ObjectDisposedException)
+                                      error is OperationCanceledException or HttpRequestException or IOException or ObjectDisposedException)
         {
         }
         catch (Exception) when (token.IsCancellationRequested)
@@ -123,17 +197,6 @@ public partial class LLamaServer
         }
     }
 
-    /// <summary>
-    /// Identifies transient HTTP, transport, cancellation, and deadline failures eligible for retry.
-    /// </summary>
-    private static bool IsRecoverable(Exception error) => error switch
-    {
-        HttpRequestException { StatusCode: { } status } =>
-            status is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests || (int)status >= 500,
-        HttpRequestException or IOException or OperationCanceledException or TimeoutException => true,
-        _ => false
-    };
-
     // Only this loop applies lifecycle changes, snapshots and refresh results.
     // The reader and HTTP tasks run concurrently and are all awaited on shutdown.
     /// <summary>
@@ -148,7 +211,7 @@ public partial class LLamaServer
         Action stopped)
     {
         using CancellationTokenSource session = CancellationTokenSource.CreateLinkedTokenSource(token);
-        
+
         List<RefreshWork> refreshes = [];
         Dictionary<string, BufferedLifecycle> unknownEvents = new(StringComparer.Ordinal);
         Channel<SseItem<string>> events = Channel.CreateUnbounded<SseItem<string>>(
@@ -158,6 +221,7 @@ public partial class LLamaServer
                 SingleWriter = true
             });
         Task reader = ReadEventsAsync(connection, events.Writer, session.Token);
+
         // Subscribe before requesting a snapshot to close the initial enumeration gap.
         Reconciliation? snapshot = this.StartReconciliation(session.Token, reconcile ? deadline.Token : null, initialSubscription: !reconcile);
         Task<bool> available = events.Reader.WaitToReadAsync(session.Token).AsTask();
@@ -330,24 +394,6 @@ public partial class LLamaServer
     }
 
     /// <summary>
-    /// Reads events into the session channel and completes the writer when reading stops.
-    /// </summary>
-    private static async Task ReadEventsAsync(ServerEventConnection connection, ChannelWriter<SseItem<string>> writer, CancellationToken token)
-    {
-        try
-        {
-            await foreach (SseItem<string> item in connection.ReadAsync(token).ConfigureAwait(false))
-            {
-                writer.TryWrite(item);
-            }
-        }
-        finally
-        {
-            writer.TryComplete();
-        }
-    }
-
-    /// <summary>
     /// Invalidates refresh generations and marks all model states unknown after a session ends.
     /// </summary>
     private void InvalidateModelStates()
@@ -364,11 +410,17 @@ public partial class LLamaServer
     /// </summary>
     private void ApplyLifecycle(Model model, ModelEventDataDto data, List<RefreshWork> refreshes, CancellationToken token)
     {
+        bool duplicateLoaded = this.ownedSingleModel && data is LoadedDataDto &&
+                               model.Status == ModelStatus.Loaded && model.PropertiesInitialized;
         this.AdvanceLifecycle(model, refreshes);
         switch (data)
         {
             case LoadedDataDto loaded:
-                model.SetModelStatus(ModelStatus.Loading);
+                if (!duplicateLoaded)
+                {
+                    model.SetModelStatus(ModelStatus.Loading);
+                }
+
                 model.UpdateLoadedModel(loaded);
                 this.StartRefresh(model, refreshes, token);
                 break;
@@ -544,6 +596,7 @@ public partial class LLamaServer
             Model model = this.CreateModel(dto);
             this.models.Add(id, model);
             this.lifecycle.Add(model, new ModelLifecycle());
+
             // Loaded is published only after the existing property refresh succeeds.
             if (model.Status == ModelStatus.Loaded)
             {
@@ -585,7 +638,20 @@ public partial class LLamaServer
         this.AdvanceLifecycle(model, refreshes);
         ModelStatus status = Model.ConvertStatus(dto.Status.Value);
         bool propertiesInitialized = model.PropertiesInitialized;
-        model.UpdateModelInfo(dto);
+
+        // Status-less single-model listings can also omit modalities. Keep properties-derived capabilities ready.
+        model.UpdateModelInfo(dto, preserveModalities: this.ownedSingleModel && !dto.HasStatus && propertiesInitialized);
+        if (this.ownedSingleModel && !dto.HasStatus)
+        {
+            if (!(initialSubscription && propertiesInitialized && model.Status is ModelStatus.Loaded or ModelStatus.Sleeping))
+            {
+                model.SetModelStatus(ModelStatus.Loading);
+                this.StartRefresh(model, refreshes, token);
+            }
+
+            return;
+        }
+
         // Properties already initialized during connection need no duplicate startup refresh.
         // Later snapshots refresh retained loaded models as well as newly loaded models.
         if (status == ModelStatus.Loaded)
@@ -619,7 +685,8 @@ public partial class LLamaServer
         Dictionary<string, ModelDto> listed = ResponseValidation.ValidateModels(result);
         if (!this.RouterMode && listed.Count != 1)
         {
-            throw new InvalidOperationException($"Single-model server must list exactly 1 model; actual count: {listed.Count}.");
+            string stage = this.processOwner is not null ? $" During model discovery at {this.BaseUri}." : "";
+            throw new InvalidOperationException($"Single-model server must list exactly 1 model; actual count: {listed.Count}.{stage}");
         }
 
         return listed;
@@ -698,40 +765,6 @@ public partial class LLamaServer
     }
 
     /// <summary>
-    /// Converts library deadline cancellation to a timeout while preserving caller cancellation.
-    /// </summary>
-    private static async Task<T> WithDeadlineAsync<T>(Func<Task<T>> operation, CancellationToken token,
-        CancellationToken deadline, string message)
-    {
-        try
-        {
-            return await operation().ConfigureAwait(false);
-        }
-        catch (OperationCanceledException error) when (deadline.IsCancellationRequested && !token.IsCancellationRequested)
-        {
-            throw new TimeoutException(message, error);
-        }
-    }
-
-    /// <summary>
-    /// Awaits stopped session work, ignoring cancellation and tracing other failures.
-    /// </summary>
-    private static async Task ObserveStoppedTaskAsync(Task task)
-    {
-        try
-        {
-            await task.ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception error)
-        {
-            Trace.TraceError("Stopped SSE work failed: {0}", error);
-        }
-    }
-
-    /// <summary>
     /// Tracks the generation used to reject stale model updates.
     /// </summary>
     private sealed class ModelLifecycle
@@ -755,8 +788,12 @@ public partial class LLamaServer
     /// <param name="Timeout">The property refresh deadline source.</param>
     /// <param name="Cancellation">The linked refresh cancellation source.</param>
     /// <param name="Task">The pending model properties response.</param>
-    private sealed record RefreshWork(Model Model, long Generation, CancellationTokenSource Timeout,
-        CancellationTokenSource Cancellation, Task<ModelPropsDto> Task) : IDisposable
+    private sealed record RefreshWork(
+        Model Model,
+        long Generation,
+        CancellationTokenSource Timeout,
+        CancellationTokenSource Cancellation,
+        Task<ModelPropsDto> Task) : IDisposable
     {
         /// <summary>
         /// Disposes the refresh cancellation sources after work has stopped.
@@ -778,9 +815,14 @@ public partial class LLamaServer
     /// <param name="Timeout">The reconciliation deadline source.</param>
     /// <param name="Cancellation">The linked request cancellation source.</param>
     /// <param name="Task">The pending model list response.</param>
-    private sealed record Reconciliation(Dictionary<Model, long> Generations, long RegistryRevision, long LifecycleSequence,
-        bool InitialSubscription, CancellationTokenSource Timeout,
-        CancellationTokenSource Cancellation, Task<ModelsResponseDto> Task) : IDisposable
+    private sealed record Reconciliation(
+        Dictionary<Model, long> Generations,
+        long RegistryRevision,
+        long LifecycleSequence,
+        bool InitialSubscription,
+        CancellationTokenSource Timeout,
+        CancellationTokenSource Cancellation,
+        Task<ModelsResponseDto> Task) : IDisposable
     {
         /// <summary>
         /// Disposes the snapshot cancellation sources after work has stopped.

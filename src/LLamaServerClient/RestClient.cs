@@ -53,24 +53,6 @@ internal sealed class RestClient : IDisposable
         this.ownsHttpClient = ownsHttpClient;
     }
 
-    /// <summary>
-    /// Creates an SDK-owned transport with connection routing configured before the first request.
-    /// </summary>
-    /// <remarks>The returned REST client owns the handler, HTTP client, and trust certificate.</remarks>
-    internal static RestClient CreateOwned(Uri baseUri, string? apiKey, ServerCertificateTrust? serverTrust, SocketsHttpHandler handler)
-    {
-        ArgumentNullException.ThrowIfNull(handler);
-        try
-        {
-            return new RestClient(baseUri, apiKey, httpClient: null, serverTrust, handler);
-        }
-        catch
-        {
-            handler.Dispose();
-            throw;
-        }
-    }
-
     private RestClient(Uri baseUri, string? apiKey, HttpClient? httpClient, ServerCertificateTrust? serverTrust, SocketsHttpHandler? handler)
     {
         ValidateBaseUri(baseUri);
@@ -102,7 +84,7 @@ internal sealed class RestClient : IDisposable
             }
 
             X509RevocationMode revocationMode = handler.SslOptions.CertificateChainPolicy?.RevocationMode ??
-                handler.SslOptions.CertificateRevocationCheckMode;
+                                                handler.SslOptions.CertificateRevocationCheckMode;
             handler.SslOptions.CertificateChainPolicy = null;
             handler.SslOptions.RemoteCertificateValidationCallback = null;
             handler.SslOptions.CertificateRevocationCheckMode = revocationMode;
@@ -137,20 +119,6 @@ internal sealed class RestClient : IDisposable
     /// Gets the configured base URI without changing endpoint resolution.
     /// </summary>
     internal Uri BaseUri => this.baseUri;
-
-    /// <summary>
-    /// Requires an absolute HTTP or HTTPS URI without embedded user information.
-    /// </summary>
-    internal static void ValidateBaseUri(Uri baseUri)
-    {
-        ArgumentNullException.ThrowIfNull(baseUri);
-        if (!baseUri.IsAbsoluteUri ||
-            (baseUri.Scheme != Uri.UriSchemeHttp && baseUri.Scheme != Uri.UriSchemeHttps) ||
-            baseUri.UserInfo.Length != 0)
-        {
-            throw new ArgumentException("The base URI must be an absolute HTTP or HTTPS URI without user information.", nameof(baseUri));
-        }
-    }
 
     /// <summary>
     /// Disposes the HTTP client if this REST client created it.
@@ -216,14 +184,16 @@ internal sealed class RestClient : IDisposable
         object? body = null,
         bool ensureSuccess = true,
         CancellationToken cancellationToken = default,
-        Func<HttpStatusCode, ServerError?, bool>? tolerateError = null)
+        Func<HttpStatusCode, ServerError?, bool>? tolerateError = null,
+        bool authenticate = true,
+        Func<HttpStatusCode, bool>? acceptStatus = null)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
         ArgumentNullException.ThrowIfNull(method);
         cancellationToken.ThrowIfCancellationRequested();
 
         using HttpRequestMessage request = new(method, this.ResolveEndpoint(endpoint));
-        if (!string.IsNullOrEmpty(this.apiKey))
+        if (authenticate && !string.IsNullOrEmpty(this.apiKey))
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", this.apiKey);
         }
@@ -238,6 +208,11 @@ internal sealed class RestClient : IDisposable
             request,
             HttpCompletionOption.ResponseHeadersRead,
             cancellationToken).ConfigureAwait(false);
+
+        if (acceptStatus is not null && !acceptStatus(response.StatusCode))
+        {
+            throw CreateHttpException(response, error: null);
+        }
 
         if (ensureSuccess && !response.IsSuccessStatusCode)
         {
@@ -319,6 +294,56 @@ internal sealed class RestClient : IDisposable
     }
 
     /// <summary>
+    /// Creates an SDK-owned transport with connection routing configured before the first request.
+    /// </summary>
+    /// <remarks>The returned REST client owns the handler, HTTP client, and trust certificate.</remarks>
+    internal static RestClient CreateOwned(Uri baseUri, string? apiKey, ServerCertificateTrust? serverTrust, SocketsHttpHandler handler)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        try
+        {
+            return new RestClient(baseUri, apiKey, httpClient: null, serverTrust, handler);
+        }
+        catch
+        {
+            handler.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Requires an absolute HTTP or HTTPS URI without embedded user information.
+    /// </summary>
+    internal static void ValidateBaseUri(Uri baseUri)
+    {
+        ArgumentNullException.ThrowIfNull(baseUri);
+        if (!baseUri.IsAbsoluteUri ||
+            (baseUri.Scheme != Uri.UriSchemeHttp && baseUri.Scheme != Uri.UriSchemeHttps) ||
+            baseUri.UserInfo.Length != 0)
+        {
+            throw new ArgumentException("The base URI must be an absolute HTTP or HTTPS URI without user information.", nameof(baseUri));
+        }
+    }
+
+    /// <summary>
+    /// Resolves an endpoint against the base URI and rejects a different origin or embedded user information.
+    /// </summary>
+    internal Uri ResolveEndpoint(string endpoint)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(endpoint);
+        if (!Uri.TryCreate(this.baseUri, endpoint, out Uri? uri) ||
+            uri.Scheme != this.baseUri.Scheme ||
+            uri.Host != this.baseUri.Host ||
+            uri.Port != this.baseUri.Port ||
+            uri.UserInfo.Length != 0)
+        {
+            throw new ArgumentException("The endpoint must resolve to the base URI origin without user information.", nameof(endpoint));
+        }
+
+        return uri;
+    }
+
+    /// <summary>
     /// Reads server error details, returning null for malformed or missing error objects.
     /// </summary>
     private static async Task<ServerError?> ReadErrorAsync(HttpResponseMessage response, CancellationToken token)
@@ -335,11 +360,15 @@ internal sealed class RestClient : IDisposable
             }
 
             int? code = error.TryGetProperty("code", out JsonElement codeValue) &&
-                codeValue.ValueKind == JsonValueKind.Number &&
-                codeValue.TryGetInt32(out int number) ? number : null;
+                        codeValue.ValueKind == JsonValueKind.Number &&
+                        codeValue.TryGetInt32(out int number)
+                ? number
+                : null;
 
             string? message = error.TryGetProperty("message", out JsonElement messageValue) &&
-                messageValue.ValueKind == JsonValueKind.String ? messageValue.GetString() : null;
+                              messageValue.ValueKind == JsonValueKind.String
+                ? messageValue.GetString()
+                : null;
 
             return new ServerError(code, message);
         }
@@ -366,23 +395,5 @@ internal sealed class RestClient : IDisposable
         }
 
         return new HttpRequestException(message, null, response.StatusCode);
-    }
-
-    /// <summary>
-    /// Resolves an endpoint against the base URI and rejects a different origin or embedded user information.
-    /// </summary>
-    internal Uri ResolveEndpoint(string endpoint)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(endpoint);
-        if (!Uri.TryCreate(this.baseUri, endpoint, out Uri? uri) ||
-            uri.Scheme != this.baseUri.Scheme ||
-            uri.Host != this.baseUri.Host ||
-            uri.Port != this.baseUri.Port ||
-            uri.UserInfo.Length != 0)
-        {
-            throw new ArgumentException("The endpoint must resolve to the base URI origin without user information.", nameof(endpoint));
-        }
-
-        return uri;
     }
 }

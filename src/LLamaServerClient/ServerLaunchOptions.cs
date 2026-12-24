@@ -29,29 +29,48 @@ internal static class ServerLaunchOptions
         [nameof(RouterParameters.ModelsPreset)] = ["models-preset"],
         [nameof(RouterParameters.ModelsMax)] = ["models-max"]
     };
+
     private static readonly Dictionary<string, string> ReservedProperties = TypedOptions
         .SelectMany(entry => entry.Value.Select(name => KeyValuePair.Create(name, entry.Key)))
         .ToDictionary(StringComparer.Ordinal);
+
     private static readonly HashSet<string> IncompatibleOptions = ["reuse-port", "model-url", "hf-repo", "docker-repo"];
     private static readonly HashSet<string> RouterOptions = ["models-dir", "models-autoload", "no-models-autoload", "models-memory-margin", "service-sock"];
 
     internal static string GetName(string propertyName) => TypedOptions[propertyName][0];
 
-    internal static string[] BuildAdditionalArguments(ServerParameters parameters, out string apiPrefix)
+    internal static string[] BuildAdditionalArguments(ServerParameters parameters, out string apiPrefix, out ServerModelKind? modelKind)
     {
         List<string> arguments = [];
         HashSet<string> names = new(StringComparer.Ordinal);
         apiPrefix = "";
-        foreach (var entry in parameters.AdditionalProperties.ToArray())
+        modelKind = null;
+        foreach (KeyValuePair<string, object> entry in parameters.AdditionalProperties.ToArray())
         {
             string name = NormalizeName(entry.Key);
-            if (!names.Add(name)) { throw InvalidOption(entry.Key, "Duplicate normalized option name."); }
+            if (entry.Value is not false)
+            {
+                if (name is "rerank" or "reranking")
+                {
+                    modelKind = ServerModelKind.Reranking;
+                }
+                else if (name is "embedding" or "embeddings" && modelKind != ServerModelKind.Reranking)
+                {
+                    modelKind = ServerModelKind.Embedding;
+                }
+            }
+
+            if (!names.Add(name))
+            {
+                throw InvalidOption(entry.Key, "Duplicate normalized option name.");
+            }
+
             if (ReservedProperties.TryGetValue(name, out string? property))
             {
                 throw InvalidOption(entry.Key, $"This option is reserved by {property}; set the typed property instead.");
             }
 
-            if (IncompatibleOptions.Contains(name) || parameters is ModelParameters && RouterOptions.Contains(name))
+            if (IncompatibleOptions.Contains(name) || (parameters is ModelParameters && RouterOptions.Contains(name)))
             {
                 throw InvalidOption(entry.Key, "This option is incompatible with the owned launch mode.");
             }
@@ -67,7 +86,10 @@ internal static class ServerLaunchOptions
                 arguments.Add("--api-prefix");
                 arguments.Add(apiPrefix);
             }
-            else { AddValue(arguments, name, entry.Value, entry.Key); }
+            else
+            {
+                AddValue(arguments, name, entry.Value, entry.Key);
+            }
         }
 
         return arguments.ToArray();
@@ -91,14 +113,26 @@ internal static class ServerLaunchOptions
         switch (value)
         {
             case bool enabled:
-                if (enabled) { arguments.Add(option); }
+                if (enabled)
+                {
+                    arguments.Add(option);
+                }
+
                 break;
             case string[] group:
                 AddGroup(arguments, option, group, key);
                 break;
             case string[][] groups:
-                if (groups.Length == 0) { throw InvalidOption(key, "Repeated options require at least one nonempty group."); }
-                foreach (string[] group in groups) { AddGroup(arguments, option, group, key); }
+                if (groups.Length == 0)
+                {
+                    throw InvalidOption(key, "Repeated options require at least one nonempty group.");
+                }
+
+                foreach (string[] group in groups)
+                {
+                    AddGroup(arguments, option, group, key);
+                }
+
                 break;
             default:
                 arguments.Add(option);
@@ -109,9 +143,16 @@ internal static class ServerLaunchOptions
 
     private static void AddGroup(List<string> arguments, string option, string[]? group, string key)
     {
-        if (group is null || group.Length == 0) { throw InvalidOption(key, "Option groups must be nonempty and contain no null entries."); }
+        if (group is null || group.Length == 0)
+        {
+            throw InvalidOption(key, "Option groups must be nonempty and contain no null entries.");
+        }
+
         arguments.Add(option);
-        foreach (string value in group) { arguments.Add(FormatValue(value, key)); }
+        foreach (string value in group)
+        {
+            arguments.Add(FormatValue(value, key));
+        }
     }
 
     private static string FormatValue(object? value, string key)
@@ -139,7 +180,11 @@ internal static class ServerLaunchOptions
         {
             for (int i = 0; i < segment.Length; i++)
             {
-                if (segment[i] != '%') { continue; }
+                if (segment[i] != '%')
+                {
+                    continue;
+                }
+
                 if (i + 2 >= segment.Length || !Uri.IsHexDigit(segment[i + 1]) || !Uri.IsHexDigit(segment[i + 2]))
                 {
                     throw InvalidOption(key, "api-prefix contains an invalid escape.");

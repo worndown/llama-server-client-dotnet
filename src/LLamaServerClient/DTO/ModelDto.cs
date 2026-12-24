@@ -20,6 +20,14 @@ internal sealed class ModelsResponseDto
 /// </summary>
 internal sealed class ModelDto
 {
+    private ModelStatusDto status = new();
+
+    /// <summary>
+    /// Distinguishes a single-model listing without status from an explicit status object.
+    /// </summary>
+    [JsonIgnore]
+    internal bool HasStatus { get; private set; }
+
     /// <summary>
     /// The model identity used in server requests.
     /// </summary>
@@ -60,7 +68,11 @@ internal sealed class ModelDto
     /// The model's reported lifecycle status and launch arguments.
     /// </summary>
     [JsonPropertyName("status")]
-    public ModelStatusDto Status { get; set; } = new();
+    public ModelStatusDto Status
+    {
+        get => this.status;
+        set { this.status = value; this.HasStatus = true; }
+    }
 
     /// <summary>
     /// The model's reported input and output modalities.

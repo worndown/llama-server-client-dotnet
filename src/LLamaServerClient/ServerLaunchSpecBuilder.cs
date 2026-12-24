@@ -22,7 +22,7 @@ internal static class ServerLaunchSpecBuilder
         bool isWindows, IEnumerable<string> searchDirectories)
     {
         ServerParametersValidator.Validate(parameters);
-        string[] extraArguments = ServerLaunchOptions.BuildAdditionalArguments(parameters, out string apiPrefix);
+        string[] extraArguments = ServerLaunchOptions.BuildAdditionalArguments(parameters, out string apiPrefix, out ServerModelKind? modelKind);
         workingDirectory = Path.GetFullPath(workingDirectory);
         if (!Directory.Exists(workingDirectory))
         {
@@ -33,7 +33,11 @@ internal static class ServerLaunchSpecBuilder
         List<string> arguments = [];
         Add(arguments, nameof(parameters.Host), parameters.Host);
         Add(arguments, nameof(parameters.Port), parameters.Port);
-        if (parameters.ApiKey is not null) { Add(arguments, nameof(parameters.ApiKey), parameters.ApiKey); }
+        if (parameters.ApiKey is not null)
+        {
+            Add(arguments, nameof(parameters.ApiKey), parameters.ApiKey);
+        }
+
         if (parameters.SslKeyFile is not null)
         {
             Add(arguments, nameof(parameters.SslKeyFile), ResolveFile(parameters.SslKeyFile, workingDirectory, nameof(parameters.SslKeyFile)));
@@ -47,7 +51,11 @@ internal static class ServerLaunchSpecBuilder
             case ModelParameters model:
                 mode = ServerLaunchMode.Model;
                 Add(arguments, nameof(model.Model), ResolveFile(model.Model, workingDirectory, nameof(model.Model)));
-                if (model.Projector is not null) { Add(arguments, nameof(model.Projector), ResolveFile(model.Projector, workingDirectory, nameof(model.Projector))); }
+                if (model.Projector is not null)
+                {
+                    Add(arguments, nameof(model.Projector), ResolveFile(model.Projector, workingDirectory, nameof(model.Projector)));
+                }
+
                 break;
             case RouterParameters router:
                 mode = ServerLaunchMode.Router;
@@ -58,7 +66,11 @@ internal static class ServerLaunchSpecBuilder
                 throw new ArgumentException("Use ModelParameters or RouterParameters for a launch.", nameof(parameters));
         }
 
-        if (mode == ServerLaunchMode.Model || parameters.HasExplicitContextSize) { Add(arguments, nameof(parameters.ContextSize), parameters.ContextSize); }
+        if (mode == ServerLaunchMode.Model || parameters.HasExplicitContextSize)
+        {
+            Add(arguments, nameof(parameters.ContextSize), parameters.ContextSize);
+        }
+
         AddSampling(arguments, parameters);
         arguments.AddRange(extraArguments);
 
@@ -72,20 +84,47 @@ internal static class ServerLaunchSpecBuilder
             Port = parameters.Port,
             Path = apiPrefix + "/"
         }.Uri;
-        return new ServerLaunchSpec(executable, workingDirectory, arguments, mode, connectionAddress,
+        return new ServerLaunchSpec(executable, workingDirectory, arguments, mode, bindAddress, connectionAddress,
             parameters.Port, baseUri, parameters.ServerTrust, parameters.ApiKey, parameters.StartupTimeout,
-            parameters.Output, parameters.OutputBufferCapacity, isWindows);
+            parameters.Output, parameters.OutputBufferCapacity, isWindows, modelKind);
     }
 
     private static void AddSampling(List<string> arguments, ServerParameters parameters)
     {
-        if (parameters.Temperature is { } temperature) { Add(arguments, nameof(parameters.Temperature), temperature); }
-        if (parameters.TopP is { } topP) { Add(arguments, nameof(parameters.TopP), topP); }
-        if (parameters.TopK is { } topK) { Add(arguments, nameof(parameters.TopK), topK); }
-        if (parameters.MinP is { } minP) { Add(arguments, nameof(parameters.MinP), minP); }
-        if (parameters.PresencePenalty is { } presencePenalty) { Add(arguments, nameof(parameters.PresencePenalty), presencePenalty); }
-        if (parameters.RepeatPenalty is { } repeatPenalty) { Add(arguments, nameof(parameters.RepeatPenalty), repeatPenalty); }
-        if (parameters.FrequencyPenalty is { } frequencyPenalty) { Add(arguments, nameof(parameters.FrequencyPenalty), frequencyPenalty); }
+        if (parameters.Temperature is { } temperature)
+        {
+            Add(arguments, nameof(parameters.Temperature), temperature);
+        }
+
+        if (parameters.TopP is { } topP)
+        {
+            Add(arguments, nameof(parameters.TopP), topP);
+        }
+
+        if (parameters.TopK is { } topK)
+        {
+            Add(arguments, nameof(parameters.TopK), topK);
+        }
+
+        if (parameters.MinP is { } minP)
+        {
+            Add(arguments, nameof(parameters.MinP), minP);
+        }
+
+        if (parameters.PresencePenalty is { } presencePenalty)
+        {
+            Add(arguments, nameof(parameters.PresencePenalty), presencePenalty);
+        }
+
+        if (parameters.RepeatPenalty is { } repeatPenalty)
+        {
+            Add(arguments, nameof(parameters.RepeatPenalty), repeatPenalty);
+        }
+
+        if (parameters.FrequencyPenalty is { } frequencyPenalty)
+        {
+            Add(arguments, nameof(parameters.FrequencyPenalty), frequencyPenalty);
+        }
     }
 
     private static void Add(List<string> arguments, string propertyName, string value)
@@ -118,9 +157,16 @@ internal static class ServerLaunchSpecBuilder
         foreach (string entry in searchDirectories)
         {
             string searchDirectory = isWindows ? entry.Trim('"') : entry;
-            if (searchDirectory.Length == 0) { continue; }
+            if (searchDirectory.Length == 0)
+            {
+                continue;
+            }
+
             string candidate = Path.GetFullPath(Path.Combine(searchDirectory, name), workingDirectory);
-            if (File.Exists(candidate)) { return candidate; }
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
         }
 
         throw new FileNotFoundException($"The {name} executable was not found on PATH.");

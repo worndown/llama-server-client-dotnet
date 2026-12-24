@@ -307,13 +307,16 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     /// <summary>
     /// Updates discovered modalities and available metadata without changing status.
     /// </summary>
-    internal void UpdateModelInfo(ModelDto dto)
+    internal void UpdateModelInfo(ModelDto dto, bool preserveModalities = false)
     {
         ResponseValidation.ValidateModel(dto, $"Model '{this.Id}'");
         lock (this.statusLock)
         {
-            this.InputModalities = ConvertModalities(dto.Architecture.InputModalities);
-            this.OutputModalities = ConvertModalities(dto.Architecture.OutputModalities);
+            if (!preserveModalities)
+            {
+                this.InputModalities = ConvertModalities(dto.Architecture.InputModalities);
+                this.OutputModalities = ConvertModalities(dto.Architecture.OutputModalities);
+            }
             this.MaxContextLength = dto.ContextLength ?? this.MaxContextLength;
 
             // Metadata is populated on loaded models

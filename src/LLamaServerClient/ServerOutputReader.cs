@@ -21,15 +21,26 @@ internal static class ServerOutputReader
             int count = await (read is null
                 ? reader.ReadAsync(buffer.AsMemory(), cancellationToken)
                 : read(reader, buffer.AsMemory(), cancellationToken)).ConfigureAwait(false);
-            if (count == 0) { break; }
-            if (!dispatcher.HasObserver) { continue; }
+            if (count == 0)
+            {
+                break;
+            }
+
+            if (!dispatcher.HasObserver)
+            {
+                continue;
+            }
+
             for (int i = 0; i < count; i++)
             {
                 char character = buffer[i];
                 if (carriageReturn)
                 {
                     carriageReturn = false;
-                    if (character == '\n') { continue; }
+                    if (character == '\n')
+                    {
+                        continue;
+                    }
                 }
 
                 if (character is '\r' or '\n')
@@ -44,8 +55,9 @@ internal static class ServerOutputReader
                 if (fragment.Length > MaximumFragmentLength)
                 {
                     int length = char.IsHighSurrogate(fragment[MaximumFragmentLength - 1]) &&
-                        char.IsLowSurrogate(fragment[MaximumFragmentLength])
-                        ? MaximumFragmentLength - 1 : MaximumFragmentLength;
+                                 char.IsLowSurrogate(fragment[MaximumFragmentLength])
+                        ? MaximumFragmentLength - 1
+                        : MaximumFragmentLength;
                     dispatcher.Post(new ServerOutputLine(stream, fragment.ToString(0, length), isPartial: true));
                     fragment.Remove(0, length);
                 }

@@ -11,11 +11,11 @@ internal sealed class ServerOutputDispatcher
     private readonly Channel<ServerOutputLine>? channel;
     private readonly Task dispatchTask;
     private Action<ServerOutputLine>? callback;
-    private long droppedCount;
     private long callbackFailureCount;
-    private long nextWarning;
-    private int interrupted;
     private int completed;
+    private long droppedCount;
+    private int interrupted;
+    private long nextWarning;
 
     internal ServerOutputDispatcher(Action<ServerOutputLine>? callback, int? capacity)
     {
@@ -49,7 +49,11 @@ internal sealed class ServerOutputDispatcher
 
     internal void Post(ServerOutputLine line)
     {
-        if (Volatile.Read(ref this.completed) != 0 || this.channel is null || this.channel.Writer.TryWrite(line)) { return; }
+        if (Volatile.Read(ref this.completed) != 0 || this.channel is null || this.channel.Writer.TryWrite(line))
+        {
+            return;
+        }
+
         long count = Interlocked.Increment(ref this.droppedCount);
         long now = Environment.TickCount64;
         long next = Interlocked.Read(ref this.nextWarning);
@@ -76,7 +80,9 @@ internal sealed class ServerOutputDispatcher
             Volatile.Write(ref this.callback, null);
             if (this.channel is { } queue)
             {
-                while (queue.Reader.TryRead(out _)) { }
+                while (queue.Reader.TryRead(out _))
+                {
+                }
             }
 
             Trace.TraceWarning("Server output dispatch interrupted at the shutdown deadline.");
@@ -101,10 +107,20 @@ internal sealed class ServerOutputDispatcher
     {
         await foreach (ServerOutputLine line in this.channel!.Reader.ReadAllAsync().ConfigureAwait(false))
         {
-            if (Volatile.Read(ref this.interrupted) != 0) { break; }
+            if (Volatile.Read(ref this.interrupted) != 0)
+            {
+                break;
+            }
+
             Action<ServerOutputLine>? handler = Volatile.Read(ref this.callback);
-            try { handler?.Invoke(line); }
-            catch (Exception) { Interlocked.Increment(ref this.callbackFailureCount); }
+            try
+            {
+                handler?.Invoke(line);
+            }
+            catch (Exception)
+            {
+                Interlocked.Increment(ref this.callbackFailureCount);
+            }
         }
     }
 }

@@ -12,11 +12,11 @@ namespace LLamaServerClient;
 public partial class LLamaServer : IDisposable, IAsyncDisposable
 {
     private readonly RestClient client;
-    private readonly Dictionary<string, Model> models = new Dictionary<string, Model>(StringComparer.Ordinal);
-    private IReadOnlyList<Model> modelSnapshot = Array.AsReadOnly(Array.Empty<Model>());
-    private readonly CancellationTokenSource cts = new CancellationTokenSource();
-    private readonly CancellationToken lifetimeToken;
+    private readonly CancellationTokenSource cts = new();
     private readonly Lock lifetimeLock = new();
+    private readonly CancellationToken lifetimeToken;
+    private readonly Dictionary<string, Model> models = new(StringComparer.Ordinal);
+    private IReadOnlyList<Model> modelSnapshot = Array.AsReadOnly(Array.Empty<Model>());
     private Task? shutdownTask;
 
     /// <summary>
@@ -78,6 +78,25 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     /// Gets a read-only snapshot of the server's current model registry.
     /// </summary>
     public IReadOnlyList<Model> Models => Volatile.Read(ref this.modelSnapshot);
+
+    /// <summary>
+    /// Ends the server client's lifetime and waits for background processing and resource cleanup.
+    /// </summary>
+    public ValueTask DisposeAsync()
+    {
+        return new ValueTask(this.BeginShutdown());
+    }
+
+    /// <summary>
+    /// Initiates shutdown without waiting for background processing and resource cleanup.
+    /// </summary>
+    /// <remarks>
+    /// Use <see cref="DisposeAsync"/> to wait for shutdown to finish.
+    /// </remarks>
+    public void Dispose()
+    {
+        _ = this.ObserveShutdownAsync(this.BeginShutdown());
+    }
 
     /// <summary>
     /// Occurs after models are added to or removed from the registry.
@@ -163,42 +182,6 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
-    /// Initializes a connection and completes shared cleanup before reporting failure.
-    /// </summary>
-    private static async Task<LLamaServer> ConnectInitializedAsync(LLamaServer server, CancellationToken cancellationToken)
-    {
-        try
-        {
-            await server.InitializeAsync(cancellationToken).ConfigureAwait(false);
-            return server;
-        }
-        catch
-        {
-            await server.CleanupFailedInitializationAsync().ConfigureAwait(false);
-            throw;
-        }
-    }
-
-    /// <summary>
-    /// Initiates shutdown without waiting for background processing and resource cleanup.
-    /// </summary>
-    /// <remarks>
-    /// Use <see cref="DisposeAsync"/> to wait for shutdown to finish.
-    /// </remarks>
-    public void Dispose()
-    {
-        _ = ObserveShutdownAsync(this.BeginShutdown());
-    }
-
-    /// <summary>
-    /// Ends the server client's lifetime and waits for background processing and resource cleanup.
-    /// </summary>
-    public ValueTask DisposeAsync()
-    {
-        return new ValueTask(this.BeginShutdown());
-    }
-
-    /// <summary>
     /// Checks server health without throwing exceptions.
     /// </summary>
     /// <param name="cancellationToken">The token to monitor for cancellation events.</param>
@@ -241,21 +224,66 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
+    /// Initializes a connection and completes shared cleanup before reporting failure.
+    /// </summary>
+    private static async Task<LLamaServer> ConnectInitializedAsync(LLamaServer server, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await server.InitializeAsync(cancellationToken).ConfigureAwait(false);
+            return server;
+        }
+        catch
+        {
+            await server.CleanupFailedInitializationAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Returns an endpoint URI whose path ends with a single slash.
+    /// </summary>
+    private static Uri NormalizeEndpoint(Uri baseUri)
+    {
+        RestClient.ValidateBaseUri(baseUri);
+        return new UriBuilder(baseUri)
+        {
+            Path = baseUri.AbsolutePath.TrimEnd('/') + "/"
+        }.Uri;
+    }
+
+    /// <summary>
     /// Discovers models, initializes loaded and sleeping model properties, and establishes stream readiness before exposing the server.
     /// </summary>
-    private async Task InitializeAsync(CancellationToken cancellationToken)
+    private async Task InitializeAsync(CancellationToken cancellationToken, ServerLaunchMode? expectedMode = null,
+        Action<string>? stage = null)
     {
+        stage?.Invoke("server properties");
         await this.ReadServerPropsAsync(cancellationToken).ConfigureAwait(false);
+        if (expectedMode is { } mode && this.RouterMode != (mode == ServerLaunchMode.Router))
+        {
+            throw new InvalidOperationException($"Server role does not match the requested {mode} mode during server properties at {this.BaseUri}.");
+        }
+
+        stage?.Invoke("model discovery");
         await this.EnumerateModelsAsync(cancellationToken).ConfigureAwait(false);
         foreach (Model model in this.models.Values)
         {
-            if (model.Status is ModelStatus.Loaded or ModelStatus.Sleeping)
+            stage?.Invoke("model properties");
+            if (this.ownedSingleModel && model.Status is not (ModelStatus.Loaded or ModelStatus.Sleeping) &&
+                this.initialModelHasStatus)
+            {
+                throw new InvalidOperationException($"Owned single-model server reports a nonresident model during startup at {this.BaseUri}.");
+            }
+
+            if (model.Status is ModelStatus.Loaded or ModelStatus.Sleeping || this.ownedSingleModel)
             {
                 ModelPropsDto props = await model.ReadModelPropsAsync(cancellationToken).ConfigureAwait(false);
                 model.InitializeModelProperties(props);
             }
         }
 
+        stage?.Invoke("SSE establishment");
         ServerEventConnection connection = await this.client.OpenServerEventsAsync(
             HttpMethod.Get, "models/sse", cancellationToken: cancellationToken).ConfigureAwait(false);
         foreach (Model model in this.models.Values)
@@ -280,7 +308,7 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
             id = Path.GetFileNameWithoutExtension(id);
         }
 
-        ModelType modelType = GetModelType(dto);
+        ModelType modelType = this.GetModelType(dto);
 
         Model model = modelType switch
         {
@@ -346,6 +374,7 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
 
         foreach (ModelDto dto in listed.Values)
         {
+            this.initialModelHasStatus = dto.HasStatus;
             this.models.Add(dto.Id, this.CreateModel(dto));
         }
 
@@ -398,39 +427,83 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
         List<Exception> errors = [];
         foreach (Model model in this.Models)
         {
-            try { model.CancelPendingOperation(); }
-            catch (Exception error) { errors.Add(error); }
+            try
+            {
+                model.CancelPendingOperation();
+            }
+            catch (Exception error)
+            {
+                errors.Add(error);
+            }
         }
 
         // Start process cleanup before joining callbacks or a potentially stalled SSE reader.
         Task processStop;
-        try { processStop = this.processOwner?.StopAsync(rollback: this.shutdownReason == ShutdownReason.FailedInitialization) ?? Task.CompletedTask; }
-        catch (Exception error) { processStop = Task.FromException(error); }
+        try
+        {
+            processStop = this.processOwner?.StopAsync(rollback: this.shutdownReason == ShutdownReason.FailedInitialization) ?? Task.CompletedTask;
+        }
+        catch (Exception error)
+        {
+            processStop = Task.FromException(error);
+        }
+
         Task[] cleanup = [cancellation, this.EventProcessingTask, processStop, this.processObservationTask];
-        try { await Task.WhenAll(cleanup).ConfigureAwait(false); }
+        try
+        {
+            await Task.WhenAll(cleanup).ConfigureAwait(false);
+        }
         catch
         {
             foreach (Task task in cleanup)
             {
-                if (task.Exception is { } failure) { errors.AddRange(failure.InnerExceptions); }
+                if (task.Exception is { } failure)
+                {
+                    errors.AddRange(failure.InnerExceptions);
+                }
                 else if (task.IsCanceled)
                 {
-                    try { await task.ConfigureAwait(false); }
-                    catch (Exception error) { errors.Add(error); }
+                    try
+                    {
+                        await task.ConfigureAwait(false);
+                    }
+                    catch (Exception error)
+                    {
+                        errors.Add(error);
+                    }
                 }
             }
         }
 
-        try { this.client.Dispose(); }
-        catch (Exception error) { errors.Add(error); }
+        try
+        {
+            this.client.Dispose();
+        }
+        catch (Exception error)
+        {
+            errors.Add(error);
+        }
         finally
         {
-            try { this.cts.Dispose(); }
-            catch (Exception error) { errors.Add(error); }
+            try
+            {
+                this.cts.Dispose();
+            }
+            catch (Exception error)
+            {
+                errors.Add(error);
+            }
         }
 
-        if (errors.Count == 1) { ExceptionDispatchInfo.Capture(errors[0]).Throw(); }
-        if (errors.Count > 1) { throw new AggregateException("Server shutdown failed.", errors); }
+        if (errors.Count == 1)
+        {
+            ExceptionDispatchInfo.Capture(errors[0]).Throw();
+        }
+
+        if (errors.Count > 1)
+        {
+            throw new AggregateException("Server shutdown failed.", errors);
+        }
     }
 
     /// <summary>
@@ -448,7 +521,10 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
             {
                 Trace.TraceError("Server shutdown failed: child: {0}, error type: {1}.", owner.ChildId, error.GetType().Name);
             }
-            else { Trace.TraceError("Server shutdown failed: {0}", error); }
+            else
+            {
+                Trace.TraceError("Server shutdown failed: {0}", error);
+            }
         }
     }
 
@@ -467,27 +543,23 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
             {
                 Trace.TraceError("Server initialization cleanup failed; child: {0}, error type: {1}.", owner.ChildId, error.GetType().Name);
             }
-            else { Trace.TraceError("Server initialization cleanup failed: {0}", error); }
+            else
+            {
+                Trace.TraceError("Server initialization cleanup failed: {0}", error);
+            }
         }
-    }
-
-    /// <summary>
-    /// Returns an endpoint URI whose path ends with a single slash.
-    /// </summary>
-    private static Uri NormalizeEndpoint(Uri baseUri)
-    {
-        RestClient.ValidateBaseUri(baseUri);
-        return new UriBuilder(baseUri)
-        {
-            Path = baseUri.AbsolutePath.TrimEnd('/') + "/"
-        }.Uri;
     }
 
     /// <summary>
     /// Classifies a model from explicit server arguments, falling back to name heuristics.
     /// </summary>
-    private static ModelType GetModelType(ModelDto dto)
+    private ModelType GetModelType(ModelDto dto)
     {
+        if (this.ownedSingleModel && this.ownedModelType is { } kind)
+        {
+            return kind;
+        }
+
         if (dto.Status.Args.Contains("--reranking") || dto.Status.Args.Contains("--rerank"))
         {
             return ModelType.Reranking;
@@ -521,14 +593,17 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
         /// No model type is known.
         /// </summary>
         Unknown,
+
         /// <summary>
         /// A model for chat completion.
         /// </summary>
         Completion,
+
         /// <summary>
         /// A model for embedding generation.
         /// </summary>
         Embedding,
+
         /// <summary>
         /// A model for document reranking.
         /// </summary>
