@@ -8,6 +8,8 @@ Install the `LLamaServer.Client` NuGet package in a .NET 10 application:
 dotnet add package LLamaServer.Client
 ```
 
+Windows, Linux, and macOS use the same `net10.0` package. Connecting to an existing server, model operations, chat, embeddings, and reranking are supported on all three platforms. Owned startup through either `StartAsync` overload supports Windows and Linux. On macOS, startup fails with an unsupported socket-ownership diagnostic before sending HTTP requests and cleans up its child process.
+
 When working from source, you can also reference [LLamaServerClient.csproj](src/LLamaServerClient/LLamaServerClient.csproj). Public types continue to use `LLamaServerClient` and its subnamespaces. Connect to a running llama-server:
 
 ```csharp
@@ -453,7 +455,46 @@ Build the NuGet package from the repository root with:
 dotnet pack src/LLamaServerClient/LLamaServerClient.csproj --configuration Release --output artifacts/packages
 ```
 
-The default version is `1.0.0`. This produces `LLamaServer.Client.1.0.0.nupkg` and `LLamaServer.Client.1.0.0.snupkg` in `artifacts/packages`. The package includes the library, XML API documentation, and the repository's GPL v3 license; the symbol package contains debugging symbols. To select a release version, append `-p:PackageVersion=1.2.3` to the command. Packing builds locally and does not publish the package.
+The default version is `1.0.0`. This produces `LLamaServer.Client.1.0.0.nupkg` and `LLamaServer.Client.1.0.0.snupkg` in `artifacts/packages`. The package includes the library, XML API documentation, and the repository's GPL v3 license; the symbol package contains debugging symbols. Packing builds locally and does not publish the package.
+
+Pull requests run Release builds and unit tests on `ubuntu-latest`, `windows-latest`, and `macos-latest` using .NET SDK `10.0.x`. Each job generates `global.json` to select the installed SDK and builds with `ContinuousIntegrationBuild=true`. Only `tests/UnitTests/UnitTests.csproj` is selected; integration tests are outside these workflows. Linux also packs the library to validate packaging. Test jobs run independently, have 20-minute timeouts, upload TRX results even on failure, and superseded pull-request runs are canceled. Dependency caching is disabled initially.
+
+On macOS, CI uses `--filter "TestCategory!=WindowsLinuxOwnedStartup"` to exclude the real owned-startup suite, bind-race and replacement ownership cases, and real socket verification. Mocked startup, connection, protocol, parsing, generic process tests, and the macOS-only tests for both public startup overloads remain enabled. Existing Linux-specific platform guards and Windows wildcard opt-in rules still apply.
+
+Pushing a tag such as `v1.2.3` runs [publish.yml](.github/workflows/publish.yml). Tags must match `vMAJOR.MINOR.PATCH`, with no leading zeroes, prerelease suffix, or build metadata, and point to a commit in the default branch's history (currently `master`). Validation runs before the same three-platform unit-test matrix. Linux builds and packs the library with these properties applied consistently:
+
+| MSBuild property | Value for `v1.2.3` |
+|---|---|
+| `Version` (and derived `PackageVersion`) | `1.2.3` |
+| `AssemblyVersion` | `1.2.3.0` |
+| `FileVersion` | `1.2.3.0` |
+| `InformationalVersion` (DLL product version) | `1.2.3.0` |
+| `IncludeSourceRevisionInInformationalVersion` | `false` |
+
+The workflow verifies the DLL inside the package has the expected assembly, file, and product versions and checks package metadata, XML documentation, license, and symbols before uploading artifacts. Publishing waits for all three platforms to pass. Invalid tags, commits outside the default branch, test failures, and packaging or verification failures block publication. To reproduce release packaging locally, supply all the version properties when packing (or when building first and packing with `--no-build`):
+
+```powershell
+dotnet pack src/LLamaServerClient/LLamaServerClient.csproj --configuration Release --output artifacts/packages `
+    -p:ContinuousIntegrationBuild=true -p:Version=1.2.3 `
+    -p:AssemblyVersion=1.2.3.0 -p:FileVersion=1.2.3.0 `
+    -p:InformationalVersion=1.2.3.0 -p:IncludeSourceRevisionInInformationalVersion=false
+pwsh -File .github/scripts/verify-release-packages.ps1 -PackageDirectory artifacts/packages -Version 1.2.3
+```
+
+Before the first publication, configure [NuGet trusted publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing) on the publishing account with GitHub owner `worndown`, repository `llama-server-client-dotnet`, workflow filename `publish.yml`, and the environment field left empty. Scope the policy to `LLamaServer.Client` and allow both initial publication and subsequent versions. In GitHub repository **Settings → Secrets and variables → Actions → Variables**, add `NUGET_USER` with that account's NuGet username. The publishing job uses `NuGet/login@v1` to obtain a short-lived key through OIDC; only that job has `id-token: write`. All jobs have `contents: read`, and official actions are pinned to immutable commit SHAs.
+
+Merge the release commit into `master`, then create and push a fresh version tag from that commit:
+
+```powershell
+git switch master
+git pull --ff-only
+git tag v1.2.3
+git push origin v1.2.3
+```
+
+Watch the **Publish NuGet** workflow and confirm both the package and symbols reach NuGet.org. For a transient failure, use GitHub Actions **Re-run failed jobs** on the same tagged run. Both pushes use explicit package paths and `--skip-duplicate`, so retrying an already published package is safe and can complete a missing symbol upload. NuGet package versions are immutable: a content change requires a new version and tag. Do not move or recreate an existing release tag.
+
+Require the CI checks `Unit tests (ubuntu-latest)`, `Unit tests (windows-latest)`, and `Unit tests (macos-latest)` on `master`, and use a GitHub tag ruleset to prevent updating or deleting `v*` release tags. These workflows do not create GitHub Releases or release notes and have no additional triggers.
 
 Run SDK acceptance checks with:
 
