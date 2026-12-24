@@ -2,10 +2,17 @@
 
 A .NET 10 client for llama-server model discovery, metadata, health checks, load/unload operations, chat completions, and native embedding and reranking requests. Chat completion implements `IChatClient`; streaming supports text, reasoning, function calls, usage, and metadata. Function execution belongs to the consuming application or function-invocation middleware.
 
-Reference [LLamaServerClient.csproj](src/LLamaServerClient/LLamaServerClient.csproj) from your application and connect to a running llama-server:
+Install the `LLamaServer.Client` NuGet package in a .NET 10 application:
+
+```powershell
+dotnet add package LLamaServer.Client
+```
+
+When working from source, you can also reference [LLamaServerClient.csproj](src/LLamaServerClient/LLamaServerClient.csproj). Public types continue to use `LLamaServerClient` and its subnamespaces. Connect to a running llama-server:
 
 ```csharp
 using LLamaServerClient;
+using LLamaServerClient.Server;
 
 await using LLamaServer server = await LLamaServer.ConnectAsync(
     new Uri("http://localhost:8080/"));
@@ -439,6 +446,14 @@ finally
 Event processing retries transient failures and reconciles model states and registry membership. Terminal failures propagate to model operations; reconnect to resume after one. `CheckHealthAsync` returns failed results for request errors and cancellation. Use `await using` to wait for shutdown and resource cleanup; a supplied `HttpClient` remains owned by the caller. See the [reranking implementation plan](docs/reranking-implementation-plan.md) for the native reranking contract, validation coverage, and verification outcomes.
 
 Build the library with `dotnet build src/LLamaServerClient/LLamaServerClient.csproj`. Builds produce XML API documentation alongside the assembly.
+
+Build the NuGet package from the repository root with:
+
+```powershell
+dotnet pack src/LLamaServerClient/LLamaServerClient.csproj --configuration Release --output artifacts/packages
+```
+
+The default version is `1.0.0`. This produces `LLamaServer.Client.1.0.0.nupkg` and `LLamaServer.Client.1.0.0.snupkg` in `artifacts/packages`. The package includes the library, XML API documentation, and the repository's GPL v3 license; the symbol package contains debugging symbols. To select a release version, append `-p:PackageVersion=1.2.3` to the command. Packing builds locally and does not publish the package.
 
 Run SDK acceptance checks with:
 

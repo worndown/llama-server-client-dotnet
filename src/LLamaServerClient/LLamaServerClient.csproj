@@ -7,6 +7,26 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
 
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>LLamaServer.Client</PackageId>
+    <Version>1.0.0</Version>
+    <Authors>worndown</Authors>
+    <Description>A .NET client for llama-server with model management, chat completions, embeddings, and reranking. Integrates with Microsoft.Extensions.AI.</Description>
+    <PackageTags>llama;llama.cpp;llama-server;AI;chat;embeddings;reranking</PackageTags>
+    <PackageProjectUrl>https://github.com/worndown/llama-server-client-dotnet</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/worndown/llama-server-client-dotnet</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="IntegrationTests" />
     <InternalsVisibleTo Include="UnitTests" />
