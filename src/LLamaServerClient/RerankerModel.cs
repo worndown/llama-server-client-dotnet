@@ -1,7 +1,7 @@
-﻿namespace LLamaServerClient;
-
-using System.Text.Json;
+﻿using System.Text.Json;
 using LLamaServerClient.DTO;
+
+namespace LLamaServerClient;
 
 /// <summary>
 /// Represents a model classified for document reranking.
@@ -129,6 +129,65 @@ public class RerankerModel : Model
         => this.RerankAsync(new RerankingRequest(RerankingContent.Text(query), [RerankingContent.Text(document)]), cancellationToken);
 
     /// <summary>
+    /// Builds the native Jina payload using current input modalities and the media marker.
+    /// </summary>
+    /// <param name="request">The query, documents, and optional result limit.</param>
+    /// <returns>A payload routed to this model, preserving supplied text and image order.</returns>
+    /// <exception cref="ArgumentNullException">request is null.</exception>
+    /// <exception cref="ArgumentException">Text in an image-bearing pair contains the current media marker.</exception>
+    /// <exception cref="NotSupportedException">An input modality is unsupported by this model.</exception>
+    /// <exception cref="InvalidOperationException">Images are present but the current media marker is empty.</exception>
+    internal RerankingRequestDto CreateRequestPayload(RerankingRequest request)
+        => this.CreateRequestPayload(request, this.InputModalities, this.MediaMarker);
+
+    /// <summary>
+    /// Sets loaded model properties.
+    /// </summary>
+    /// <param name="props">Response returned by the /props endpoint.</param>
+    internal override void UpdateModelProperties(ModelPropsDto props)
+    {
+        base.UpdateModelProperties(props);
+
+        // TODO: extract reranking model properties
+    }
+
+    /// <summary>
+    /// Identifies nonempty text and images used by one query or document.
+    /// </summary>
+    private static ModelModalities GetInputModalities(RerankingContent content)
+    {
+        ModelModalities modalities = ModelModalities.Unknown;
+        if (content.TextValue is { Length: > 0 })
+        {
+            modalities |= ModelModalities.Text;
+        }
+
+        if (content.Images.Count != 0)
+        {
+            modalities |= ModelModalities.Image;
+        }
+
+        return modalities;
+    }
+
+    /// <summary>
+    /// Preserves text or encodes ordered images as raw base64 without inserting media markers.
+    /// </summary>
+    private static object CreateContentPayload(RerankingContent content)
+    {
+        if (content.Images.Count == 0)
+        {
+            return content.TextValue!;
+        }
+
+        return new RerankingMultimodalContentDto
+        {
+            Text = content.TextValue,
+            Images = content.Images.Select(image => Convert.ToBase64String(image.Span)).ToArray()
+        };
+    }
+
+    /// <summary>
     /// Sends the prepared native payload and snapshots validated results without changing model status.
     /// </summary>
     private async Task<RerankingResponse> SendRerankingRequestAsync(
@@ -142,18 +201,6 @@ public class RerankerModel : Model
             new RerankingUsage(response.Usage.PromptTokens, response.Usage.TotalTokens),
             response.Results.Select(result => new RerankingResult(result.Index, result.RelevanceScore)));
     }
-
-    /// <summary>
-    /// Builds the native Jina payload using current input modalities and the media marker.
-    /// </summary>
-    /// <param name="request">The query, documents, and optional result limit.</param>
-    /// <returns>A payload routed to this model, preserving supplied text and image order.</returns>
-    /// <exception cref="ArgumentNullException">request is null.</exception>
-    /// <exception cref="ArgumentException">Text in an image-bearing pair contains the current media marker.</exception>
-    /// <exception cref="NotSupportedException">An input modality is unsupported by this model.</exception>
-    /// <exception cref="InvalidOperationException">Images are present but the current media marker is empty.</exception>
-    internal RerankingRequestDto CreateRequestPayload(RerankingRequest request)
-        => this.CreateRequestPayload(request, this.InputModalities, this.MediaMarker);
 
     /// <summary>
     /// Builds the native payload using the input properties captured by the request runner.
@@ -197,52 +244,4 @@ public class RerankerModel : Model
             TopN = request.TopN
         };
     }
-
-    /// <summary>
-    /// Identifies nonempty text and images used by one query or document.
-    /// </summary>
-    private static ModelModalities GetInputModalities(RerankingContent content)
-    {
-        ModelModalities modalities = ModelModalities.Unknown;
-        if (content.TextValue is { Length: > 0 })
-        {
-            modalities |= ModelModalities.Text;
-        }
-
-        if (content.Images.Count != 0)
-        {
-            modalities |= ModelModalities.Image;
-        }
-
-        return modalities;
-    }
-
-    /// <summary>
-    /// Preserves text or encodes ordered images as raw base64 without inserting media markers.
-    /// </summary>
-    private static object CreateContentPayload(RerankingContent content)
-    {
-        if (content.Images.Count == 0)
-        {
-            return content.TextValue!;
-        }
-
-        return new RerankingMultimodalContentDto
-        {
-            Text = content.TextValue,
-            Images = content.Images.Select(image => Convert.ToBase64String(image.Span)).ToArray()
-        };
-    }
-
-    /// <summary>
-    /// Sets loaded model properties.
-    /// </summary>
-    /// <param name="props">Response returned by the /props endpoint.</param>
-    internal override void UpdateModelProperties(ModelPropsDto props)
-    {
-        base.UpdateModelProperties(props);
-
-        // TODO: extract reranking model properties
-    }
 }
-

@@ -8,11 +8,12 @@ namespace UnitTests;
 [TestClass]
 public sealed partial class RerankerModelTests
 {
-    private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
     private const string SingleResponse = """
-        {"model":"server-model","object":"list","usage":{"prompt_tokens":7,"total_tokens":12},
-         "results":[{"index":0,"relevance_score":0.95}]}
-        """;
+                                          {"model":"server-model","object":"list","usage":{"prompt_tokens":7,"total_tokens":12},
+                                           "results":[{"index":0,"relevance_score":0.95}]}
+                                          """;
+
+    private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
 
     [TestMethod]
     [DataRow(false)]
@@ -41,9 +42,9 @@ public sealed partial class RerankerModelTests
     {
         using Context context = new();
         context.Respond = (_, _) => Task.FromResult(Json("""
-            {"model":"server-model","object":"list","usage":{"prompt_tokens":12,"total_tokens":7},
-             "results":[{"index":1,"relevance_score":1.5},{"index":0,"relevance_score":-2.5}]}
-            """));
+                                                         {"model":"server-model","object":"list","usage":{"prompt_tokens":12,"total_tokens":7},
+                                                          "results":[{"index":1,"relevance_score":1.5},{"index":0,"relevance_score":-2.5}]}
+                                                         """));
 
         RerankingResponse response = await context.Model.RerankAsync("query", new[] { " first\t", "\nsecond " }).WaitAsync(Watchdog);
 
@@ -69,9 +70,9 @@ public sealed partial class RerankerModelTests
                 RerankingContent.FromImages([secondImage, firstImage], " last\n")
             ]) { TopN = 1 };
         context.Respond = (_, _) => Task.FromResult(Json("""
-            {"model":"server-model","object":"list","usage":{"prompt_tokens":100,"total_tokens":101},
-             "results":[{"index":2,"relevance_score":-3.5}]}
-            """));
+                                                         {"model":"server-model","object":"list","usage":{"prompt_tokens":100,"total_tokens":101},
+                                                          "results":[{"index":2,"relevance_score":-3.5}]}
+                                                         """));
 
         RerankingResponse response = await context.Model.RerankAsync(request).WaitAsync(Watchdog);
 
@@ -110,8 +111,7 @@ public sealed partial class RerankerModelTests
         context.Model.SetModelStatus(ModelStatus.Unloaded);
         context.Model.SetModelStatus(status);
 
-        InvalidOperationException error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
-            () => context.Model.RerankAsync("query", "document").WaitAsync(Watchdog));
+        InvalidOperationException error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => context.Model.RerankAsync("query", "document").WaitAsync(Watchdog));
 
         StringAssert.Contains(error.Message, context.Model.Id);
         Assert.AreEqual(status, context.Model.Status);
@@ -132,8 +132,7 @@ public sealed partial class RerankerModelTests
         RerankingRequest request = new(queryImage ? image : RerankingContent.Text("<media>"),
             [RerankingContent.Text("first"), queryImage ? RerankingContent.Text("document") : image]);
 
-        NotSupportedException error = await Assert.ThrowsExactlyAsync<NotSupportedException>(
-            () => context.Model.RerankAsync(request).WaitAsync(Watchdog));
+        NotSupportedException error = await Assert.ThrowsExactlyAsync<NotSupportedException>(() => context.Model.RerankAsync(request).WaitAsync(Watchdog));
 
         StringAssert.Contains(error.Message, "Image");
         Assert.AreEqual(0, context.RequestCount);
@@ -157,8 +156,7 @@ public sealed partial class RerankerModelTests
             RerankingContent.Image(new byte[] { 2 }), RerankingContent.Text("<media>")
         ]);
 
-        NotSupportedException error = await Assert.ThrowsExactlyAsync<NotSupportedException>(
-            () => context.Model.RerankAsync(request).WaitAsync(Watchdog));
+        NotSupportedException error = await Assert.ThrowsExactlyAsync<NotSupportedException>(() => context.Model.RerankAsync(request).WaitAsync(Watchdog));
 
         StringAssert.Contains(error.Message, "Text");
         Assert.AreEqual(0, context.RequestCount);
@@ -190,8 +188,7 @@ public sealed partial class RerankerModelTests
         }
         else
         {
-            NotSupportedException error = await Assert.ThrowsExactlyAsync<NotSupportedException>(
-                () => context.Model.RerankAsync(request).WaitAsync(Watchdog));
+            NotSupportedException error = await Assert.ThrowsExactlyAsync<NotSupportedException>(() => context.Model.RerankAsync(request).WaitAsync(Watchdog));
             StringAssert.Contains(error.Message, "Text");
             Assert.AreEqual(0, context.RequestCount);
         }
@@ -208,8 +205,7 @@ public sealed partial class RerankerModelTests
         RerankingRequest request = new(queryImage ? image : RerankingContent.Text("query"),
             [queryImage ? RerankingContent.Text("document") : image]) { TopN = 0 };
 
-        InvalidOperationException error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
-            () => context.Model.RerankAsync(request).WaitAsync(Watchdog));
+        InvalidOperationException error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => context.Model.RerankAsync(request).WaitAsync(Watchdog));
 
         StringAssert.Contains(error.Message, "nonempty media marker");
         Assert.AreEqual(0, context.RequestCount);
@@ -235,8 +231,7 @@ public sealed partial class RerankerModelTests
                 documentImage ? RerankingContent.Image(new byte[] { 2 }, documentText) : RerankingContent.Text(documentText)
             ]) { TopN = 0 };
 
-        ArgumentException error = await Assert.ThrowsExactlyAsync<ArgumentException>(
-            () => context.Model.RerankAsync(request).WaitAsync(Watchdog));
+        ArgumentException error = await Assert.ThrowsExactlyAsync<ArgumentException>(() => context.Model.RerankAsync(request).WaitAsync(Watchdog));
 
         Assert.AreEqual("request", error.ParamName);
         StringAssert.Contains(error.Message, "current media marker");
@@ -283,8 +278,7 @@ public sealed partial class RerankerModelTests
         using Context context = new();
         context.Respond = (_, _) => Task.FromResult(Json(body, HttpStatusCode.ServiceUnavailable));
 
-        HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(
-            () => context.Model.RerankAsync("query", "document").WaitAsync(Watchdog));
+        HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => context.Model.RerankAsync("query", "document").WaitAsync(Watchdog));
 
         Assert.AreEqual(HttpStatusCode.ServiceUnavailable, error.StatusCode);
         if (body.Contains("server detail"))
@@ -320,9 +314,9 @@ public sealed partial class RerankerModelTests
         using Context context = new();
         RerankingResponse first = await context.Model.RerankAsync("query", "first").WaitAsync(Watchdog);
         context.Respond = (_, _) => Task.FromResult(Json("""
-            {"model":"second-model","object":"list","usage":{"prompt_tokens":3,"total_tokens":4},
-             "results":[{"index":0,"relevance_score":-2.5}]}
-            """));
+                                                         {"model":"second-model","object":"list","usage":{"prompt_tokens":3,"total_tokens":4},
+                                                          "results":[{"index":0,"relevance_score":-2.5}]}
+                                                         """));
 
         RerankingResponse second = await context.Model.RerankAsync("query", "second").WaitAsync(Watchdog);
 
@@ -349,8 +343,8 @@ public sealed partial class RerankerModelTests
 
     private sealed class Context : IDisposable
     {
-        private readonly CancellationTokenSource lifetime = new(Watchdog);
         private readonly RestClient client;
+        private readonly CancellationTokenSource lifetime = new(Watchdog);
         private int requestCount;
 
         public Context(string id = "test-model")
@@ -379,9 +373,10 @@ public sealed partial class RerankerModelTests
         public HttpClient HttpClient { get; }
         public JsonElement Payload { get; private set; }
         public int RequestCount => Volatile.Read(ref this.requestCount);
+
         public Func<string, CancellationToken, Task<HttpResponseMessage>> Respond { get; set; }
             = (path, _) => Task.FromResult(Json(path == "/api/reranking" ? SingleResponse : "{\"success\":true}"));
-        public void CancelLifetime() => this.lifetime.Cancel();
+
         public void Dispose()
         {
             this.lifetime.Cancel();
@@ -389,5 +384,7 @@ public sealed partial class RerankerModelTests
             this.client.Dispose();
             this.HttpClient.Dispose();
         }
+
+        public void CancelLifetime() => this.lifetime.Cancel();
     }
 }

@@ -11,21 +11,31 @@ public sealed partial class OwnedServerLifetimeTests
     private static readonly Uri Endpoint = new("http://localhost/");
 
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     private static CancellationToken Lifetime(LLamaServer server) => (CancellationToken)typeof(LLamaServer).GetField(
         "lifetimeToken", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(server)!;
+
     private static async Task UntilAsync(Func<bool> predicate)
     {
         using CancellationTokenSource watchdog = new(Watchdog);
-        while (!predicate()) { await Task.Delay(1, watchdog.Token); }
+        while (!predicate())
+        {
+            await Task.Delay(1, watchdog.Token);
+        }
     }
 
     private static HttpResponseMessage JsonResponse(string json, HttpStatusCode status = HttpStatusCode.OK)
         => new(status) { Content = new StringContent(json) };
+
     private static async Task<Task> StartDisposalAsync(LLamaServer server, bool asynchronous)
     {
         return await Task.Factory.StartNew(() =>
         {
-            if (asynchronous) { return server.DisposeAsync().AsTask(); }
+            if (asynchronous)
+            {
+                return server.DisposeAsync().AsTask();
+            }
+
             server.Dispose();
             return Task.CompletedTask;
         }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, TaskScheduler.Default).WaitAsync(Watchdog);
@@ -33,15 +43,23 @@ public sealed partial class OwnedServerLifetimeTests
 
     private sealed class ControlledProcess : IServerProcess
     {
-        private int stops;
         private int alive = 1;
-        public int ChildId => 123;
+        private int stops;
         public TaskCompletionSource<int> Exited { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<Exception> Failed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource StopStarted { get; } = NewSignal();
         public TaskCompletionSource StopCompleted { get; } = NewSignal();
+        public int StopCalls => Volatile.Read(ref this.stops);
+        public bool HoldStop { get; set; }
+        public bool Rollback { get; private set; }
+        public Exception? StopFailure { get; set; }
+        public bool ThrowOnStop { get; set; }
+        public Action? AfterAliveCheck { get; set; }
+        public Func<Task>? StopWork { get; set; }
+        public int ChildId => 123;
         public Task<int> Exit => this.Exited.Task;
         public Task<Exception> Failure => this.Failed.Task;
+
         public bool IsAlive
         {
             get
@@ -51,28 +69,38 @@ public sealed partial class OwnedServerLifetimeTests
                 return result;
             }
         }
+
         public bool IsStopping => this.StopCalls != 0;
-        public int StopCalls => Volatile.Read(ref this.stops);
-        public bool HoldStop { get; set; }
-        public bool Rollback { get; private set; }
-        public Exception? StopFailure { get; set; }
-        public bool ThrowOnStop { get; set; }
-        public Action? AfterAliveCheck { get; set; }
-        public Func<Task>? StopWork { get; set; }
+
         public Task StopAsync(bool rollback = false)
         {
             Interlocked.Increment(ref this.stops);
             this.Rollback = rollback;
             this.StopStarted.TrySetResult();
-            if (this.ThrowOnStop) { throw this.StopFailure!; }
-            if (this.StopWork is { } work) { return work(); }
-            if (!this.HoldStop) { this.CompleteStop(); }
+            if (this.ThrowOnStop)
+            {
+                throw this.StopFailure!;
+            }
+
+            if (this.StopWork is { } work)
+            {
+                return work();
+            }
+
+            if (!this.HoldStop)
+            {
+                this.CompleteStop();
+            }
+
             return this.StopCompleted.Task;
         }
 
         public void CompleteStop()
         {
-            if (this.StopFailure is { } error) { this.StopCompleted.TrySetException(error); }
+            if (this.StopFailure is { } error)
+            {
+                this.StopCompleted.TrySetException(error);
+            }
             else
             {
                 this.ExitWithCode(0);
@@ -91,6 +119,7 @@ public sealed partial class OwnedServerLifetimeTests
     {
         private readonly List<ControlledEventStream> streams = [];
         private int requests, opens, operations;
+
         public Context()
         {
             this.Handler = new TrackingHandler(async (request, token) =>
@@ -107,9 +136,17 @@ public sealed partial class OwnedServerLifetimeTests
                     case "/health": return JsonResponse("{\"status\":\"ok\"}");
                     case "/models/sse":
                         Interlocked.Increment(ref this.opens);
-                        if (this.OpenFailure is { } failure) { return JsonResponse("{}", failure); }
+                        if (this.OpenFailure is { } failure)
+                        {
+                            return JsonResponse("{}", failure);
+                        }
+
                         ControlledEventStream stream = new();
-                        lock (this.streams) { this.streams.Add(stream); }
+                        lock (this.streams)
+                        {
+                            this.streams.Add(stream);
+                        }
+
                         return new HttpResponseMessage(HttpStatusCode.OK) { Content = this.CreateContent(stream) };
                     case "/models/load":
                     case "/models/unload":
@@ -129,10 +166,23 @@ public sealed partial class OwnedServerLifetimeTests
         public int Opens => Volatile.Read(ref this.opens);
         public int Operations => Volatile.Read(ref this.operations);
         public HttpStatusCode? OpenFailure { get; set; }
-        public IReadOnlyList<ControlledEventStream> Streams { get { lock (this.streams) { return this.streams.ToArray(); } } }
+
+        public IReadOnlyList<ControlledEventStream> Streams
+        {
+            get
+            {
+                lock (this.streams)
+                {
+                    return this.streams.ToArray();
+                }
+            }
+        }
+
         public Func<HttpRequestMessage, CancellationToken, Task> BeforeRequest { get; set; } = (_, _) => Task.CompletedTask;
         public Func<ControlledEventStream, HttpContent> CreateContent { get; set; } = stream => new StreamContent(stream);
         public Func<CancellationToken, Task<HttpResponseMessage>> Operation { get; set; } = _ => Task.FromResult(JsonResponse("{\"success\":true}"));
+        public void Dispose() => this.HttpClient.Dispose();
+
         public Task<LLamaServer> CreateAsync(
             ControlledProcess process, CancellationToken token = default, CancellationToken deadline = default,
             Action<LLamaServer>? constructed = null, Action<LLamaServer>? beforePublication = null, bool ownsTransport = true)
@@ -144,20 +194,24 @@ public sealed partial class OwnedServerLifetimeTests
                     Constructed = constructed,
                     BeforePublication = beforePublication
                 });
-        public void Dispose() => this.HttpClient.Dispose();
     }
 
     private sealed class TrackingHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
     {
         public int DisposeCount { get; private set; }
         public Exception? DisposeFailure { get; set; }
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
             => send(request, cancellationToken);
+
         protected override void Dispose(bool disposing)
         {
             this.DisposeCount++;
             base.Dispose(disposing);
-            if (this.DisposeFailure is { } error) { throw error; }
+            if (this.DisposeFailure is { } error)
+            {
+                throw error;
+            }
         }
     }
 

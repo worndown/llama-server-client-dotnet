@@ -22,7 +22,7 @@ public sealed partial class ChatNonstreamingTests
             return response.Task.WaitAsync(token);
         };
 
-        Task<ChatResponse> chat = context.Model.GetResponseAsync([new(ChatRole.User, "text")]);
+        Task<ChatResponse> chat = context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "text")]);
         await started.Task.WaitAsync(Watchdog);
         Assert.IsFalse(chat.IsCompleted);
         Assert.AreEqual(ModelStatus.Sleeping, context.Model.Status);
@@ -43,9 +43,9 @@ public sealed partial class ChatNonstreamingTests
             return response.Task.WaitAsync(token);
         };
 
-        Task<ChatResponse> first = context.Model.GetResponseAsync([new(ChatRole.User, "first")]);
+        Task<ChatResponse> first = context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "first")]);
         await started.Task.WaitAsync(Watchdog);
-        Task<ChatResponse> second = context.Model.GetResponseAsync([new(ChatRole.User, "second")]);
+        Task<ChatResponse> second = context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "second")]);
         Assert.IsFalse(second.IsCompleted);
         Assert.AreEqual(1, context.RequestCount);
         context.Respond = (_, _) => Task.FromResult(Json(ChangeResponse("id", "\"second-id\"")));
@@ -74,13 +74,12 @@ public sealed partial class ChatNonstreamingTests
         context.Model.SetModelStatus(ModelStatus.Unloaded);
         context.Model.SetModelStatus(status);
 
-        InvalidOperationException error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
-            () => context.Model.GetResponseAsync([new(ChatRole.User, "text")]).WaitAsync(Watchdog));
+        InvalidOperationException error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "text")]).WaitAsync(Watchdog));
 
         StringAssert.Contains(error.Message, context.Model.Id);
         Assert.AreEqual(0, context.RequestCount);
         context.Model.InitializeModelProperties(new ModelPropsDto());
-        await context.Model.GetResponseAsync([new(ChatRole.User, "next")]).WaitAsync(Watchdog);
+        await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "next")]).WaitAsync(Watchdog);
         Assert.AreEqual(1, context.RequestCount);
     }
 
@@ -104,7 +103,7 @@ public sealed partial class ChatNonstreamingTests
             return Task.FromResult(Json("{\"success\":true}"));
         };
 
-        Task chat = context.Model.GetResponseAsync([new(ChatRole.User, "text")]);
+        Task chat = context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "text")]);
         await started.Task.WaitAsync(Watchdog);
         Task lifecycle = load ? context.Model.LoadAsync() : context.Model.UnloadAsync();
         Assert.IsFalse(lifecycle.IsCompleted);
@@ -124,17 +123,28 @@ public sealed partial class ChatNonstreamingTests
         TaskCompletionSource started = NewSignal();
         context.Respond = (path, _) =>
         {
-            if (path != "/api/v1/chat/completions") { started.SetResult(); }
+            if (path != "/api/v1/chat/completions")
+            {
+                started.SetResult();
+            }
+
             return Task.FromResult(Json(path == "/api/v1/chat/completions" ? TextResponse : "{\"success\":true}"));
         };
 
         Task lifecycle = load ? context.Model.LoadAsync() : context.Model.UnloadAsync();
         await started.Task.WaitAsync(Watchdog);
-        Task chat = context.Model.GetResponseAsync([new(ChatRole.User, "text")]);
+        Task chat = context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "text")]);
         Assert.IsFalse(chat.IsCompleted);
         Assert.AreEqual(1, context.RequestCount);
-        if (load) { context.Model.InitializeModelProperties(new ModelPropsDto()); }
-        else { context.Model.SetModelStatus(ModelStatus.Unloaded); }
+        if (load)
+        {
+            context.Model.InitializeModelProperties(new ModelPropsDto());
+        }
+        else
+        {
+            context.Model.SetModelStatus(ModelStatus.Unloaded);
+        }
+
         await lifecycle.WaitAsync(Watchdog);
         if (load)
         {
@@ -157,6 +167,7 @@ public sealed partial class ChatNonstreamingTests
         SetModalities(context.Model, supported ? [] : ["text"]);
         TaskCompletionSource<HttpResponseMessage> response = NewCompletion<HttpResponseMessage>();
         TaskCompletionSource started = NewSignal();
+
         // Keep the gate occupied until the queued request has snapshotted its inputs.
         context.Respond = (_, token) =>
         {
@@ -167,8 +178,9 @@ public sealed partial class ChatNonstreamingTests
         await started.Task.WaitAsync(Watchdog);
         TextContent text = new("original");
         ChatMessage message = new(ChatRole.User, [text]) { AuthorName = "author" };
-        ChatOptions options = new() { Temperature = 0.25f, AdditionalProperties = new() { ["native"] = new JsonArray(1) } };
+        ChatOptions options = new() { Temperature = 0.25f, AdditionalProperties = new AdditionalPropertiesDictionary { ["native"] = new JsonArray(1) } };
         int enumerations = 0;
+
         IEnumerable<ChatMessage> Messages()
         {
             Assert.AreEqual(1, ++enumerations);
@@ -198,7 +210,7 @@ public sealed partial class ChatNonstreamingTests
             await Assert.ThrowsExactlyAsync<NotSupportedException>(() => queued.WaitAsync(Watchdog));
             Assert.AreEqual(1, context.RequestCount);
             SetModalities(context.Model, ["text"]);
-            await context.Model.GetResponseAsync([new(ChatRole.User, "next")]).WaitAsync(Watchdog);
+            await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "next")]).WaitAsync(Watchdog);
         }
 
         Assert.AreEqual(1, enumerations);
@@ -219,9 +231,9 @@ public sealed partial class ChatNonstreamingTests
             return response.Task.WaitAsync(token);
         };
 
-        Task first = context.Model.GetResponseAsync([new(ChatRole.User, "text")], cancellationToken: queued ? default : caller.Token);
+        Task first = context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "text")], cancellationToken: queued ? default : caller.Token);
         await started.Task.WaitAsync(Watchdog);
-        Task canceled = queued ? context.Model.GetResponseAsync([new(ChatRole.User, "queued")], cancellationToken: caller.Token) : first;
+        Task canceled = queued ? context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "queued")], cancellationToken: caller.Token) : first;
         caller.Cancel();
         OperationCanceledException error = await Assert.ThrowsAsync<OperationCanceledException>(() => canceled.WaitAsync(Watchdog));
         Assert.AreEqual(caller.Token, error.CancellationToken);
@@ -234,7 +246,7 @@ public sealed partial class ChatNonstreamingTests
         }
 
         context.Respond = (_, _) => Task.FromResult(Json(TextResponse));
-        await context.Model.GetResponseAsync([new(ChatRole.User, "next")]).WaitAsync(Watchdog);
+        await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "next")]).WaitAsync(Watchdog);
         Assert.AreEqual(2, context.RequestCount);
     }
 
@@ -247,8 +259,7 @@ public sealed partial class ChatNonstreamingTests
         context.Model.FailOperations(new IOException("terminal failure"));
         context.CancelLifetime();
 
-        OperationCanceledException error = await Assert.ThrowsAsync<OperationCanceledException>(
-            () => context.Model.GetResponseAsync([new(ChatRole.User, "text")], cancellationToken: caller.Token).WaitAsync(Watchdog));
+        OperationCanceledException error = await Assert.ThrowsAsync<OperationCanceledException>(() => context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "text")], cancellationToken: caller.Token).WaitAsync(Watchdog));
 
         Assert.AreEqual(caller.Token, error.CancellationToken);
         Assert.AreEqual(0, context.RequestCount);
@@ -266,17 +277,22 @@ public sealed partial class ChatNonstreamingTests
         context.Respond = async (_, token) =>
         {
             started.SetResult();
+
             // Delay observing cancellation until both sources have been canceled.
             await release.Task;
             token.ThrowIfCancellationRequested();
             return Json(TextResponse);
         };
 
-        Task chat = context.Model.GetResponseAsync([new(ChatRole.User, "text")], cancellationToken: caller.Token);
+        Task chat = context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "text")], cancellationToken: caller.Token);
         await started.Task.WaitAsync(Watchdog);
         IOException original = new("terminal failure");
         context.Model.FailOperations(original);
-        if (cancelCaller) { caller.Cancel(); }
+        if (cancelCaller)
+        {
+            caller.Cancel();
+        }
+
         release.SetResult();
         if (cancelCaller)
         {
@@ -302,10 +318,17 @@ public sealed partial class ChatNonstreamingTests
         context.Respond = async (_, token) =>
         {
             started.SetResult();
-            try { await Task.Delay(Timeout.InfiniteTimeSpan, token); }
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            }
             catch (OperationCanceledException)
             {
-                if (kind == "canceled") { throw; }
+                if (kind == "canceled")
+                {
+                    throw;
+                }
+
                 throw kind switch
                 {
                     "io" => new IOException("interrupted request"),
@@ -317,13 +340,13 @@ public sealed partial class ChatNonstreamingTests
             return Json(TextResponse);
         };
 
-        Task active = context.Model.GetResponseAsync([new(ChatRole.User, "text")]);
+        Task active = context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "text")]);
         await started.Task.WaitAsync(Watchdog);
-        Task queued = context.Model.GetResponseAsync([new(ChatRole.User, "queued")]);
+        Task queued = context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "queued")]);
         context.CancelLifetime();
         await Assert.ThrowsAsync<OperationCanceledException>(() => active.WaitAsync(Watchdog));
         await Assert.ThrowsAsync<OperationCanceledException>(() => queued.WaitAsync(Watchdog));
-        await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => context.Model.GetResponseAsync([new(ChatRole.User, "future")]).WaitAsync(Watchdog));
+        await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "future")]).WaitAsync(Watchdog));
         Assert.AreEqual(1, context.RequestCount);
     }
 
@@ -338,12 +361,11 @@ public sealed partial class ChatNonstreamingTests
             return Json(TextResponse);
         };
 
-        OperationCanceledException error = await Assert.ThrowsAsync<OperationCanceledException>(
-            () => context.Model.GetResponseAsync([new(ChatRole.User, "text")]).WaitAsync(Watchdog));
+        OperationCanceledException error = await Assert.ThrowsAsync<OperationCanceledException>(() => context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "text")]).WaitAsync(Watchdog));
 
         Assert.IsInstanceOfType<TimeoutException>(error.InnerException);
         context.Respond = (_, _) => Task.FromResult(Json(TextResponse));
-        await context.Model.GetResponseAsync([new(ChatRole.User, "next")]).WaitAsync(Watchdog);
+        await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "next")]).WaitAsync(Watchdog);
     }
 
     [TestMethod]
@@ -361,8 +383,7 @@ public sealed partial class ChatNonstreamingTests
             switch (request.RequestUri!.AbsolutePath)
             {
                 case "/props": return Json(request.RequestUri.Query.Length == 0 ? "{\"role\":\"router\"}" : "{}");
-                case "/models": return Json(Volatile.Read(ref invalidSnapshot) != 0 ? "{\"data\":null}" :
-                    """{"data":[{"id":"chat-model","status":{"value":"sleeping"},"architecture":{"input_modalities":["text"]}}]}""");
+                case "/models": return Json(Volatile.Read(ref invalidSnapshot) != 0 ? "{\"data\":null}" : """{"data":[{"id":"chat-model","status":{"value":"sleeping"},"architecture":{"input_modalities":["text"]}}]}""");
                 case "/models/sse": return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(events) };
                 case "/v1/chat/completions":
                     Interlocked.Increment(ref chatRequests);
@@ -375,13 +396,14 @@ public sealed partial class ChatNonstreamingTests
         await using LLamaServer server = await LLamaServer.ConnectAsync(new Uri("http://localhost/"), httClient: httpClient);
         await events.ReadStarted.Task.WaitAsync(Watchdog);
         ChatCompletionModel model = (ChatCompletionModel)server.Models[0];
+
         // The startup snapshot publishes Sleeping after applying current properties and metadata.
         await UntilAsync(() => model.IsSleeping && model.PropertiesInitialized);
-        Task active = model.GetResponseAsync([new(ChatRole.User, "text")]);
+        Task active = model.GetResponseAsync([new ChatMessage(ChatRole.User, "text")]);
         Task dispatchedOrCompleted = await Task.WhenAny(started.Task, active).WaitAsync(Watchdog);
         await dispatchedOrCompleted;
         Assert.IsTrue(started.Task.IsCompletedSuccessfully, "The active request must reach the HTTP handler.");
-        Task queued = model.GetResponseAsync([new(ChatRole.User, "queued")]);
+        Task queued = model.GetResponseAsync([new ChatMessage(ChatRole.User, "queued")]);
         switch (kind)
         {
             case "remove": events.Publish("""{"model":"chat-model","event":"model_remove"}"""); break;
@@ -396,7 +418,7 @@ public sealed partial class ChatNonstreamingTests
         {
             await Assert.ThrowsAsync<OperationCanceledException>(() => active.WaitAsync(Watchdog));
             await Assert.ThrowsAsync<OperationCanceledException>(() => queued.WaitAsync(Watchdog));
-            await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => model.GetResponseAsync([new(ChatRole.User, "future")]).WaitAsync(Watchdog));
+            await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => model.GetResponseAsync([new ChatMessage(ChatRole.User, "future")]).WaitAsync(Watchdog));
         }
         else
         {
@@ -404,10 +426,11 @@ public sealed partial class ChatNonstreamingTests
                 ? await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => active.WaitAsync(Watchdog))
                 : await Assert.ThrowsExactlyAsync<JsonException>(() => active.WaitAsync(Watchdog));
             Assert.AreSame(failure, await CaptureFailureAsync(queued));
-            Assert.AreSame(failure, await CaptureFailureAsync(model.GetResponseAsync([new(ChatRole.User, "future")])));
+            Assert.AreSame(failure, await CaptureFailureAsync(model.GetResponseAsync([new ChatMessage(ChatRole.User, "future")])));
             if (kind == "remove")
             {
                 StringAssert.Contains(failure.Message, "no longer listed");
+
                 // Cancellation can complete before the updated registry is published.
                 await UntilAsync(() => server.Models.Count == 0);
                 Assert.IsNull(server.EventFailure);
@@ -428,13 +451,23 @@ public sealed partial class ChatNonstreamingTests
     private static async Task UntilAsync(Func<bool> predicate)
     {
         using CancellationTokenSource watchdog = new(Watchdog);
-        while (!predicate()) { await Task.Delay(1, watchdog.Token); }
+        while (!predicate())
+        {
+            await Task.Delay(1, watchdog.Token);
+        }
     }
 
     private static async Task<Exception> CaptureFailureAsync(Task task)
     {
-        try { await task.WaitAsync(Watchdog); }
-        catch (Exception error) { return error; }
+        try
+        {
+            await task.WaitAsync(Watchdog);
+        }
+        catch (Exception error)
+        {
+            return error;
+        }
+
         throw new AssertFailedException("The request should have failed.");
     }
 }

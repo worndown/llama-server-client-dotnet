@@ -20,11 +20,10 @@ public sealed partial class ChatNonstreamingTests
         using Context context = new();
         context.Respond = (_, _) => Task.FromResult(Json(body));
 
-        await Assert.ThrowsExactlyAsync<JsonException>(
-            () => context.Model.GetResponseAsync([new(ChatRole.User, "text")]).WaitAsync(Watchdog));
+        await Assert.ThrowsExactlyAsync<JsonException>(() => context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "text")]).WaitAsync(Watchdog));
 
         context.Respond = (_, _) => Task.FromResult(Json(TextResponse));
-        await context.Model.GetResponseAsync([new(ChatRole.User, "next")]).WaitAsync(Watchdog);
+        await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "next")]).WaitAsync(Watchdog);
         Assert.AreEqual(2, context.RequestCount);
     }
 
@@ -113,11 +112,10 @@ public sealed partial class ChatNonstreamingTests
         using Context context = new();
         context.Respond = (_, _) => Task.FromResult(Json(ChangeResponse(field, value)));
 
-        await Assert.ThrowsExactlyAsync<JsonException>(
-            () => context.Model.GetResponseAsync([new(ChatRole.User, "text")]).WaitAsync(Watchdog));
+        await Assert.ThrowsExactlyAsync<JsonException>(() => context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "text")]).WaitAsync(Watchdog));
 
         context.Respond = (_, _) => Task.FromResult(Json(TextResponse));
-        await context.Model.GetResponseAsync([new(ChatRole.User, "next")]).WaitAsync(Watchdog);
+        await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "next")]).WaitAsync(Watchdog);
         Assert.AreEqual(2, context.RequestCount);
     }
 
@@ -132,14 +130,21 @@ public sealed partial class ChatNonstreamingTests
         using Context context = new();
         context.Respond = (_, _) => Task.FromResult(Json(body, status));
 
-        HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(
-            () => context.Model.GetResponseAsync([new(ChatRole.User, "text")]).WaitAsync(Watchdog));
+        HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "text")]).WaitAsync(Watchdog));
 
         Assert.AreEqual(status, error.StatusCode);
-        if (body.Contains("server detail")) { StringAssert.Contains(error.Message, "server detail"); }
-        if (body.Contains("123")) { StringAssert.Contains(error.Message, "123"); }
+        if (body.Contains("server detail"))
+        {
+            StringAssert.Contains(error.Message, "server detail");
+        }
+
+        if (body.Contains("123"))
+        {
+            StringAssert.Contains(error.Message, "123");
+        }
+
         context.Respond = (_, _) => Task.FromResult(Json(TextResponse));
-        await context.Model.GetResponseAsync([new(ChatRole.User, "next")]).WaitAsync(Watchdog);
+        await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "next")]).WaitAsync(Watchdog);
         Assert.AreEqual(2, context.RequestCount);
     }
 
@@ -152,11 +157,11 @@ public sealed partial class ChatNonstreamingTests
         Exception original = kind == "http" ? new HttpRequestException("transport failure") : new IOException("transport failure");
         context.Respond = (_, _) => Task.FromException<HttpResponseMessage>(original);
 
-        Exception failure = await CaptureFailureAsync(context.Model.GetResponseAsync([new(ChatRole.User, "text")]));
+        Exception failure = await CaptureFailureAsync(context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "text")]));
 
         Assert.AreSame(original, failure);
         context.Respond = (_, _) => Task.FromResult(Json(TextResponse));
-        await context.Model.GetResponseAsync([new(ChatRole.User, "next")]).WaitAsync(Watchdog);
+        await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "next")]).WaitAsync(Watchdog);
         Assert.AreEqual(2, context.RequestCount);
     }
 }

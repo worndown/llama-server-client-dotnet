@@ -6,21 +6,6 @@ namespace UnitTests;
 
 public sealed partial class ServerLaunchSpecTests
 {
-    [TestMethod]
-    [DynamicData(nameof(EndpointCases))]
-    public void EndpointUsesTheEffectiveIpAndPreservesTheBindAddress(bool router, string host, int port, string endpoint, string address)
-    {
-        using LaunchFiles files = new();
-        ServerLaunchSpec spec = files.Build(CreateParameters(router, ("Host", host), ("Port", port)));
-
-        Assert.AreEqual(new Uri(endpoint), spec.BaseUri);
-        Assert.AreEqual(IPAddress.Parse(address), spec.ConnectionAddress);
-        Assert.AreEqual(port, spec.Port);
-        CollectionAssert.AreEqual(new[] { "--host", host, "--port", port.ToString(System.Globalization.CultureInfo.InvariantCulture) },
-            spec.Arguments.Take(4).ToArray());
-        Assert.IsTrue(spec.BaseUri.AbsolutePath.EndsWith('/'));
-    }
-
     public static IEnumerable<object[]> EndpointCases()
     {
         (string Host, int Port, string Endpoint, string Address)[] cases =
@@ -34,8 +19,26 @@ public sealed partial class ServerLaunchSpecTests
         ];
         foreach (bool router in new[] { false, true })
         {
-            foreach (var item in cases) { yield return [router, item.Host, item.Port, item.Endpoint, item.Address]; }
+            foreach ((string Host, int Port, string Endpoint, string Address) item in cases)
+            {
+                yield return [router, item.Host, item.Port, item.Endpoint, item.Address];
+            }
         }
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(EndpointCases))]
+    public void EndpointUsesTheEffectiveIpAndPreservesTheBindAddress(bool router, string host, int port, string endpoint, string address)
+    {
+        using LaunchFiles files = new();
+        ServerLaunchSpec spec = files.Build(CreateParameters(router, ("Host", host), ("Port", port)));
+
+        Assert.AreEqual(new Uri(endpoint), spec.BaseUri);
+        Assert.AreEqual(IPAddress.Parse(address), spec.ConnectionAddress);
+        Assert.AreEqual(port, spec.Port);
+        CollectionAssert.AreEqual(new[] { "--host", host, "--port", port.ToString(System.Globalization.CultureInfo.InvariantCulture) },
+            spec.Arguments.Take(4).ToArray());
+        Assert.IsTrue(spec.BaseUri.AbsolutePath.EndsWith('/'));
     }
 
     [TestMethod]
@@ -58,13 +61,17 @@ public sealed partial class ServerLaunchSpecTests
 
                 Assert.AreEqual("https", spec.BaseUri.Scheme);
                 Assert.AreEqual(name ?? (spec.ConnectionAddress.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6
-                    ? "[" + spec.ConnectionAddress + "]" : spec.ConnectionAddress.ToString()), spec.BaseUri.Host);
+                    ? "[" + spec.ConnectionAddress + "]"
+                    : spec.ConnectionAddress.ToString()), spec.BaseUri.Host);
                 Assert.AreEqual("/api/v1/", spec.BaseUri.AbsolutePath);
                 Assert.AreEqual(host, spec.Arguments[1]);
                 Assert.AreEqual(IPAddress.Parse(host is "0.0.0.0" ? "127.0.0.1" : host is "::" ? "::1" : host), spec.ConnectionAddress);
                 Assert.AreSame(trust, spec.ServerTrust);
-                CollectionAssert.AreEqual(new[] { "--ssl-key-file", files.GetPath("certificates/server key.pem"),
-                    "--ssl-cert-file", files.GetPath("certificates/server 模型.pem") }, spec.Arguments.Skip(4).Take(4).ToArray());
+                CollectionAssert.AreEqual(new[]
+                {
+                    "--ssl-key-file", files.GetPath("certificates/server key.pem"),
+                    "--ssl-cert-file", files.GetPath("certificates/server 模型.pem")
+                }, spec.Arguments.Skip(4).Take(4).ToArray());
                 Assert.AreEqual(1, spec.Arguments.Count(token => token == "--ssl-key-file"));
                 Assert.AreEqual(1, spec.Arguments.Count(token => token == "--ssl-cert-file"));
                 CollectionAssert.AreEqual(new[] { "--api-prefix", "/api/v1" }, spec.Arguments.TakeLast(2).ToArray());
@@ -122,12 +129,12 @@ public sealed partial class ServerLaunchSpecTests
     public void PrefixIsOneLiteralPathWithExactlyOneTrailingUriSlash(bool router)
     {
         using LaunchFiles files = new();
-        foreach (var item in new[]
-        {
-            (Input: "/", Option: "", Path: "/"), (Input: "/api", Option: "/api", Path: "/api/"),
-            (Input: "/api/v1///", Option: "/api/v1", Path: "/api/v1/"),
-            (Input: "/café 模型", Option: "/café 模型", Path: "/caf%C3%A9%20%E6%A8%A1%E5%9E%8B/")
-        })
+        foreach ((string Input, string Option, string Path) item in new[]
+                 {
+                     (Input: "/", Option: "", Path: "/"), (Input: "/api", Option: "/api", Path: "/api/"),
+                     (Input: "/api/v1///", Option: "/api/v1", Path: "/api/v1/"),
+                     (Input: "/café 模型", Option: "/café 模型", Path: "/caf%C3%A9%20%E6%A8%A1%E5%9E%8B/")
+                 })
         {
             ServerParameters parameters = CreateParameters(router);
             parameters.AdditionalProperties.Add("api-prefix", item.Input);

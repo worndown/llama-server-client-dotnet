@@ -20,14 +20,15 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
         ["incomplete"] = ModelStatus.Incomplete
     };
 
+    private readonly CancellationToken lifetimeToken;
+
     private readonly Lock statusLock = new();
     private readonly CancellationTokenSource terminalFailureCancellation = new();
-    private readonly CancellationToken lifetimeToken;
     private OperationRegistration? operation;
-    private ExceptionDispatchInfo? terminalFailure;
-    private ModelStatus status;
     private bool propertiesInitialized;
-    
+    private ModelStatus status;
+    private ExceptionDispatchInfo? terminalFailure;
+
     /// <summary>
     /// Initializes a new instance of the Model class.
     /// </summary>
@@ -169,16 +170,6 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     public IReadOnlyList<string> ReasoningEfforts { get; private set; } = [];
 
     /// <summary>
-    /// Compares model identities using ordinal equality.
-    /// </summary>
-    /// <param name="other">An object to compare with this object.</param>
-    /// <returns>True when the other model has the same identity.</returns>
-    public bool Equals(Model? other)
-    {
-        return this.CompareTo(other) == 0;
-    }
-
-    /// <summary>
     /// Orders models by identity using ordinal comparison; null sorts first.
     /// </summary>
     /// <param name="other">An object to compare with this instance.</param>
@@ -186,6 +177,16 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     public int CompareTo(Model? other)
     {
         return other is null ? 1 : this.Id.CompareTo(other.Id, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Compares model identities using ordinal equality.
+    /// </summary>
+    /// <param name="other">An object to compare with this object.</param>
+    /// <returns>True when the other model has the same identity.</returns>
+    public bool Equals(Model? other)
+    {
+        return this.CompareTo(other) == 0;
     }
 
     /// <summary>
@@ -258,6 +259,16 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
         => this.RunOperationAsync(ModelStatus.Unloaded, cancellationToken);
 
     /// <summary>
+    /// Converts a status name without regard to case, using Unknown for unrecognized names.
+    /// </summary>
+    /// <param name="status">Status string to convert.</param>
+    /// <returns>Model status enum value.</returns>
+    internal static ModelStatus ConvertStatus(string status)
+    {
+        return StatusNames.GetValueOrDefault(status, ModelStatus.Unknown);
+    }
+
+    /// <summary>
     /// Sets status, invalidates nonresident readiness, and signals terminal operation results.
     /// </summary>
     /// <param name="status">The status to set.</param>
@@ -317,6 +328,7 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
                 this.InputModalities = ConvertModalities(dto.Architecture.InputModalities);
                 this.OutputModalities = ConvertModalities(dto.Architecture.OutputModalities);
             }
+
             this.MaxContextLength = dto.ContextLength ?? this.MaxContextLength;
 
             // Metadata is populated on loaded models
@@ -381,32 +393,6 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
     }
 
     /// <summary>
-    /// Applies context, vocabulary, size, and quantization metadata.
-    /// </summary>
-    /// <param name="meta">Metadata to set.</param>
-    private void UpdateModelMetadata(ModelMetadataDto meta)
-    {
-        this.MaxContextLength = meta.MaxContextSize;
-        this.ContextLength = meta.ContextSize;
-        this.EmbeddingDimensions = meta.EmbeddingDimensions;
-        this.TotalParameters = meta.TotalParameters;
-        this.Size = meta.Size;
-        this.VocabSize = meta.VocabSize;
-        this.VocabType = (ModelVocabType)meta.VocabType;
-        this.FType = meta.FType;
-    }
-
-    /// <summary>
-    /// Converts a status name without regard to case, using Unknown for unrecognized names.
-    /// </summary>
-    /// <param name="status">Status string to convert.</param>
-    /// <returns>Model status enum value.</returns>
-    internal static ModelStatus ConvertStatus(string status)
-    {
-        return StatusNames.GetValueOrDefault(status, ModelStatus.Unknown);
-    }
-
-    /// <summary>
     /// Combines recognized modality names into flags and skips unfamiliar names.
     /// </summary>
     /// <param name="modalities">List of modality strings.</param>
@@ -423,5 +409,21 @@ public abstract partial class Model : IEquatable<Model>, IComparable<Model>
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Applies context, vocabulary, size, and quantization metadata.
+    /// </summary>
+    /// <param name="meta">Metadata to set.</param>
+    private void UpdateModelMetadata(ModelMetadataDto meta)
+    {
+        this.MaxContextLength = meta.MaxContextSize;
+        this.ContextLength = meta.ContextSize;
+        this.EmbeddingDimensions = meta.EmbeddingDimensions;
+        this.TotalParameters = meta.TotalParameters;
+        this.Size = meta.Size;
+        this.VocabSize = meta.VocabSize;
+        this.VocabType = (ModelVocabType)meta.VocabType;
+        this.FType = meta.FType;
     }
 }

@@ -1,6 +1,7 @@
-﻿namespace LLamaServerClient;
-using System.Text.Json;
+﻿using System.Text.Json;
 using Microsoft.Extensions.AI;
+
+namespace LLamaServerClient;
 
 /// <summary>
 /// Represents a model classified for chat completion.
@@ -67,7 +68,7 @@ public class ChatCompletionModel : Model, IChatClient
     /// HTTP(S), data, and file URI references are sent unchanged; the server loads and decodes media, including file paths.
     /// Unsupported response content throws with cloned wire JSON in the exception's Data.
     /// </remarks>
-    public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = new CancellationToken())
+    public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = new())
     {
         ChatCompletionRequestBuilder request = new(this, messages, options, streaming: false);
         return this.RunRequestAsync(async (inputModalities, _, token) =>
@@ -106,7 +107,7 @@ public class ChatCompletionModel : Model, IChatClient
     /// Malformed or truncated argument JSON populates FunctionCallContent.Exception and remains in the call's raw JSON.
     /// Function execution belongs to the application or function-invocation middleware. Buffers are independent for every enumeration.
     /// </remarks>
-    public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = new CancellationToken())
+    public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = new())
     {
         ChatCompletionRequestBuilder request = new(this, messages, options, streaming: true);
         return this.RunStreamingRequestAsync((inputModalities, _, token) =>

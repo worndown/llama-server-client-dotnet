@@ -13,7 +13,11 @@ public sealed class ServerSocketOwnershipTests
     [DataRow("0000000000000000FFFF00000100007F:C001", "::ffff:127.0.0.1", 49153)]
     public void LinuxEndpointRecordsRetainAddressAndNetworkPort(string record, string address, int port)
     {
-        if (!BitConverter.IsLittleEndian) { Assert.Inconclusive("These fixtures use little-endian proc records."); }
+        if (!BitConverter.IsLittleEndian)
+        {
+            Assert.Inconclusive("These fixtures use little-endian proc records.");
+        }
+
         Assert.AreEqual(new IPEndPoint(IPAddress.Parse(address), port), ServerSocketOwnership.ParseLinuxEndpoint(record));
     }
 
@@ -25,9 +29,9 @@ public sealed class ServerSocketOwnershipTests
         Assert.IsTrue(ServerSocketOwnership.MatchesLinuxRecord(fields, ["1234"], local, remote));
         Assert.IsFalse(ServerSocketOwnership.MatchesLinuxRecord(fields, ["4321"], local, remote));
         Assert.IsFalse(ServerSocketOwnership.MatchesLinuxRecord(fields, ["1234"], remote, local));
-        Assert.IsFalse(ServerSocketOwnership.MatchesLinuxRecord(fields, ["1234"], local, new(IPAddress.Loopback, 49154)));
+        Assert.IsFalse(ServerSocketOwnership.MatchesLinuxRecord(fields, ["1234"], local, new IPEndPoint(IPAddress.Loopback, 49154)));
         Assert.IsTrue(ServerSocketOwnership.MatchesLinuxRecord(fields, ["1234"],
-            new(IPAddress.Loopback.MapToIPv6(), 62888), remote));
+            new IPEndPoint(IPAddress.Loopback.MapToIPv6(), 62888), remote));
     }
 
     [TestMethod]
@@ -37,7 +41,11 @@ public sealed class ServerSocketOwnershipTests
     [DataRow("::")]
     public async Task RealFixtureSocketIsVerifiedBeforeSendingAnyHttpBytes(string host)
     {
-        if (host.Contains(':') && !Socket.OSSupportsIPv6) { Assert.Inconclusive("IPv6 is unavailable."); }
+        if (host.Contains(':') && !Socket.OSSupportsIPv6)
+        {
+            Assert.Inconclusive("IPv6 is unavailable.");
+        }
+
         await using StartupFixture fixture = new() { Host = host };
         ServerLaunchSpec spec = ServerLaunchSpecBuilder.Build(fixture.Parameters());
         OwnedServerTransport.CheckBind(spec);
@@ -51,7 +59,11 @@ public sealed class ServerSocketOwnershipTests
                 (IPEndPoint)socket.RemoteEndPoint!, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
             Assert.IsFalse(fixture.Exists("requests"));
         }
-        finally { await child.StopAsync(rollback: true); }
+        finally
+        {
+            await child.StopAsync(rollback: true);
+        }
+
         fixture.AssertStopped();
     }
 }

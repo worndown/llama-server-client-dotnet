@@ -218,42 +218,6 @@ public sealed class ChatRun(ChatProfile profile, bool streaming, TestContext con
     public ChatOptions Options(bool reasoning = false)
         => CreateOptions(profile, this.Model, reasoning);
 
-    internal static ChatOptions CreateOptions(ChatProfile profile, ChatCompletionModel? model, bool reasoning = false)
-    {
-        // Let the server control output length; request and workflow timeouts bound live tests.
-        ChatOptions options = new() { Temperature = 0, Seed = 12345, AdditionalProperties = new AdditionalPropertiesDictionary() };
-        if (!reasoning)
-        {
-            options.AdditionalProperties["reasoning_budget_tokens"] = 0;
-        }
-
-        foreach (KeyValuePair<string, JsonElement> pair in profile.NativeOptions)
-        {
-            options.AdditionalProperties[pair.Key] = pair.Value.Clone();
-        }
-
-        ReasoningEffort? effort = null;
-        if (model?.Capabilities.HasFlag(ModelCapabilities.ReasoningEffort) == true &&
-            !options.AdditionalProperties.ContainsKey("reasoning_effort"))
-        {
-            // Metadata order is not an effort ranking. Reasoning coverage requires a nonzero effort.
-            (string Name, ReasoningEffort Effort)[] levels =
-            [
-                ("none", ReasoningEffort.None), ("low", ReasoningEffort.Low), ("medium", ReasoningEffort.Medium),
-                ("high", ReasoningEffort.High), ("xhigh", ReasoningEffort.ExtraHigh)
-            ];
-            effort = levels.Where(level => (!reasoning || level.Effort != ReasoningEffort.None) && model.ReasoningEfforts.Contains(level.Name))
-                .Select(level => (ReasoningEffort?)level.Effort).FirstOrDefault();
-        }
-
-        if (reasoning || effort is not null)
-        {
-            options.Reasoning = new ReasoningOptions { Effort = effort, Output = reasoning ? ReasoningOutput.Full : null };
-        }
-
-        return options;
-    }
-
     public async Task<ChatResponse> InferAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, bool? useStreaming = null)
     {
         Assert.IsTrue(this.Rounds.Count < 6, "A workflow must not exceed six underlying model requests.");
@@ -314,6 +278,42 @@ public sealed class ChatRun(ChatProfile profile, bool streaming, TestContext con
         this.Rounds.Add(round);
         this.transport.Round.Value = round;
         return round;
+    }
+
+    internal static ChatOptions CreateOptions(ChatProfile profile, ChatCompletionModel? model, bool reasoning = false)
+    {
+        // Let the server control output length; request and workflow timeouts bound live tests.
+        ChatOptions options = new() { Temperature = 0, Seed = 12345, AdditionalProperties = new AdditionalPropertiesDictionary() };
+        if (!reasoning)
+        {
+            options.AdditionalProperties["reasoning_budget_tokens"] = 0;
+        }
+
+        foreach (KeyValuePair<string, JsonElement> pair in profile.NativeOptions)
+        {
+            options.AdditionalProperties[pair.Key] = pair.Value.Clone();
+        }
+
+        ReasoningEffort? effort = null;
+        if (model?.Capabilities.HasFlag(ModelCapabilities.ReasoningEffort) == true &&
+            !options.AdditionalProperties.ContainsKey("reasoning_effort"))
+        {
+            // Metadata order is not an effort ranking. Reasoning coverage requires a nonzero effort.
+            (string Name, ReasoningEffort Effort)[] levels =
+            [
+                ("none", ReasoningEffort.None), ("low", ReasoningEffort.Low), ("medium", ReasoningEffort.Medium),
+                ("high", ReasoningEffort.High), ("xhigh", ReasoningEffort.ExtraHigh)
+            ];
+            effort = levels.Where(level => (!reasoning || level.Effort != ReasoningEffort.None) && model.ReasoningEfforts.Contains(level.Name))
+                .Select(level => (ReasoningEffort?)level.Effort).FirstOrDefault();
+        }
+
+        if (reasoning || effort is not null)
+        {
+            options.Reasoning = new ReasoningOptions { Effort = effort, Output = reasoning ? ReasoningOutput.Full : null };
+        }
+
+        return options;
     }
 
     internal async Task<ChatResponse> RecordAsync(IChatClient client, IEnumerable<ChatMessage> messages, ChatOptions? options, bool useStreaming, CancellationToken token)
@@ -400,7 +400,6 @@ public sealed class ChatRun(ChatProfile profile, bool streaming, TestContext con
             return await base.SendAsync(request, cancellationToken);
         }
     }
-
 }
 
 public sealed class ChatRound(List<ChatMessage> messages, ChatOptions? options, bool streaming)
@@ -420,7 +419,7 @@ public sealed class ChatRound(List<ChatMessage> messages, ChatOptions? options, 
         {
             // Function invocation middleware mutates returned responses and usage while aggregating.
             // Keep a separate round snapshot before returning the original object to middleware.
-            this.Usage = value?.Usage is null 
+            this.Usage = value?.Usage is null
                 ? null
                 : JsonSerializer.Deserialize<UsageDetails>(JsonSerializer.Serialize(value.Usage));
             this.response = value is null
@@ -541,7 +540,9 @@ public static class ChatAssertions
             FunctionCallContent[] calls = message.Contents.OfType<FunctionCallContent>().ToArray();
             JsonElement[] wireCalls = sent.TryGetProperty(
                 "tool_calls",
-                out JsonElement toolCalls) ? toolCalls.EnumerateArray().ToArray() : [];
+                out JsonElement toolCalls)
+                ? toolCalls.EnumerateArray().ToArray()
+                : [];
             Assert.AreEqual(calls.Length, wireCalls.Length);
 
             for (int c = 0; c < calls.Length; c++)
@@ -550,7 +551,7 @@ public static class ChatAssertions
                 Assert.AreEqual(calls[c].Name, wireCalls[c].GetProperty("function").GetProperty("name").GetString());
                 Assert.IsTrue(
                     JsonElement.DeepEquals(JsonSerializer.SerializeToElement(calls[c].Arguments),
-                    JsonSerializer.Deserialize<JsonElement>(wireCalls[c].GetProperty("function").GetProperty("arguments").GetString()!)));
+                        JsonSerializer.Deserialize<JsonElement>(wireCalls[c].GetProperty("function").GetProperty("arguments").GetString()!)));
             }
 
             TextReasoningContent[] reasoning = message.Contents.OfType<TextReasoningContent>().ToArray();
@@ -677,13 +678,17 @@ public static class ChatAssertions
             }
 
             string reasoning = rawMessage.TryGetProperty("reasoning_content", out JsonElement thought) &&
-                               thought.ValueKind == JsonValueKind.String ? thought.GetString()! : "";
+                               thought.ValueKind == JsonValueKind.String
+                ? thought.GetString()!
+                : "";
             Assert.AreEqual(
                 options?.Reasoning?.Output == ReasoningOutput.None ? "" : reasoning,
                 string.Concat(message.Contents.OfType<TextReasoningContent>().Select(c => c.Text)));
 
             int wireCalls = rawMessage.TryGetProperty("tool_calls", out JsonElement tools) &&
-                            tools.ValueKind == JsonValueKind.Array ? tools.GetArrayLength() : 0;
+                            tools.ValueKind == JsonValueKind.Array
+                ? tools.GetArrayLength()
+                : 0;
             Assert.AreEqual(wireCalls, message.Contents.OfType<FunctionCallContent>().Count());
         }
 

@@ -18,10 +18,10 @@ public sealed partial class ChatSseResponsesTests
         Assert.AreEqual("messages", error.ParamName);
         Assert.ThrowsExactly<ArgumentException>(() => context.Model.GetStreamingResponseAsync([]));
         Assert.ThrowsExactly<ArgumentException>(() => context.Model.GetStreamingResponseAsync([null!]));
-        Assert.ThrowsExactly<ArgumentException>(() => context.Model.GetStreamingResponseAsync([new(ChatRole.User, "text")],
+        Assert.ThrowsExactly<ArgumentException>(() => context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "text")],
             new ChatOptions { ModelId = "other" }));
-        Assert.ThrowsExactly<NotSupportedException>(() => context.Model.GetStreamingResponseAsync([new(ChatRole.User, "text")],
-            new ChatOptions { Reasoning = new() { Output = ReasoningOutput.Summary } }));
+        Assert.ThrowsExactly<NotSupportedException>(() => context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "text")],
+            new ChatOptions { Reasoning = new ReasoningOptions { Output = ReasoningOutput.Summary } }));
         Assert.AreEqual(0, context.RequestCount);
     }
 
@@ -32,6 +32,7 @@ public sealed partial class ChatSseResponsesTests
         List<AIContent> contents = [new TextContent("original")];
         ChatMessage message = new(ChatRole.User, contents) { AuthorName = "user" };
         int enumerations = 0;
+
         IEnumerable<ChatMessage> Messages()
         {
             Assert.AreEqual(1, ++enumerations);
@@ -43,8 +44,12 @@ public sealed partial class ChatSseResponsesTests
         ChatOptions options = new()
         {
             Instructions = "original instructions", Temperature = 0.25f,
-            RawRepresentationFactory = _ => { factoryCalls++; return raw; },
-            Reasoning = new() { Output = ReasoningOutput.None }
+            RawRepresentationFactory = _ =>
+            {
+                factoryCalls++;
+                return raw;
+            },
+            Reasoning = new ReasoningOptions { Output = ReasoningOutput.None }
         };
         IAsyncEnumerable<ChatResponseUpdate> stream = context.Model.GetStreamingResponseAsync(Messages(), options);
         Assert.AreEqual(1, enumerations);
@@ -90,7 +95,7 @@ public sealed partial class ChatSseResponsesTests
         Task? queued = null;
         if (consumerBreak)
         {
-            await foreach (ChatResponseUpdate update in context.Model.GetStreamingResponseAsync([new(ChatRole.User, "text")]))
+            await foreach (ChatResponseUpdate update in context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "text")]))
             {
                 retained = update;
                 queued = context.AssertGateAvailableAsync();
@@ -101,7 +106,7 @@ public sealed partial class ChatSseResponsesTests
         }
         else
         {
-            await using IAsyncEnumerator<ChatResponseUpdate> enumerator = context.Model.GetStreamingResponseAsync([new(ChatRole.User, "text")]).GetAsyncEnumerator();
+            await using IAsyncEnumerator<ChatResponseUpdate> enumerator = context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "text")]).GetAsyncEnumerator();
             Assert.IsTrue(await enumerator.MoveNextAsync().AsTask().WaitAsync(Watchdog));
             retained = enumerator.Current;
             queued = context.AssertGateAvailableAsync();
@@ -124,13 +129,13 @@ public sealed partial class ChatSseResponsesTests
     {
         using Context context = new();
         context.Stream.Publish(Chunk("""{"content":"first"}"""));
-        await using IAsyncEnumerator<ChatResponseUpdate> first = context.Model.GetStreamingResponseAsync([new(ChatRole.User, "first")]).GetAsyncEnumerator();
+        await using IAsyncEnumerator<ChatResponseUpdate> first = context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "first")]).GetAsyncEnumerator();
         Assert.IsTrue(await first.MoveNextAsync().AsTask().WaitAsync(Watchdog));
         ChatResponseUpdate retained = first.Current;
         using ControlledEventStream nextStream = new();
         using TrackedContent nextContent = new(nextStream);
         context.Respond = _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = nextContent });
-        Task<ChatResponse> next = context.Model.GetStreamingResponseAsync([new(ChatRole.User, "second")]).ToChatResponseAsync();
+        Task<ChatResponse> next = context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "second")]).ToChatResponseAsync();
         Assert.IsFalse(next.IsCompleted);
         Assert.AreEqual(1, context.RequestCount);
 
@@ -186,12 +191,22 @@ public sealed partial class ChatSseResponsesTests
             };
         }
 
-        await using IAsyncEnumerator<ChatResponseUpdate> enumerator = context.Model.GetStreamingResponseAsync([new(ChatRole.User, "text")], cancellationToken: methodToken)
+        await using IAsyncEnumerator<ChatResponseUpdate> enumerator = context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "text")], cancellationToken: methodToken)
             .GetAsyncEnumerator(enumerationToken);
         Task<bool> move = enumerator.MoveNextAsync().AsTask();
-        if (stage == "reading") { await context.Stream.ReadStarted.Task.WaitAsync(Watchdog); }
-        else if (stage == "sending") { await started.Task.WaitAsync(Watchdog); }
-        else { Assert.AreEqual(0, context.RequestCount); }
+        if (stage == "reading")
+        {
+            await context.Stream.ReadStarted.Task.WaitAsync(Watchdog);
+        }
+        else if (stage == "sending")
+        {
+            await started.Task.WaitAsync(Watchdog);
+        }
+        else
+        {
+            Assert.AreEqual(0, context.RequestCount);
+        }
+
         Assert.IsFalse(move.IsCompleted);
         CancellationTokenSource caller = kind is "enumeration" or "distinct-enumeration" ? enumeration : method;
         caller.Cancel();
@@ -199,8 +214,16 @@ public sealed partial class ChatSseResponsesTests
         OperationCanceledException error = await Assert.ThrowsAsync<OperationCanceledException>(() => move.WaitAsync(Watchdog));
 
         Assert.IsTrue(error.CancellationToken.IsCancellationRequested);
-        if (!kind.StartsWith("distinct", StringComparison.Ordinal)) { Assert.AreEqual(caller.Token, error.CancellationToken); }
-        if (stage == "reading") { Assert.IsTrue(context.Stream.Disposed); }
+        if (!kind.StartsWith("distinct", StringComparison.Ordinal))
+        {
+            Assert.AreEqual(caller.Token, error.CancellationToken);
+        }
+
+        if (stage == "reading")
+        {
+            Assert.IsTrue(context.Stream.Disposed);
+        }
+
         if (holder is not null)
         {
             Task queued = context.AssertGateAvailableAsync();
@@ -222,13 +245,17 @@ public sealed partial class ChatSseResponsesTests
         using CancellationTokenSource caller = new();
         TaskCompletionSource cleanup = new(TaskCreationOptions.RunContinuationsAsynchronously);
         context.Stream.CancellationCleanup = cleanup.Task;
-        await using IAsyncEnumerator<ChatResponseUpdate> enumerator = context.Model.GetStreamingResponseAsync([new(ChatRole.User, "text")], cancellationToken: caller.Token).GetAsyncEnumerator();
+        await using IAsyncEnumerator<ChatResponseUpdate> enumerator = context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "text")], cancellationToken: caller.Token).GetAsyncEnumerator();
         Task<bool> move = enumerator.MoveNextAsync().AsTask();
         await context.Stream.ReadStarted.Task.WaitAsync(Watchdog);
         InvalidOperationException terminal = new("model no longer listed");
         context.Model.FailOperations(terminal);
         await context.Stream.CancellationObserved.Task.WaitAsync(Watchdog);
-        if (callerCancels) { caller.Cancel(); }
+        if (callerCancels)
+        {
+            caller.Cancel();
+        }
+
         cleanup.SetResult();
 
         if (callerCancels)
@@ -250,14 +277,14 @@ public sealed partial class ChatSseResponsesTests
     public async Task ShutdownCancelsActiveReadsAndFutureEnumerationFailsAsDisposed()
     {
         using Context context = new();
-        await using IAsyncEnumerator<ChatResponseUpdate> active = context.Model.GetStreamingResponseAsync([new(ChatRole.User, "text")]).GetAsyncEnumerator();
+        await using IAsyncEnumerator<ChatResponseUpdate> active = context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "text")]).GetAsyncEnumerator();
         Task<bool> move = active.MoveNextAsync().AsTask();
         await context.Stream.ReadStarted.Task.WaitAsync(Watchdog);
         context.CancelLifetime();
 
         await Assert.ThrowsAsync<OperationCanceledException>(() => move.WaitAsync(Watchdog));
         Assert.IsTrue(context.Stream.Disposed);
-        await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => CollectAsync(context.Model.GetStreamingResponseAsync([new(ChatRole.User, "next")])).WaitAsync(Watchdog));
+        await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => CollectAsync(context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "next")])).WaitAsync(Watchdog));
         Assert.AreEqual(1, context.RequestCount);
     }
 
@@ -273,10 +300,13 @@ public sealed partial class ChatSseResponsesTests
 
         try
         {
-            await context.Model.GetStreamingResponseAsync([new(ChatRole.User, "text")]).ToChatResponseAsync().WaitAsync(Watchdog);
+            await context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "text")]).ToChatResponseAsync().WaitAsync(Watchdog);
             Assert.Fail("The stream should have failed.");
         }
-        catch (Exception error) { Assert.AreSame(original, error); }
+        catch (Exception error)
+        {
+            Assert.AreSame(original, error);
+        }
 
         Assert.IsTrue(context.Stream.Disposed);
         Assert.AreEqual(1, context.RequestCount);
@@ -304,7 +334,7 @@ public sealed partial class ChatSseResponsesTests
         await started.Task.WaitAsync(Watchdog);
         byte[] bytes = [1, 2, 3];
         List<AIContent> contents = [new TextContent("before"), new DataContent(bytes, mime), new UriContent("https://media.invalid/original", mime), new TextContent("after")];
-        Task<ChatResponse> queued = context.Model.GetStreamingResponseAsync([new(ChatRole.User, contents)])
+        Task<ChatResponse> queued = context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, contents)])
             .ToChatResponseAsync();
         Assert.IsFalse(queued.IsCompleted);
         Assert.AreEqual(0, context.RequestCount);
@@ -312,7 +342,7 @@ public sealed partial class ChatSseResponsesTests
         contents.Clear();
         context.Model.InitializeModelProperties(new ModelPropsDto
         {
-            Modalities = new()
+            Modalities = new ModalitiesDto
             {
                 Vision = supported && modality == ModelModalities.Image,
                 Audio = supported && modality == ModelModalities.Audio,

@@ -1,6 +1,7 @@
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using IntegrationTests.Tools;
 using LLamaServerClient;
 using LLamaServerClient.DTO;
@@ -65,7 +66,7 @@ public sealed class ChatHarnessTests
         ChatProfile profile = new()
         {
             ModelId = "invalid-profile", ConfigurationError = "original failure marker",
-            NativeOptions = new() { ["undefined"] = default }
+            NativeOptions = new Dictionary<string, JsonElement> { ["undefined"] = default }
         };
         FailingHarness harness = new() { TestContext = this.TestContext };
         AssertFailedException error = await Assert.ThrowsAsync<AssertFailedException>(() => harness.ExecuteAsync(profile));
@@ -189,10 +190,10 @@ public sealed class ChatHarnessTests
         ChatCompletionModel model = new("model", client);
         model.InitializeModelProperties(new ModelPropsDto
         {
-            ChatTemplateCaps = new() { SupportsReasoningEffort = supportsEffort, ReasoningEffortLevels = levels.Split(',', StringSplitOptions.RemoveEmptyEntries).ToList() }
+            ChatTemplateCaps = new ChatTemplateCapabilitiesDto { SupportsReasoningEffort = supportsEffort, ReasoningEffortLevels = levels.Split(',', StringSplitOptions.RemoveEmptyEntries).ToList() }
         });
         ChatOptions options = ChatRun.CreateOptions(new ChatProfile { ModelId = model.Id }, model, reasoning);
-        var payload = new ChatCompletionRequestBuilder(model, [new(ChatRole.User, "Describe the landscape.")], options, false).Build(ModelModalities.Text);
+        JsonObject payload = new ChatCompletionRequestBuilder(model, [new ChatMessage(ChatRole.User, "Describe the landscape.")], options, false).Build(ModelModalities.Text);
 
         Assert.IsNull(options.MaxOutputTokens);
         Assert.IsFalse(payload.ContainsKey("max_completion_tokens"));
@@ -218,11 +219,11 @@ public sealed class ChatHarnessTests
         ChatCompletionModel model = new("model", client);
         model.InitializeModelProperties(new ModelPropsDto
         {
-            ChatTemplateCaps = new() { SupportsReasoningEffort = true, ReasoningEffortLevels = ["low", "high"] }
+            ChatTemplateCaps = new ChatTemplateCapabilitiesDto { SupportsReasoningEffort = true, ReasoningEffortLevels = ["low", "high"] }
         });
         ChatProfile profile = ChatCases.ParseProfiles("""[{"modelId":"model","requiredFeatures":[],"nativeOptions":{"reasoning_effort":"high","max_completion_tokens":4096,"reasoning_budget_tokens":32}}]""")[0];
         ChatOptions options = ChatRun.CreateOptions(profile, model, reasoning);
-        var payload = new ChatCompletionRequestBuilder(model, [new(ChatRole.User, "text")], options, false).Build(ModelModalities.Text);
+        JsonObject payload = new ChatCompletionRequestBuilder(model, [new ChatMessage(ChatRole.User, "text")], options, false).Build(ModelModalities.Text);
 
         Assert.AreEqual("high", payload["reasoning_effort"]!.GetValue<string>());
         Assert.AreEqual(4096, payload["max_completion_tokens"]!.GetValue<int>());

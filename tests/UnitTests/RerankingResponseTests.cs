@@ -9,11 +9,12 @@ namespace UnitTests;
 [TestClass]
 public sealed class RerankingResponseTests
 {
-    private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
     private const string SingleResponse = """
-        {"model":"server-model","object":"list","usage":{"prompt_tokens":7,"total_tokens":12},
-         "results":[{"index":0,"relevance_score":0.95}]}
-        """;
+                                          {"model":"server-model","object":"list","usage":{"prompt_tokens":7,"total_tokens":12},
+                                           "results":[{"index":0,"relevance_score":0.95}]}
+                                          """;
+
+    private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
 
     [TestMethod]
     [DataRow(false)]
@@ -60,9 +61,9 @@ public sealed class RerankingResponseTests
     {
         using Context context = new();
         context.Body = """
-            {"model":"server-model","object":"list","usage":{"prompt_tokens":12,"total_tokens":7},
-             "results":[{"index":3,"relevance_score":1.5},{"index":1,"relevance_score":1.5},{"index":2,"relevance_score":-2.5}]}
-            """;
+                       {"model":"server-model","object":"list","usage":{"prompt_tokens":12,"total_tokens":7},
+                        "results":[{"index":3,"relevance_score":1.5},{"index":1,"relevance_score":1.5},{"index":2,"relevance_score":-2.5}]}
+                       """;
 
         RerankingResponse response = await context.Model.RerankAsync(Request(5, 3)).WaitAsync(Watchdog);
 
@@ -83,9 +84,9 @@ public sealed class RerankingResponseTests
     {
         using Context context = new();
         context.Body = """
-            {"model":"server-model","object":"list","usage":{"prompt_tokens":0,"total_tokens":0},
-             "results":[{"index":1,"relevance_score":0.9},{"index":0,"relevance_score":0.1}]}
-            """;
+                       {"model":"server-model","object":"list","usage":{"prompt_tokens":0,"total_tokens":0},
+                        "results":[{"index":1,"relevance_score":0.9},{"index":0,"relevance_score":0.1}]}
+                       """;
 
         RerankingResponse response = await context.Model.RerankAsync(Request(2, topN)).WaitAsync(Watchdog);
 
@@ -100,8 +101,8 @@ public sealed class RerankingResponseTests
     {
         using Context context = new();
         context.Body = """
-            {"model":"server-model","object":"list","usage":{"prompt_tokens":7,"total_tokens":12},"results":[]}
-            """;
+                       {"model":"server-model","object":"list","usage":{"prompt_tokens":7,"total_tokens":12},"results":[]}
+                       """;
 
         RerankingResponse response = await context.Model.RerankAsync(Request(3, 0)).WaitAsync(Watchdog);
 
@@ -117,11 +118,11 @@ public sealed class RerankingResponseTests
     {
         using Context context = new();
         context.Body = """
-            {"model":"server-model","object":"list","usage":{"prompt_tokens":2147483647,"total_tokens":2147483647},
-             "results":[{"index":5,"relevance_score":1.7976931348623157e308},{"index":3,"relevance_score":1.5},
-                        {"index":4,"relevance_score":5e-324},{"index":1,"relevance_score":-0},
-                        {"index":2,"relevance_score":-3.4028234663852886e38},{"index":0,"relevance_score":-1.7976931348623157e308}]}
-            """;
+                       {"model":"server-model","object":"list","usage":{"prompt_tokens":2147483647,"total_tokens":2147483647},
+                        "results":[{"index":5,"relevance_score":1.7976931348623157e308},{"index":3,"relevance_score":1.5},
+                                   {"index":4,"relevance_score":5e-324},{"index":1,"relevance_score":-0},
+                                   {"index":2,"relevance_score":-3.4028234663852886e38},{"index":0,"relevance_score":-1.7976931348623157e308}]}
+                       """;
 
         RerankingResponse response = await context.Model.RerankAsync(Request(6)).WaitAsync(Watchdog);
 
@@ -143,8 +144,7 @@ public sealed class RerankingResponseTests
     {
         using Context context = new() { Body = body };
 
-        await Assert.ThrowsExactlyAsync<JsonException>(
-            () => context.Model.RerankAsync(Request(1)).WaitAsync(Watchdog));
+        await Assert.ThrowsExactlyAsync<JsonException>(() => context.Model.RerankAsync(Request(1)).WaitAsync(Watchdog));
         await context.VerifySemaphoreReleasedAsync();
     }
 
@@ -181,8 +181,7 @@ public sealed class RerankingResponseTests
 
         context.Body = envelope.ToJsonString();
 
-        await Assert.ThrowsExactlyAsync<JsonException>(
-            () => context.Model.RerankAsync(Request(1)).WaitAsync(Watchdog));
+        await Assert.ThrowsExactlyAsync<JsonException>(() => context.Model.RerankAsync(Request(1)).WaitAsync(Watchdog));
         await context.VerifySemaphoreReleasedAsync();
     }
 
@@ -203,11 +202,10 @@ public sealed class RerankingResponseTests
     {
         using Context context = new();
         context.Body = $$"""
-            {"model":"server-model","object":"list","usage":{{usage}},"results":[{"index":0,"relevance_score":0.95}]}
-            """;
+                         {"model":"server-model","object":"list","usage":{{usage}},"results":[{"index":0,"relevance_score":0.95}]}
+                         """;
 
-        await Assert.ThrowsExactlyAsync<JsonException>(
-            () => context.Model.RerankAsync(Request(1)).WaitAsync(Watchdog));
+        await Assert.ThrowsExactlyAsync<JsonException>(() => context.Model.RerankAsync(Request(1)).WaitAsync(Watchdog));
         await context.VerifySemaphoreReleasedAsync();
     }
 
@@ -242,11 +240,10 @@ public sealed class RerankingResponseTests
     {
         using Context context = new();
         context.Body = $$"""
-            {"model":"server-model","object":"list","usage":{"prompt_tokens":7,"total_tokens":12},"results":{{results}}}
-            """;
+                         {"model":"server-model","object":"list","usage":{"prompt_tokens":7,"total_tokens":12},"results":{{results}}}
+                         """;
 
-        await Assert.ThrowsExactlyAsync<JsonException>(
-            () => context.Model.RerankAsync(Request(count, topN)).WaitAsync(Watchdog));
+        await Assert.ThrowsExactlyAsync<JsonException>(() => context.Model.RerankAsync(Request(count, topN)).WaitAsync(Watchdog));
         await context.VerifySemaphoreReleasedAsync();
     }
 
@@ -255,8 +252,8 @@ public sealed class RerankingResponseTests
 
     private sealed class Context : IDisposable
     {
-        private readonly HttpClient httpClient;
         private readonly RestClient client;
+        private readonly HttpClient httpClient;
         private int requestCount;
 
         public Context(string id = "test-model")
@@ -283,17 +280,17 @@ public sealed class RerankingResponseTests
         public int RequestCount => Volatile.Read(ref this.requestCount);
         public string Body { get; set; } = SingleResponse;
 
+        public void Dispose()
+        {
+            this.client.Dispose();
+            this.httpClient.Dispose();
+        }
+
         public async Task VerifySemaphoreReleasedAsync()
         {
             this.Body = SingleResponse;
             await this.Model.RerankAsync(Request(1)).WaitAsync(Watchdog);
             Assert.AreEqual(2, this.RequestCount);
-        }
-
-        public void Dispose()
-        {
-            this.client.Dispose();
-            this.httpClient.Dispose();
         }
     }
 }

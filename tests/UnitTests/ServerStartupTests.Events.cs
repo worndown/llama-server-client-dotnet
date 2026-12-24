@@ -18,13 +18,18 @@ public sealed partial class ServerStartupTests
             if (request.RequestUri!.AbsolutePath == "/models" && Interlocked.Increment(ref listings) == 2)
             {
                 snapshotEntered.TrySetResult();
-                if (eventBeforeSnapshot) { await snapshot.Task.WaitAsync(token); }
+                if (eventBeforeSnapshot)
+                {
+                    await snapshot.Task.WaitAsync(token);
+                }
             }
+
             if (request.RequestUri.Query.Length > 0 && Interlocked.Increment(ref properties) == 2)
             {
                 refreshEntered.TrySetResult();
                 await refresh.Task.WaitAsync(token);
             }
+
             return await context.DefaultResponse(request, token);
         };
         await using LLamaServer server = await context.StartAsync().WaitAsync(Watchdog);
@@ -53,7 +58,12 @@ public sealed partial class ServerStartupTests
         TaskCompletionSource entered = Signal(), release = Signal();
         context.Respond = async (request, token) =>
         {
-            if (request.RequestUri!.Query.Length > 0) { entered.TrySetResult(); await release.Task.WaitAsync(token); }
+            if (request.RequestUri!.Query.Length > 0)
+            {
+                entered.TrySetResult();
+                await release.Task.WaitAsync(token);
+            }
+
             return await context.DefaultResponse(request, token);
         };
         context.Streams[0].Lifecycle("neutral.gguf", "loading");
@@ -90,7 +100,8 @@ public sealed partial class ServerStartupTests
         await using Context context = new() { Router = true };
         int listings = 0;
         context.Respond = (request, token) => request.RequestUri!.AbsolutePath == "/models" && Interlocked.Increment(ref listings) == 2
-            ? Task.FromResult(Json("{")) : context.DefaultResponse(request, token);
+            ? Task.FromResult(Json("{"))
+            : context.DefaultResponse(request, token);
         context.BeforePublication = server => server.EventProcessingTask.WaitAsync(Watchdog).GetAwaiter().GetResult();
         await Assert.ThrowsExactlyAsync<JsonException>(() => context.StartAsync().WaitAsync(Watchdog));
         Assert.AreEqual(1, context.Child.Stops);

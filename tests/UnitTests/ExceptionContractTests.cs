@@ -33,8 +33,14 @@ public sealed class ExceptionContractTests
             {
                 "load" => () => model.LoadAsync(),
                 "unload" => () => model.UnloadAsync(),
-                "sse" => async () => { using ServerEventConnection connection = await client.OpenServerEventsAsync(HttpMethod.Get, "models/sse"); },
-                _ => async () => { using JsonDocument document = await client.SendAsync(HttpMethod.Get, "props"); }
+                "sse" => async () =>
+                {
+                    using ServerEventConnection connection = await client.OpenServerEventsAsync(HttpMethod.Get, "models/sse");
+                },
+                _ => async () =>
+                {
+                    using JsonDocument document = await client.SendAsync(HttpMethod.Get, "props");
+                }
             };
             HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => action().WaitAsync(Watchdog));
             Assert.AreEqual(HttpStatusCode.ServiceUnavailable, error.StatusCode, body);
@@ -56,6 +62,7 @@ public sealed class ExceptionContractTests
             using HttpClient httpClient = new(new TestHttpMessageHandler((_, _) => Task.FromResult(Json(body))));
             using RestClient client = new(new Uri("http://localhost/"), null, httpClient);
             Model model = new ChatCompletionModel("test-model", client);
+
             // Early completion must not bypass validation.
             model.SetModelStatus(load ? ModelStatus.Loaded : ModelStatus.Unloaded);
             await Assert.ThrowsExactlyAsync<JsonException>(() => (load ? model.LoadAsync() : model.UnloadAsync()).WaitAsync(Watchdog));

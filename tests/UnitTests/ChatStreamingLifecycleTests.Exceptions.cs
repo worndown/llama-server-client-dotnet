@@ -1,6 +1,5 @@
 using System.Net;
 using System.Text.Json;
-using LLamaServerClient;
 
 namespace UnitTests;
 
@@ -20,10 +19,26 @@ public sealed partial class ChatStreamingLifecycleTests
             IOException original = new($"{stage} failed");
             ControlledEnumerable source = new();
             CancellationToken factoryToken = default;
-            if (stage == "enumerator") { source.EnumerationFailure = original; }
-            if (stage == "move") { source.MoveNext = (_, _) => ValueTask.FromException<bool>(original); }
-            if (stage == "current") { source.ReadCurrent = () => throw original; }
-            if (stage == "dispose") { source.DisposeFailure = original; }
+            if (stage == "enumerator")
+            {
+                source.EnumerationFailure = original;
+            }
+
+            if (stage == "move")
+            {
+                source.MoveNext = (_, _) => ValueTask.FromException<bool>(original);
+            }
+
+            if (stage == "current")
+            {
+                source.ReadCurrent = () => throw original;
+            }
+
+            if (stage == "dispose")
+            {
+                source.DisposeFailure = original;
+            }
+
             IAsyncEnumerable<int> stream = stage == "factory"
                 ? context.Model.RunStreamingRequestAsync<int>((_, _, token) =>
                 {
@@ -38,7 +53,11 @@ public sealed partial class ChatStreamingLifecycleTests
                 Assert.IsTrue(await enumerator.MoveNextAsync().AsTask().WaitAsync(Watchdog));
                 finish = enumerator.DisposeAsync().AsTask();
             }
-            else { finish = enumerator.MoveNextAsync().AsTask(); }
+            else
+            {
+                finish = enumerator.MoveNextAsync().AsTask();
+            }
+
             Assert.AreSame(original, await Assert.ThrowsExactlyAsync<IOException>(() => finish.WaitAsync(Watchdog)));
             Assert.AreEqual(stage is "factory" or "enumerator" ? 0 : 1, source.DisposeCount);
             AssertLinkedTokenDisposed(stage == "factory" ? factoryToken : source.FactoryToken);
@@ -54,8 +73,7 @@ public sealed partial class ChatStreamingLifecycleTests
         TaskCanceledException original = new("native HTTP timeout", new TimeoutException("HTTP timeout"));
         ControlledEnumerable source = new() { MoveNext = (_, _) => ValueTask.FromException<bool>(original) };
         await using IAsyncEnumerator<int> enumerator = context.Stream(source).GetAsyncEnumerator();
-        Assert.AreSame(original, await Assert.ThrowsExactlyAsync<TaskCanceledException>(
-            () => enumerator.MoveNextAsync().AsTask().WaitAsync(Watchdog)));
+        Assert.AreSame(original, await Assert.ThrowsExactlyAsync<TaskCanceledException>(() => enumerator.MoveNextAsync().AsTask().WaitAsync(Watchdog)));
         Assert.IsInstanceOfType<TimeoutException>(original.InnerException);
         Assert.AreEqual(1, source.DisposeCount);
         await context.RequestAsync().WaitAsync(Watchdog);
@@ -74,10 +92,17 @@ public sealed partial class ChatStreamingLifecycleTests
         {
             MoveNext = async (_, token) =>
             {
-                try { return await NewCompletion<bool>().Task.WaitAsync(token); }
+                try
+                {
+                    return await NewCompletion<bool>().Task.WaitAsync(token);
+                }
                 catch (OperationCanceledException)
                 {
-                    if (kind == "canceled") { throw; }
+                    if (kind == "canceled")
+                    {
+                        throw;
+                    }
+
                     transport = kind switch
                     {
                         "io" => new IOException("read interrupted"),
@@ -132,8 +157,15 @@ public sealed partial class ChatStreamingLifecycleTests
             "removed" => new InvalidOperationException("model no longer listed"),
             _ => new IOException("event stream broke")
         };
-        try { ThrowTerminalFailure(original); }
-        catch (Exception failure) { context.Model.FailOperations(failure); }
+        try
+        {
+            ThrowTerminalFailure(original);
+        }
+        catch (Exception failure)
+        {
+            context.Model.FailOperations(failure);
+        }
+
         // First test future work; a separate context below exercises active and queued work.
         await using IAsyncEnumerator<int> future = context.Stream(new ControlledEnumerable()).GetAsyncEnumerator();
         Assert.AreSame(original, await CaptureFailureAsync(future.MoveNextAsync().AsTask()));
@@ -182,20 +214,32 @@ public sealed partial class ChatStreamingLifecycleTests
         Assert.IsTrue(await enumerator.MoveNextAsync().AsTask().WaitAsync(Watchdog));
         Task dispose = enumerator.DisposeAsync().AsTask();
         await source.DisposeStarted.Task.WaitAsync(Watchdog);
-        if (kind == "shutdown") { context.CancelLifetime(); }
+        if (kind == "shutdown")
+        {
+            context.CancelLifetime();
+        }
         else
         {
             context.Model.FailOperations(terminal);
-            if (kind == "caller") { caller.Cancel(); }
+            if (kind == "caller")
+            {
+                caller.Cancel();
+            }
         }
 
         cleanup.SetResult();
-        if (kind == "terminal") { Assert.AreSame(terminal, await CaptureFailureAsync(dispose)); }
+        if (kind == "terminal")
+        {
+            Assert.AreSame(terminal, await CaptureFailureAsync(dispose));
+        }
         else
         {
             OperationCanceledException failure = await Assert.ThrowsAsync<OperationCanceledException>(() => dispose.WaitAsync(Watchdog));
             Assert.AreEqual(kind == "caller" ? caller.Token : context.LifetimeToken, failure.CancellationToken);
-            if (kind == "shutdown") { Assert.AreSame(transport, failure.InnerException); }
+            if (kind == "shutdown")
+            {
+                Assert.AreSame(transport, failure.InnerException);
+            }
         }
 
         Assert.AreEqual(1, source.DisposeCount);
@@ -206,8 +250,15 @@ public sealed partial class ChatStreamingLifecycleTests
 
     private static async Task<Exception> CaptureFailureAsync(Task task)
     {
-        try { await task.WaitAsync(Watchdog); }
-        catch (Exception error) { return error; }
+        try
+        {
+            await task.WaitAsync(Watchdog);
+        }
+        catch (Exception error)
+        {
+            return error;
+        }
+
         throw new AssertFailedException("The operation should have failed.");
     }
 }

@@ -1,6 +1,6 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using LLamaServerClient;
 using LLamaServerClient.DTO;
 using Microsoft.Extensions.AI;
@@ -11,16 +11,18 @@ namespace UnitTests;
 [TestCategory("ChatSseResponses")]
 public sealed partial class ChatSseResponsesTests
 {
-    private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
     private const string Initial = """
-        {"id":"chat-123","model":"server-model","created":1735689600,"object":"chat.completion.chunk",
-         "choices":[{"index":0,"delta":{"role":"assistant","content":null},"finish_reason":null}]}
-        """;
+                                   {"id":"chat-123","model":"server-model","created":1735689600,"object":"chat.completion.chunk",
+                                    "choices":[{"index":0,"delta":{"role":"assistant","content":null},"finish_reason":null}]}
+                                   """;
+
     private const string Usage = """
-        {"id":"chat-123","model":"server-model","created":1735689610,"choices":[],
-         "usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12,"prompt_tokens_details":{"cached_tokens":7}},
-         "timings":{"prompt_n":10,"nested":[{"value":2}]},"system_fingerprint":"fingerprint","future":{"array":[null,true,3]}}
-        """;
+                                 {"id":"chat-123","model":"server-model","created":1735689610,"choices":[],
+                                  "usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12,"prompt_tokens_details":{"cached_tokens":7}},
+                                  "timings":{"prompt_n":10,"nested":[{"value":2}]},"system_fingerprint":"fingerprint","future":{"array":[null,true,3]}}
+                                 """;
+
+    private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
 
     [TestMethod]
     [DataRow("\n")]
@@ -31,7 +33,11 @@ public sealed partial class ChatSseResponsesTests
         context.Stream.MaximumReadSize = 1;
         string literal = "café 🌍 \"cedar\" \\ path\n  spaced\t終わり".Replace("\n", lineEnding, StringComparison.Ordinal);
         string content = """{"value":"café 🌍 \"cedar\" \\ path\n  spaced\t終わり"}""";
-        if (lineEnding == "\r\n") { content = content.Replace("\\n", "\\r\\n", StringComparison.Ordinal); }
+        if (lineEnding == "\r\n")
+        {
+            content = content.Replace("\\n", "\\r\\n", StringComparison.Ordinal);
+        }
+
         int split = content.IndexOf(@"\\ path", StringComparison.Ordinal) + 1;
         context.Stream.Publish(Initial);
         context.Stream.Publish(Chunk(JsonSerializer.Serialize(new { content = content[..split] })));
@@ -41,7 +47,7 @@ public sealed partial class ChatSseResponsesTests
         context.Stream.Publish("[DONE]");
 
         ChatResponse response = await context.Model.GetStreamingResponseAsync(
-            [new(ChatRole.User, literal)], new ChatOptions { ResponseFormat = ChatResponseFormat.Json })
+                [new ChatMessage(ChatRole.User, literal)], new ChatOptions { ResponseFormat = ChatResponseFormat.Json })
             .ToChatResponseAsync().WaitAsync(Watchdog);
 
         Assert.AreEqual(literal, context.Payload.GetProperty("messages")[0].GetProperty("content").GetString());
@@ -69,18 +75,19 @@ public sealed partial class ChatSseResponsesTests
         context.Stream.Publish(Chunk(finish: "stop", created: 1735689605));
         context.Stream.Publish(Usage);
         context.Stream.Publish("[DONE]");
+
         // The protocol sentinel ends enumeration even when the transport remains open.
         List<ChatResponseUpdate> updates = [];
         ChatResponse response = await RecordAsync(context.Model.GetStreamingResponseAsync(
-            [new(ChatRole.User, "  Hello\n") { AuthorName = "user" }],
-            new ChatOptions { Instructions = "Be brief", Temperature = 0.25f, MaxOutputTokens = 12 }), updates)
+                [new ChatMessage(ChatRole.User, "  Hello\n") { AuthorName = "user" }],
+                new ChatOptions { Instructions = "Be brief", Temperature = 0.25f, MaxOutputTokens = 12 }), updates)
             .ToChatResponseAsync().WaitAsync(Watchdog);
 
         Assert.IsTrue(JsonElement.DeepEquals(JsonSerializer.Deserialize<JsonElement>($$"""
-            {"model":{{JsonSerializer.Serialize(context.Model.Id)}},"stream":true,"temperature":0.25,"max_completion_tokens":12,
-             "stream_options":{"include_usage":true},
-             "messages":[{"role":"system","content":"Be brief"},{"role":"user","name":"user","content":"  Hello\n"}]}
-            """), context.Payload));
+                                                                                       {"model":{{JsonSerializer.Serialize(context.Model.Id)}},"stream":true,"temperature":0.25,"max_completion_tokens":12,
+                                                                                        "stream_options":{"include_usage":true},
+                                                                                        "messages":[{"role":"system","content":"Be brief"},{"role":"user","name":"user","content":"  Hello\n"}]}
+                                                                                       """), context.Payload));
         Assert.AreEqual(1, context.RequestCount);
         Assert.AreEqual("chat-123", response.ResponseId);
         Assert.AreEqual("server-model", response.ModelId);
@@ -142,13 +149,19 @@ public sealed partial class ChatSseResponsesTests
         context.Stream.Publish(Chunk(JsonSerializer.Serialize(new { content = text })));
         context.Stream.Publish(Chunk(finish: "future_finish"));
         context.Stream.Publish("[DONE]");
-        ChatOptions options = new() { Reasoning = new() { Output = mode switch
+        ChatOptions options = new()
         {
-            "full" => ReasoningOutput.Full, "none" => ReasoningOutput.None, _ => null
-        } } };
+            Reasoning = new ReasoningOptions
+            {
+                Output = mode switch
+                {
+                    "full" => ReasoningOutput.Full, "none" => ReasoningOutput.None, _ => null
+                }
+            }
+        };
         List<ChatResponseUpdate> updates = [];
 
-        ChatResponse response = await RecordAsync(context.Model.GetStreamingResponseAsync([new(ChatRole.User, "text")], options), updates)
+        ChatResponse response = await RecordAsync(context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "text")], options), updates)
             .ToChatResponseAsync().WaitAsync(Watchdog);
         context.Dispose();
 
@@ -169,9 +182,9 @@ public sealed partial class ChatSseResponsesTests
 
     private static string Chunk(string delta = "{}", string? finish = null, long created = 1735689600, string? choiceMetadata = null)
         => $$"""
-            {"id":"chat-123","model":"server-model","created":{{created}},
-             "choices":[{"index":0,"delta":{{delta}},"finish_reason":{{JsonSerializer.Serialize(finish)}}{{(choiceMetadata is null ? "" : "," + choiceMetadata)}}}]}
-            """;
+             {"id":"chat-123","model":"server-model","created":{{created}},
+              "choices":[{"index":0,"delta":{{delta}},"finish_reason":{{JsonSerializer.Serialize(finish)}}{{(choiceMetadata is null ? "" : "," + choiceMetadata)}}}]}
+             """;
 
     private static async IAsyncEnumerable<ChatResponseUpdate> RecordAsync(IAsyncEnumerable<ChatResponseUpdate> source, List<ChatResponseUpdate> updates)
     {
@@ -185,13 +198,18 @@ public sealed partial class ChatSseResponsesTests
     private static async Task<List<ChatResponseUpdate>> CollectAsync(IAsyncEnumerable<ChatResponseUpdate> source)
     {
         List<ChatResponseUpdate> updates = [];
-        await foreach (ChatResponseUpdate update in source) { updates.Add(update); }
+        await foreach (ChatResponseUpdate update in source)
+        {
+            updates.Add(update);
+        }
+
         return updates;
     }
 
     private sealed class TrackedContent(Stream stream) : StreamContent(stream)
     {
         public bool Disposed { get; private set; }
+
         protected override void Dispose(bool disposing)
         {
             this.Disposed = true;
@@ -201,16 +219,16 @@ public sealed partial class ChatSseResponsesTests
 
     private sealed class Context : IDisposable
     {
-        private readonly CancellationTokenSource lifetime = new(Watchdog);
-        private readonly HttpClient httpClient;
         private readonly RestClient client;
-        private int requestCount;
+        private readonly HttpClient httpClient;
+        private readonly CancellationTokenSource lifetime = new(Watchdog);
         private bool disposed;
+        private int requestCount;
 
         public Context(string id = "test-model")
         {
             this.Content = new TrackedContent(this.Stream);
-            this.Content.Headers.ContentType = new("text/event-stream");
+            this.Content.Headers.ContentType = new MediaTypeHeaderValue("text/event-stream");
             this.Respond = _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = this.Content });
             this.httpClient = new HttpClient(new TestHttpMessageHandler(async (request, token) =>
             {
@@ -238,12 +256,14 @@ public sealed partial class ChatSseResponsesTests
         public JsonElement Payload { get; private set; }
         public int RequestCount => Volatile.Read(ref this.requestCount);
         public Func<CancellationToken, Task<HttpResponseMessage>> Respond { get; set; }
-        public Task AssertGateAvailableAsync()
-            => this.Model.RunRequestAsync((_, _, _) => Task.FromResult(1), default).WaitAsync(Watchdog);
-        public void CancelLifetime() => this.lifetime.Cancel();
+
         public void Dispose()
         {
-            if (this.disposed) { return; }
+            if (this.disposed)
+            {
+                return;
+            }
+
             this.disposed = true;
             this.lifetime.Cancel();
             this.lifetime.Dispose();
@@ -251,5 +271,10 @@ public sealed partial class ChatSseResponsesTests
             this.httpClient.Dispose();
             this.Content.Dispose();
         }
+
+        public Task AssertGateAvailableAsync()
+            => this.Model.RunRequestAsync((_, _, _) => Task.FromResult(1), default).WaitAsync(Watchdog);
+
+        public void CancelLifetime() => this.lifetime.Cancel();
     }
 }

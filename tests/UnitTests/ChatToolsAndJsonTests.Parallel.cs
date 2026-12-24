@@ -22,11 +22,11 @@ public sealed partial class ChatToolsAndJsonTests
     public async Task DistinctParallelCallsPreserveResultsAndArbitraryFinalText(bool streaming, bool middleware, string answer)
     {
         const string clockCall = """
-            {"id":"clock/Original","type":"function","function":{"name":"get_datetime","arguments":"{}"}}
-            """;
+                                 {"id":"clock/Original","type":"function","function":{"name":"get_datetime","arguments":"{}"}}
+                                 """;
         const string locationCall = """
-            {"id":"location/Original","type":"function","function":{"name":"get_location","arguments":"{}"}}
-            """;
+                                    {"id":"location/Original","type":"function","function":{"name":"get_location","arguments":"{}"}}
+                                    """;
         string finalText = answer switch
         {
             "formatted" => "Here are the results:\n\n- **Date:** December 22, 2026 (10:30:00 AM, America/Los_Angeles)\n- **City:** Portland, Oregon, United States",
@@ -58,9 +58,11 @@ public sealed partial class ChatToolsAndJsonTests
         };
         ChatOptions options = new() { Tools = [clockTool, locationTool], ToolMode = ChatToolMode.Auto, AllowMultipleToolCalls = true };
         List<ChatMessage> history = [new(ChatRole.User, "Report the date and city.")];
+
         Task<ChatResponse> InferAsync(IChatClient client) => (streaming
             ? client.GetStreamingResponseAsync(history, options).ToChatResponseAsync()
             : client.GetResponseAsync(history, options)).WaitAsync(Watchdog);
+
         ChatResponse final;
         if (middleware)
         {
@@ -89,8 +91,9 @@ public sealed partial class ChatToolsAndJsonTests
             }
 
             history.AddRange(first.Messages);
+
             // Results intentionally arrive in the reverse order; IDs must retain their association.
-            history.Add(new(ChatRole.Tool, [new FunctionResultContent(calls[1].CallId, location), new FunctionResultContent(calls[0].CallId, clock)]));
+            history.Add(new ChatMessage(ChatRole.Tool, [new FunctionResultContent(calls[1].CallId, location), new FunctionResultContent(calls[0].CallId, clock)]));
             options.ToolMode = ChatToolMode.None;
             final = await InferAsync(context.Model);
             Assert.AreEqual(0, clockInvocations);

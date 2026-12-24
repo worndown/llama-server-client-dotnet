@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using LLamaServerClient;
 using Microsoft.Extensions.AI;
 
 namespace UnitTests;
@@ -29,9 +28,9 @@ public sealed partial class ChatReasoningTests
         using Context context = new();
         string body = tools ? Response(text, Thoughts, ToolCall) : Response(text);
         context.Respond = _ => body;
-        ChatOptions options = new() { Reasoning = new() { Output = Output(mode) } };
+        ChatOptions options = new() { Reasoning = new ReasoningOptions { Output = Output(mode) } };
 
-        ChatResponse response = await context.Model.GetResponseAsync([new(ChatRole.User, "text")], options).WaitAsync(Watchdog);
+        ChatResponse response = await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "text")], options).WaitAsync(Watchdog);
         context.Dispose();
 
         Assert.AreEqual(text ?? "", response.Text);
@@ -56,7 +55,11 @@ public sealed partial class ChatReasoningTests
 
         TextContent[] answers = message.Contents.OfType<TextContent>().ToArray();
         Assert.HasCount(text is null ? 0 : 1, answers);
-        if (answers.Length != 0) { Assert.AreEqual(text, answers[0].Text); }
+        if (answers.Length != 0)
+        {
+            Assert.AreEqual(text, answers[0].Text);
+        }
+
         FunctionCallContent[] calls = message.Contents.OfType<FunctionCallContent>().ToArray();
         Assert.HasCount(tools ? 1 : 0, calls);
         if (tools)
@@ -75,7 +78,11 @@ public sealed partial class ChatReasoningTests
         Assert.IsTrue(JsonElement.DeepEquals(wireMessage, (JsonElement)message.RawRepresentation!));
         Assert.AreEqual(Thoughts, ((JsonElement)message.AdditionalProperties!["reasoning_content"]!).GetString());
         Assert.AreEqual(mode != "unset", context.Payloads[0].ContainsKey("reasoning_format"));
-        if (mode != "unset") { Assert.AreEqual("deepseek", context.Payloads[0]["reasoning_format"]!.GetValue<string>()); }
+        if (mode != "unset")
+        {
+            Assert.AreEqual("deepseek", context.Payloads[0]["reasoning_format"]!.GetValue<string>());
+        }
+
         Assert.IsFalse(context.Payloads[0].ContainsKey("reasoning_budget_tokens"));
     }
 
@@ -89,8 +96,8 @@ public sealed partial class ChatReasoningTests
         body["choices"]![0]!["message"]!.AsObject().Remove("content");
         context.Respond = _ => body.ToJsonString();
 
-        ChatResponse response = await context.Model.GetResponseAsync([new(ChatRole.User, "text")],
-            new ChatOptions { Reasoning = new() { Output = Output(mode) } }).WaitAsync(Watchdog);
+        ChatResponse response = await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "text")],
+            new ChatOptions { Reasoning = new ReasoningOptions { Output = Output(mode) } }).WaitAsync(Watchdog);
 
         Assert.AreEqual("", response.Text);
         Assert.HasCount(mode == "none" ? 0 : 1, response.Messages[0].Contents);
@@ -111,11 +118,15 @@ public sealed partial class ChatReasoningTests
     {
         using Context context = new();
         JsonObject body = JsonNode.Parse(TextResponse)!.AsObject();
-        if (value is not null) { body["choices"]![0]!["message"]!["reasoning_content"] = JsonNode.Parse(value); }
+        if (value is not null)
+        {
+            body["choices"]![0]!["message"]!["reasoning_content"] = JsonNode.Parse(value);
+        }
+
         context.Respond = _ => body.ToJsonString();
 
-        ChatResponse response = await context.Model.GetResponseAsync([new(ChatRole.User, "text")],
-            new ChatOptions { Reasoning = new() { Output = Output(mode) } }).WaitAsync(Watchdog);
+        ChatResponse response = await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "text")],
+            new ChatOptions { Reasoning = new ReasoningOptions { Output = Output(mode) } }).WaitAsync(Watchdog);
 
         Assert.AreEqual("Done", response.Text);
         Assert.HasCount(1, response.Messages[0].Contents);
@@ -139,11 +150,11 @@ public sealed partial class ChatReasoningTests
         body["choices"]![0]!["message"]!["reasoning_content"] = JsonNode.Parse(value);
         context.Respond = _ => body.ToJsonString();
 
-        await Assert.ThrowsExactlyAsync<JsonException>(() => context.Model.GetResponseAsync([new(ChatRole.User, "text")],
-            new ChatOptions { Reasoning = new() { Output = Output(mode) } }).WaitAsync(Watchdog));
+        await Assert.ThrowsExactlyAsync<JsonException>(() => context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "text")],
+            new ChatOptions { Reasoning = new ReasoningOptions { Output = Output(mode) } }).WaitAsync(Watchdog));
 
         context.Respond = _ => TextResponse;
-        Assert.AreEqual("Done", (await context.Model.GetResponseAsync([new(ChatRole.User, "next")]).WaitAsync(Watchdog)).Text);
+        Assert.AreEqual("Done", (await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "next")]).WaitAsync(Watchdog)).Text);
         Assert.HasCount(2, context.Payloads);
     }
 
@@ -154,10 +165,10 @@ public sealed partial class ChatReasoningTests
         const string text = "<think>  Thinking\nabout café 🌍. </think>\nAnswer <analysis>keep this too</analysis>";
         context.Respond = _ => Response(text, null);
 
-        ChatResponse response = await context.Model.GetResponseAsync([new(ChatRole.User, "text")], new ChatOptions
+        ChatResponse response = await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "text")], new ChatOptions
         {
-            Reasoning = new() { Effort = ReasoningEffort.Low },
-            AdditionalProperties = new() { ["reasoning_format"] = "none" }
+            Reasoning = new ReasoningOptions { Effort = ReasoningEffort.Low },
+            AdditionalProperties = new AdditionalPropertiesDictionary { ["reasoning_format"] = "none" }
         }).WaitAsync(Watchdog);
 
         Assert.AreEqual("none", context.Payloads[0]["reasoning_format"]!.GetValue<string>());
@@ -175,9 +186,9 @@ public sealed partial class ChatReasoningTests
         body["timings"] = JsonNode.Parse("""{"predicted_n":99,"reasoning_n":12}""");
         context.Respond = _ => body.ToJsonString();
 
-        ChatResponse response = await context.Model.GetResponseAsync([new(ChatRole.User, "text")], new ChatOptions
+        ChatResponse response = await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "text")], new ChatOptions
         {
-            Reasoning = new() { Effort = ReasoningEffort.None, Output = ReasoningOutput.Full }
+            Reasoning = new ReasoningOptions { Effort = ReasoningEffort.None, Output = ReasoningOutput.Full }
         }).WaitAsync(Watchdog);
 
         Assert.AreEqual("none", context.Payloads[0]["reasoning_effort"]!.GetValue<string>());
@@ -194,12 +205,12 @@ public sealed partial class ChatReasoningTests
     {
         using Context context = new();
         context.Respond = _ => Response("Answer");
-        ChatOptions options = new() { Reasoning = new() { Output = ReasoningOutput.None } };
+        ChatOptions options = new() { Reasoning = new ReasoningOptions { Output = ReasoningOutput.None } };
 
-        ChatResponse suppressed = await context.Model.GetResponseAsync([new(ChatRole.User, "first")], options).WaitAsync(Watchdog);
+        ChatResponse suppressed = await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "first")], options).WaitAsync(Watchdog);
         options.Reasoning.Output = ReasoningOutput.Full;
-        ChatResponse full = await context.Model.GetResponseAsync([new(ChatRole.User, "second")], options).WaitAsync(Watchdog);
-        ChatResponse defaults = await context.Model.GetResponseAsync([new(ChatRole.User, "third")]).WaitAsync(Watchdog);
+        ChatResponse full = await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "second")], options).WaitAsync(Watchdog);
+        ChatResponse defaults = await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "third")]).WaitAsync(Watchdog);
 
         Assert.HasCount(0, suppressed.Messages[0].Contents.OfType<TextReasoningContent>().ToArray());
         Assert.AreEqual(Thoughts, full.Messages[0].Contents.OfType<TextReasoningContent>().Single().Text);

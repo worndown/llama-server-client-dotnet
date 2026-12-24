@@ -20,7 +20,7 @@ public sealed partial class ChatSseResponsesTests
         using Context context = new();
         context.Stream.Publish(body);
 
-        await Assert.ThrowsAsync<JsonException>(() => CollectAsync(context.Model.GetStreamingResponseAsync([new(ChatRole.User, "text")])).WaitAsync(Watchdog));
+        await Assert.ThrowsAsync<JsonException>(() => CollectAsync(context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "text")])).WaitAsync(Watchdog));
 
         Assert.IsTrue(context.Stream.Disposed);
         Assert.AreEqual(1, context.RequestCount);
@@ -113,7 +113,7 @@ public sealed partial class ChatSseResponsesTests
         using Context context = new();
         context.Stream.Publish(ChangeChunk(field, value));
 
-        await Assert.ThrowsExactlyAsync<JsonException>(() => CollectAsync(context.Model.GetStreamingResponseAsync([new(ChatRole.User, "text")])).WaitAsync(Watchdog));
+        await Assert.ThrowsExactlyAsync<JsonException>(() => CollectAsync(context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "text")])).WaitAsync(Watchdog));
 
         Assert.IsTrue(context.Stream.Disposed);
         Assert.IsTrue(context.Content.Disposed);
@@ -129,12 +129,16 @@ public sealed partial class ChatSseResponsesTests
     {
         using Context context = new();
         context.Stream.Publish(Initial);
-        if (usageOnly) { context.Stream.Publish(Chunk(finish: "stop")); }
+        if (usageOnly)
+        {
+            context.Stream.Publish(Chunk(finish: "stop"));
+        }
+
         JsonObject chunk = JsonNode.Parse(usageOnly ? Usage : Chunk("""{"content":"answer"}"""))!.AsObject();
         chunk[field] = "changed";
         context.Stream.Publish(chunk.ToJsonString());
 
-        await Assert.ThrowsExactlyAsync<JsonException>(() => CollectAsync(context.Model.GetStreamingResponseAsync([new(ChatRole.User, "text")])).WaitAsync(Watchdog));
+        await Assert.ThrowsExactlyAsync<JsonException>(() => CollectAsync(context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "text")])).WaitAsync(Watchdog));
 
         Assert.IsTrue(context.Stream.Disposed);
         await context.AssertGateAvailableAsync();
@@ -155,7 +159,7 @@ public sealed partial class ChatSseResponsesTests
 
         context.Stream.Publish("[DONE]");
 
-        await Assert.ThrowsExactlyAsync<JsonException>(() => context.Model.GetStreamingResponseAsync([new(ChatRole.User, "text")])
+        await Assert.ThrowsExactlyAsync<JsonException>(() => context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "text")])
             .ToChatResponseAsync().WaitAsync(Watchdog));
 
         Assert.IsTrue(context.Stream.Disposed);
@@ -170,12 +174,24 @@ public sealed partial class ChatSseResponsesTests
     public async Task EofBeforeDoneThrowsIOExceptionEvenAfterFinishOrUsage(string stage)
     {
         using Context context = new();
-        if (stage != "empty") { context.Stream.Publish(Chunk("""{"content":"partial answer"}""")); }
-        if (stage is "finish" or "usage") { context.Stream.Publish(Chunk(finish: "stop")); }
-        if (stage == "usage") { context.Stream.Publish(Usage); }
+        if (stage != "empty")
+        {
+            context.Stream.Publish(Chunk("""{"content":"partial answer"}"""));
+        }
+
+        if (stage is "finish" or "usage")
+        {
+            context.Stream.Publish(Chunk(finish: "stop"));
+        }
+
+        if (stage == "usage")
+        {
+            context.Stream.Publish(Usage);
+        }
+
         context.Stream.Complete();
 
-        IOException error = await Assert.ThrowsExactlyAsync<IOException>(() => context.Model.GetStreamingResponseAsync([new(ChatRole.User, "text")])
+        IOException error = await Assert.ThrowsExactlyAsync<IOException>(() => context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "text")])
             .ToChatResponseAsync().WaitAsync(Watchdog));
 
         StringAssert.Contains(error.Message, "[DONE]");
@@ -194,7 +210,7 @@ public sealed partial class ChatSseResponsesTests
         context.Stream.Publish(Chunk("""{"content":"late answer"}""", secondFinish));
         context.Stream.Publish("[DONE]");
 
-        await Assert.ThrowsExactlyAsync<JsonException>(() => CollectAsync(context.Model.GetStreamingResponseAsync([new(ChatRole.User, "text")])).WaitAsync(Watchdog));
+        await Assert.ThrowsExactlyAsync<JsonException>(() => CollectAsync(context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "text")])).WaitAsync(Watchdog));
 
         Assert.IsTrue(context.Stream.Disposed);
         await context.AssertGateAvailableAsync();
@@ -211,12 +227,20 @@ public sealed partial class ChatSseResponsesTests
         using Context context = new();
         context.Respond = _ => Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body) });
 
-        HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => context.Model.GetStreamingResponseAsync([new(ChatRole.User, "text")])
+        HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "text")])
             .ToChatResponseAsync().WaitAsync(Watchdog));
 
         Assert.AreEqual(status, error.StatusCode);
-        if (body.Contains("server detail")) { StringAssert.Contains(error.Message, "server detail"); }
-        if (body.Contains("123")) { StringAssert.Contains(error.Message, "123"); }
+        if (body.Contains("server detail"))
+        {
+            StringAssert.Contains(error.Message, "server detail");
+        }
+
+        if (body.Contains("123"))
+        {
+            StringAssert.Contains(error.Message, "123");
+        }
+
         Assert.AreEqual(1, context.RequestCount);
         await context.AssertGateAvailableAsync();
     }
@@ -233,18 +257,37 @@ public sealed partial class ChatSseResponsesTests
     public async Task InBandErrorsAreParsedBeforeChunkValidationAndNeverFabricatePartialSuccess(string kind, string stage)
     {
         using Context context = new();
-        if (stage != "initial") { context.Stream.Publish(Chunk("""{"content":"partial answer"}""")); }
-        if (stage is "finish" or "usage") { context.Stream.Publish(Chunk(finish: "stop")); }
-        if (stage == "usage") { context.Stream.Publish(Usage); }
+        if (stage != "initial")
+        {
+            context.Stream.Publish(Chunk("""{"content":"partial answer"}"""));
+        }
+
+        if (stage is "finish" or "usage")
+        {
+            context.Stream.Publish(Chunk(finish: "stop"));
+        }
+
+        if (stage == "usage")
+        {
+            context.Stream.Publish(Usage);
+        }
+
         string details = kind == "string-code"
             ? """{"code":"server_code","message":"server detail","type":"server_error"}"""
             : """{"code":500,"message":"server detail","type":"server_error"}""";
         string body = kind == "direct" ? details : $$"""{"error":{{details}}}""";
-        if (kind is "named" or "direct") { context.Stream.PublishRaw($"event: error\ndata: {body}\n\n"); }
-        else { context.Stream.Publish(body); }
+        if (kind is "named" or "direct")
+        {
+            context.Stream.PublishRaw($"event: error\ndata: {body}\n\n");
+        }
+        else
+        {
+            context.Stream.Publish(body);
+        }
+
         context.Stream.Publish("[DONE]");
 
-        HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => context.Model.GetStreamingResponseAsync([new(ChatRole.User, "text")])
+        HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "text")])
             .ToChatResponseAsync().WaitAsync(Watchdog));
 
         Assert.IsNull(error.StatusCode);
@@ -268,7 +311,7 @@ public sealed partial class ChatSseResponsesTests
         using Context context = new();
         context.Stream.PublishRaw($"event: error\ndata: {details}\n\n");
 
-        await Assert.ThrowsExactlyAsync<JsonException>(() => CollectAsync(context.Model.GetStreamingResponseAsync([new(ChatRole.User, "text")])).WaitAsync(Watchdog));
+        await Assert.ThrowsExactlyAsync<JsonException>(() => CollectAsync(context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "text")])).WaitAsync(Watchdog));
 
         Assert.IsTrue(context.Stream.Disposed);
         await context.AssertGateAvailableAsync();
@@ -285,7 +328,7 @@ public sealed partial class ChatSseResponsesTests
         string body = ChangeChunk($"choices.0.delta.{field}", value);
         context.Stream.Publish(body);
 
-        NotSupportedException error = await Assert.ThrowsExactlyAsync<NotSupportedException>(() => CollectAsync(context.Model.GetStreamingResponseAsync([new(ChatRole.User, "text")])).WaitAsync(Watchdog));
+        NotSupportedException error = await Assert.ThrowsExactlyAsync<NotSupportedException>(() => CollectAsync(context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "text")])).WaitAsync(Watchdog));
 
         Assert.IsTrue(context.Stream.Disposed);
         await context.AssertGateAvailableAsync();
@@ -303,8 +346,15 @@ public sealed partial class ChatSseResponsesTests
             parent = (parent is JsonArray array ? array[int.Parse(part)] : parent[part])!;
         }
 
-        if (value is null) { parent.AsObject().Remove(parts[^1]); }
-        else { parent[parts[^1]] = JsonNode.Parse(value); }
+        if (value is null)
+        {
+            parent.AsObject().Remove(parts[^1]);
+        }
+        else
+        {
+            parent[parts[^1]] = JsonNode.Parse(value);
+        }
+
         return root.ToJsonString();
     }
 }

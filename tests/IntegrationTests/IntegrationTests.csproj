@@ -9,12 +9,22 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\LLamaServerClient\LLamaServerClient.csproj" />
+    <ProjectReference Include="..\ServerProcessFixture\ServerProcessFixture.csproj" ReferenceOutputAssembly="false" />
     <PackageReference Include="Microsoft.Extensions.AI" Version="11.1.0" />
     <PackageReference Include="PdfPig" Version="0.1.16" />
   </ItemGroup>
 
   <ItemGroup>
     <None Update="Fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="..\UnitTests\TestCertificates.cs" Link="TestCertificates.cs" />
+    <Compile Include="..\UnitTests\StartupFixture.cs" Link="StartupFixture.cs" />
   </ItemGroup>
+
+  <Target Name="StageServerProcessFixture" AfterTargets="Build">
+    <ItemGroup>
+      <ServerProcessFixtureFiles Include="../ServerProcessFixture/bin/$(Configuration)/net10.0/ServerProcessFixture*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(ServerProcessFixtureFiles)" DestinationFolder="$(OutDir)ServerProcessFixture" />
+  </Target>
 
 </Project>

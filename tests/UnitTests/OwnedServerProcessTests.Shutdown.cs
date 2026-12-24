@@ -21,10 +21,7 @@ public sealed partial class OwnedServerProcessTests
         await files.WaitForFileAsync("ready");
         Assert.IsFalse(worker.HasExited);
         Task[] stops = new Task[16];
-        await Task.WhenAll(Enumerable.Range(0, stops.Length).Select(index => Task.Run(() =>
-        {
-            stops[index] = owner.StopAsync(rollback: true);
-        })));
+        await Task.WhenAll(Enumerable.Range(0, stops.Length).Select(index => Task.Run(() => { stops[index] = owner.StopAsync(rollback: true); })));
         Assert.IsTrue(stops.All(stop => ReferenceEquals(stops[0], stop)));
         await stops[0].WaitAsync(TestTimeout);
         await worker.WaitForExitAsync().WaitAsync(TestTimeout);
@@ -56,6 +53,7 @@ public sealed partial class OwnedServerProcessTests
         Assert.IsFalse(worker.HasExited);
         Assert.IsFalse(owner.IsAlive);
         Assert.IsTrue(owner.StopAsync().IsFaulted);
+
         // The root has already exited. Cleanup closes its pipes and never targets the worker by ID.
         Assert.AreEqual(0, kills);
     }
@@ -119,7 +117,13 @@ public sealed partial class OwnedServerProcessTests
         IOException original = new("simulated tree failure");
         OwnedServerProcess owner = await files.StartAsync("wait", hooks: new ServerProcessTestHooks
         {
-            BeforeKill = tree => { if (tree) { throw original; } }
+            BeforeKill = tree =>
+            {
+                if (tree)
+                {
+                    throw original;
+                }
+            }
         });
         await files.WaitForFileAsync("ready");
         IOException error = await Assert.ThrowsAsync<IOException>(() => owner.StopAsync(rollback: true));
@@ -180,7 +184,10 @@ public sealed partial class OwnedServerProcessTests
             Assert.IsFalse(owner.Failure.IsCompleted);
             Assert.IsTrue(owner.StopAsync().IsFaulted);
         }
-        finally { read.TrySetResult(0); }
+        finally
+        {
+            read.TrySetResult(0);
+        }
     }
 
     [TestMethod]
@@ -191,7 +198,11 @@ public sealed partial class OwnedServerProcessTests
         int kills = 0;
         OwnedServerProcess owner = await files.StartAsync("ignore", hooks: new ServerProcessTestHooks
         {
-            Signal = () => { Interlocked.Increment(ref signals); return true; },
+            Signal = () =>
+            {
+                Interlocked.Increment(ref signals);
+                return true;
+            },
             GraceTimeout = TimeSpan.FromMilliseconds(100),
             BeforeKill = _ => Interlocked.Increment(ref kills)
         });
@@ -207,7 +218,11 @@ public sealed partial class OwnedServerProcessTests
     [DataRow(true)]
     public async Task LinuxGracefulSignalReachesOnlyTheOwnedRootAndFallsBackWhenIgnored(bool ignore)
     {
-        if (!OperatingSystem.IsLinux()) { Assert.Inconclusive("Linux process descriptors are unavailable on this platform."); }
+        if (!OperatingSystem.IsLinux())
+        {
+            Assert.Inconclusive("Linux process descriptors are unavailable on this platform.");
+        }
+
         await using ProcessFiles controlFiles = new();
         OwnedServerProcess control = await controlFiles.StartAsync("wait");
         await controlFiles.WaitForFileAsync("ready");
@@ -220,12 +235,20 @@ public sealed partial class OwnedServerProcessTests
         Process? worker = ignore ? null : await files.RetainWorkerAsync();
         await files.WaitForFileAsync("ready");
         using ServerProcessSignal? probe = ServerProcessSignal.TryAcquire(files.Root);
-        if (probe is null) { Assert.Inconclusive("The host does not provide verified process descriptors."); }
+        if (probe is null)
+        {
+            Assert.Inconclusive("The host does not provide verified process descriptors.");
+        }
+
         await owner.StopAsync().WaitAsync(TestTimeout);
         Assert.IsTrue(File.Exists(files.GetPath("signaled")));
         Assert.AreEqual(ignore ? 1 : 0, kills);
         Assert.IsTrue(files.Root.HasExited);
-        if (worker is not null) { await worker.WaitForExitAsync().WaitAsync(TestTimeout); }
+        if (worker is not null)
+        {
+            await worker.WaitForExitAsync().WaitAsync(TestTimeout);
+        }
+
         Assert.IsTrue(control.IsAlive);
         Assert.IsFalse(File.Exists(controlFiles.GetPath("signaled")));
     }

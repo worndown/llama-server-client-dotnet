@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using LLamaServerClient;
@@ -11,16 +12,18 @@ namespace UnitTests;
 [TestCategory("ChatStreamingTools")]
 public sealed partial class ChatStreamingToolsTests
 {
-    private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
     private const string Initial = """
-        {"id":"chat-tools","model":"server-model","created":1735689600,
-         "choices":[{"index":0,"delta":{"role":"assistant","content":null},"finish_reason":null}]}
-        """;
+                                   {"id":"chat-tools","model":"server-model","created":1735689600,
+                                    "choices":[{"index":0,"delta":{"role":"assistant","content":null},"finish_reason":null}]}
+                                   """;
+
     private const string Usage = """
-        {"id":"chat-tools","model":"server-model","created":1735689610,"choices":[],
-         "usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12,"prompt_tokens_details":{"cached_tokens":7}},
-         "timings":{"predicted_n":2},"system_fingerprint":"fingerprint"}
-        """;
+                                 {"id":"chat-tools","model":"server-model","created":1735689610,"choices":[],
+                                  "usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12,"prompt_tokens_details":{"cached_tokens":7}},
+                                  "timings":{"predicted_n":2},"system_fingerprint":"fingerprint"}
+                                 """;
+
+    private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
 
     [TestMethod]
     [DataRow(1, false)]
@@ -72,7 +75,11 @@ public sealed partial class ChatStreamingToolsTests
         Assert.AreEqual(ChatFinishReason.ToolCalls, response.FinishReason);
         Assert.AreEqual(mixed ? "Checking now." : "", response.Text);
         Assert.HasCount(mixed ? 2 : 0, response.Messages[0].Contents.OfType<TextReasoningContent>().ToArray());
-        if (mixed) { Assert.AreEqual("Think carefully.", string.Concat(response.Messages[0].Contents.OfType<TextReasoningContent>().Select(content => content.Text))); }
+        if (mixed)
+        {
+            Assert.AreEqual("Think carefully.", string.Concat(response.Messages[0].Contents.OfType<TextReasoningContent>().Select(content => content.Text)));
+        }
+
         Assert.AreEqual(10L, response.Usage!.InputTokenCount);
         Assert.AreEqual(2L, response.Usage.OutputTokenCount);
         Assert.AreEqual(12L, response.Usage.TotalTokenCount);
@@ -122,7 +129,11 @@ public sealed partial class ChatStreamingToolsTests
         context.Stream.Publish(Chunk(ToolDelta(new JsonObject { ["index"] = 2, ["id"] = "first-id", ["type"] = "function" })));
         context.Stream.Publish(Chunk(ToolDelta(Tool("", 8, "second-id", "Second", true), Tool("true", 2, name: "First"))));
         string finalDelta = ToolDelta(Tool("b\"}", 8), Tool("}", 2));
-        if (!argumentsAtFinish) { context.Stream.Publish(Chunk(finalDelta)); }
+        if (!argumentsAtFinish)
+        {
+            context.Stream.Publish(Chunk(finalDelta));
+        }
+
         context.Stream.Publish(Chunk(argumentsAtFinish ? finalDelta : "{}", "tool_calls"));
         context.Stream.Publish(Usage);
         context.Stream.Publish("[DONE]");
@@ -147,18 +158,34 @@ public sealed partial class ChatStreamingToolsTests
 
     private static string Chunk(string delta = "{}", string? finish = null)
         => $$"""
-            {"id":"chat-tools","model":"server-model","created":1735689600,
-             "choices":[{"index":0,"delta":{{delta}},"finish_reason":{{JsonSerializer.Serialize(finish)}}}]}
-            """;
+             {"id":"chat-tools","model":"server-model","created":1735689600,
+              "choices":[{"index":0,"delta":{{delta}},"finish_reason":{{JsonSerializer.Serialize(finish)}}}]}
+             """;
 
     private static JsonObject Tool(string? arguments, int index = 0, string? id = null, string? name = null, bool type = false)
     {
         JsonObject tool = new() { ["index"] = index };
-        if (id is not null) { tool["id"] = id; }
-        if (type) { tool["type"] = "function"; }
+        if (id is not null)
+        {
+            tool["id"] = id;
+        }
+
+        if (type)
+        {
+            tool["type"] = "function";
+        }
+
         JsonObject function = new();
-        if (name is not null) { function["name"] = name; }
-        if (arguments is not null) { function["arguments"] = arguments; }
+        if (name is not null)
+        {
+            function["name"] = name;
+        }
+
+        if (arguments is not null)
+        {
+            function["arguments"] = arguments;
+        }
+
         tool["function"] = function;
         return tool;
     }
@@ -178,13 +205,18 @@ public sealed partial class ChatStreamingToolsTests
     private static async Task<List<ChatResponseUpdate>> CollectAsync(IAsyncEnumerable<ChatResponseUpdate> source)
     {
         List<ChatResponseUpdate> updates = [];
-        await foreach (ChatResponseUpdate update in source) { updates.Add(update); }
+        await foreach (ChatResponseUpdate update in source)
+        {
+            updates.Add(update);
+        }
+
         return updates;
     }
 
     private sealed class TrackedContent(Stream stream) : StreamContent(stream)
     {
         public bool Disposed { get; private set; }
+
         protected override void Dispose(bool disposing)
         {
             this.Disposed = true;
@@ -194,11 +226,11 @@ public sealed partial class ChatStreamingToolsTests
 
     private sealed class Context : IDisposable
     {
-        private readonly CancellationTokenSource lifetime = new(Watchdog);
-        private readonly HttpClient httpClient;
         private readonly RestClient client;
-        private int requestCount;
+        private readonly HttpClient httpClient;
+        private readonly CancellationTokenSource lifetime = new(Watchdog);
         private bool disposed;
+        private int requestCount;
 
         public Context()
         {
@@ -221,29 +253,39 @@ public sealed partial class ChatStreamingToolsTests
         public List<TrackedContent> Contents { get; } = [];
         public ControlledEventStream Stream => this.Streams[0];
         public int RequestCount => Volatile.Read(ref this.requestCount);
+
+        public void Dispose()
+        {
+            if (this.disposed)
+            {
+                return;
+            }
+
+            this.disposed = true;
+            this.lifetime.Cancel();
+            this.lifetime.Dispose();
+            this.client.Dispose();
+            this.httpClient.Dispose();
+            foreach (TrackedContent content in this.Contents)
+            {
+                content.Dispose();
+            }
+        }
+
         public ControlledEventStream AddStream()
         {
             ControlledEventStream stream = new();
             TrackedContent content = new(stream);
-            content.Headers.ContentType = new("text/event-stream");
+            content.Headers.ContentType = new MediaTypeHeaderValue("text/event-stream");
             this.Streams.Add(stream);
             this.Contents.Add(content);
             return stream;
         }
 
         public IAsyncEnumerable<ChatResponseUpdate> Responses(CancellationToken cancellationToken = default)
-            => this.Model.GetStreamingResponseAsync([new(ChatRole.User, "tools")], cancellationToken: cancellationToken);
+            => this.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "tools")], cancellationToken: cancellationToken);
+
         public Task AssertGateAvailableAsync()
             => this.Model.RunRequestAsync((_, _, _) => Task.FromResult(1), default).WaitAsync(Watchdog);
-        public void Dispose()
-        {
-            if (this.disposed) { return; }
-            this.disposed = true;
-            this.lifetime.Cancel();
-            this.lifetime.Dispose();
-            this.client.Dispose();
-            this.httpClient.Dispose();
-            foreach (TrackedContent content in this.Contents) { content.Dispose(); }
-        }
     }
 }

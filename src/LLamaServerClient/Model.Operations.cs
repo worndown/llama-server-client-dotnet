@@ -180,6 +180,13 @@ public abstract partial class Model
     }
 
     /// <summary>
+    /// Accepts resident models for loading and stopped models for unloading.
+    /// </summary>
+    private static bool IsOperationComplete(ModelStatus target, ModelStatus result) => target == ModelStatus.Loaded
+        ? result is ModelStatus.Loaded or ModelStatus.Sleeping
+        : result is ModelStatus.Unloaded or ModelStatus.Incomplete;
+
+    /// <summary>
     /// Applies caller cancellation, disposal, and terminal failure precedence before starting work.
     /// </summary>
     private void CheckRequestStart(CancellationToken callerToken)
@@ -204,6 +211,7 @@ public abstract partial class Model
         lock (this.statusLock)
         {
             token.ThrowIfCancellationRequested();
+
             // CancelAsync can release the active waiter before linked-token callbacks run.
             this.lifetimeToken.ThrowIfCancellationRequested();
             if (this.status is not (ModelStatus.Loaded or ModelStatus.Sleeping) || !this.propertiesInitialized)
@@ -261,6 +269,7 @@ public abstract partial class Model
             lock (this.statusLock)
             {
                 cancellation.Token.ThrowIfCancellationRequested();
+
                 // CancelAsync can release the active waiter before linked-token callbacks run.
                 this.lifetimeToken.ThrowIfCancellationRequested();
                 registration = new OperationRegistration(target);
@@ -271,20 +280,20 @@ public abstract partial class Model
                 cancellation.Token, registration.FailureCancellation.Token);
             CancellationToken token = requestCancellation.Token;
             bool load = target == ModelStatus.Loaded;
-            
+
             Response<JsonElement> response = await this.Client.SendWithResponseAsync<JsonElement>(
-                HttpMethod.Post,
-                load ? "models/load" : "models/unload",
-                new { model = this.Id },
-                ensureSuccess: true,
-                token,
-                tolerateError: (code, error)
-                    => !load &&
-                       code == HttpStatusCode.BadRequest &&
-                       error is { Code: 400 } &&
-                       string.Equals(error.Message, "model is not running", StringComparison.OrdinalIgnoreCase))
+                    HttpMethod.Post,
+                    load ? "models/load" : "models/unload",
+                    new { model = this.Id },
+                    ensureSuccess: true,
+                    token,
+                    tolerateError: (code, error)
+                        => !load &&
+                           code == HttpStatusCode.BadRequest &&
+                           error is { Code: 400 } &&
+                           string.Equals(error.Message, "model is not running", StringComparison.OrdinalIgnoreCase))
                 .ConfigureAwait(false);
-            
+
             token.ThrowIfCancellationRequested();
             this.lifetimeToken.ThrowIfCancellationRequested();
 
@@ -315,6 +324,7 @@ public abstract partial class Model
                 }
 
                 ModelStatus result = await registration.Completion.Task.WaitAsync(token).ConfigureAwait(false);
+
                 // Sleeping was property-ready when signaled; later transitions cannot change the first result.
                 if (!IsOperationComplete(target, result))
                 {
@@ -349,13 +359,6 @@ public abstract partial class Model
     }
 
     /// <summary>
-    /// Accepts resident models for loading and stopped models for unloading.
-    /// </summary>
-    private static bool IsOperationComplete(ModelStatus target, ModelStatus result) => target == ModelStatus.Loaded
-        ? result is ModelStatus.Loaded or ModelStatus.Sleeping
-        : result is ModelStatus.Unloaded or ModelStatus.Incomplete;
-
-    /// <summary>
     /// Tracks the target, completion, and failure of one model operation.
     /// </summary>
     /// <param name="target">The status expected when the operation completes.</param>
@@ -370,12 +373,12 @@ public abstract partial class Model
         /// The first completion signaled by a resident or stopped transition.
         /// </summary>
         public TaskCompletionSource<ModelStatus> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        
+
         /// <summary>
         /// The cancellation source used to interrupt a failed operation.
         /// </summary>
         public CancellationTokenSource FailureCancellation { get; } = new();
-        
+
         /// <summary>
         /// The first operation failure, preserved for rethrowing.
         /// </summary>

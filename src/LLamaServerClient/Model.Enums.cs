@@ -15,22 +15,22 @@ public enum ModelModalities
     /// Text input or output.
     /// </summary>
     Text = 1,
-    
+
     /// <summary>
     /// Image input or output.
     /// </summary>
     Image = 2,
-    
+
     /// <summary>
     /// Video input or output.
     /// </summary>
-    
     Video = 4,
+
     /// <summary>
     /// Audio input or output.
     /// </summary>
-    
     Audio = 8,
+
     /// <summary>
     /// The server's decisions modality.
     /// </summary>
@@ -183,5 +183,5 @@ public enum ModelVocabType
     /// <summary>
     /// The PLaMo-3 tokenizer.
     /// </summary>
-    Plamo3 = 8,
+    Plamo3 = 8
 }

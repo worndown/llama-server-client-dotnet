@@ -19,9 +19,9 @@ public sealed partial class EmbeddingModelTests
             EmbeddingContent.FromParts(EmbeddingPart.Image(secondImage))
         ]);
         context.Respond = (_, _) => Task.FromResult(Json("""
-            [{"index":2,"embedding":[[5,6]]},{"index":0,"embedding":[[1,2]]},
-             {"index":1,"embedding":[[3,4],[7,8]]}]
-            """));
+                                                         [{"index":2,"embedding":[[5,6]]},{"index":0,"embedding":[[1,2]]},
+                                                          {"index":1,"embedding":[[3,4],[7,8]]}]
+                                                         """));
 
         EmbeddingResponse response = await context.Model.EmbedAsync(request).WaitAsync(Watchdog);
 
@@ -104,9 +104,10 @@ public sealed partial class EmbeddingModelTests
                 case "/props":
                     propertiesStarted.TrySetResult();
                     return await properties.Task.WaitAsync(token);
-                case "/models": return Json("""
-                    {"data":[{"id":"test-embedding","status":{"value":"unloaded","args":["--embedding"]}}]}
-                    """);
+                case "/models":
+                    return Json("""
+                                {"data":[{"id":"test-embedding","status":{"value":"unloaded","args":["--embedding"]}}]}
+                                """);
                 case "/models/sse": return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(events) };
                 case "/models/load":
                     loadStarted.SetResult();

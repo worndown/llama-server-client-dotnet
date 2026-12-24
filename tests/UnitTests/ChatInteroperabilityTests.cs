@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using LLamaServerClient;
@@ -11,8 +12,8 @@ namespace UnitTests;
 [TestCategory("ChatInteroperability")]
 public sealed class ChatInteroperabilityTests
 {
-    private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
     private const string Arguments = """{"City":"café 🌍","days":2}""";
+    private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
 
     [TestMethod]
     [DataRow(false)]
@@ -83,6 +84,7 @@ public sealed class ChatInteroperabilityTests
         };
         using Context context = new(streaming, arguments);
         int invocations = 0;
+
         string GetWeather(string City, int days)
         {
             Interlocked.Increment(ref invocations);
@@ -92,7 +94,7 @@ public sealed class ChatInteroperabilityTests
         AIFunction function = AIFunctionFactory.Create(GetWeather, "GetWeather");
         using IChatClient pipeline = CreatePipeline(context.Model);
 
-        ChatResponse response = await InferAsync(pipeline, [new(ChatRole.User, "weather")], Options(function), streaming).WaitAsync(Watchdog);
+        ChatResponse response = await InferAsync(pipeline, [new ChatMessage(ChatRole.User, "weather")], Options(function), streaming).WaitAsync(Watchdog);
 
         Assert.AreEqual(failure == "invocation" ? 1 : 0, invocations);
         Assert.AreEqual("Done", response.Text);
@@ -128,7 +130,7 @@ public sealed class ChatInteroperabilityTests
         context.Model.Dispose();
         ChatOptions options = Options(AIFunctionFactory.Create(() => "result", "GetWeather"));
 
-        ChatResponse response = await InferAsync(context.Model, [new(ChatRole.User, "weather")], options, streaming).WaitAsync(Watchdog);
+        ChatResponse response = await InferAsync(context.Model, [new ChatMessage(ChatRole.User, "weather")], options, streaming).WaitAsync(Watchdog);
 
         Assert.HasCount(1, context.Payloads);
         AssertPayloadOptions(context.Payloads[0], streaming);
@@ -151,7 +153,7 @@ public sealed class ChatInteroperabilityTests
         => new()
         {
             Tools = [function], ToolMode = ChatToolMode.Auto,
-            AdditionalProperties = new()
+            AdditionalProperties = new AdditionalPropertiesDictionary
             {
                 ["response_format"] = JsonNode.Parse("""{"type":"json_schema","json_schema":{"name":"NativeResult","schema":{"type":"object","properties":{"Original":{"type":"string"}}}}}"""),
                 ["chat_template_kwargs"] = new JsonObject { ["enable_thinking"] = false }
@@ -170,14 +172,17 @@ public sealed class ChatInteroperabilityTests
         Assert.AreEqual(streaming, payload.GetProperty("stream").GetBoolean());
         AssertJson("""{"type":"json_schema","json_schema":{"name":"NativeResult","schema":{"type":"object","properties":{"Original":{"type":"string"}}}}}""", payload.GetProperty("response_format"));
         AssertJson("""{"enable_thinking":false}""", payload.GetProperty("chat_template_kwargs"));
-        if (streaming) { Assert.IsTrue(payload.GetProperty("stream_options").GetProperty("include_usage").GetBoolean()); }
+        if (streaming)
+        {
+            Assert.IsTrue(payload.GetProperty("stream_options").GetProperty("include_usage").GetBoolean());
+        }
     }
 
     private sealed class Context : IDisposable
     {
-        private readonly CancellationTokenSource lifetime = new(Watchdog);
-        private readonly HttpClient httpClient;
         private readonly RestClient client;
+        private readonly HttpClient httpClient;
+        private readonly CancellationTokenSource lifetime = new(Watchdog);
         private int requestCount;
 
         public Context(bool streaming, string arguments)
@@ -192,11 +197,11 @@ public sealed class ChatInteroperabilityTests
                 if (!streaming)
                 {
                     string body = $$$"""
-                        {"id":"chat-{{{number}}}","model":"server-model","created":1735689600,
-                         "choices":[{"index":0,"message":{{{(number == 1 ? ToolMessage(arguments) : "{\"role\":\"assistant\",\"content\":\"Done\"}")}}},
-                         "finish_reason":"{{{(number == 1 ? "tool_calls" : "stop")}}}"}],
-                         "usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}
-                        """;
+                                     {"id":"chat-{{{number}}}","model":"server-model","created":1735689600,
+                                      "choices":[{"index":0,"message":{{{(number == 1 ? ToolMessage(arguments) : "{\"role\":\"assistant\",\"content\":\"Done\"}")}}},
+                                      "finish_reason":"{{{(number == 1 ? "tool_calls" : "stop")}}}"}],
+                                      "usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}
+                                     """;
                     return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
                 }
 
@@ -215,15 +220,19 @@ public sealed class ChatInteroperabilityTests
                         tool_calls = new[] { new { index = 0, function = new { arguments = arguments[split..] } } }
                     })));
                 }
-                else { stream.Publish(StreamChunk(number, """{"content":"Done"}""")); }
+                else
+                {
+                    stream.Publish(StreamChunk(number, """{"content":"Done"}"""));
+                }
+
                 stream.Publish(StreamChunk(number, "{}", number == 1 ? "tool_calls" : "stop"));
                 stream.Publish($$$"""
-                    {"id":"chat-{{{number}}}","model":"server-model","created":1735689601,"choices":[],
-                     "usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}
-                    """);
+                                  {"id":"chat-{{{number}}}","model":"server-model","created":1735689601,"choices":[],
+                                   "usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}
+                                  """);
                 stream.Publish("[DONE]");
                 StreamContent content = new(stream);
-                content.Headers.ContentType = new("text/event-stream");
+                content.Headers.ContentType = new MediaTypeHeaderValue("text/event-stream");
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
             }));
             this.client = new RestClient(new Uri("http://localhost/api/"), "test-key", this.httpClient);
@@ -234,16 +243,21 @@ public sealed class ChatInteroperabilityTests
         public ChatCompletionModel Model { get; }
         public List<JsonElement> Payloads { get; } = [];
         public List<ControlledEventStream> Streams { get; } = [];
-        public Task AssertGateAvailableAsync()
-            => this.Model.RunRequestAsync((_, _, _) => Task.FromResult(1), default).WaitAsync(Watchdog);
+
         public void Dispose()
         {
             this.lifetime.Cancel();
             this.lifetime.Dispose();
             this.client.Dispose();
             this.httpClient.Dispose();
-            foreach (ControlledEventStream stream in this.Streams) { stream.Dispose(); }
+            foreach (ControlledEventStream stream in this.Streams)
+            {
+                stream.Dispose();
+            }
         }
+
+        public Task AssertGateAvailableAsync()
+            => this.Model.RunRequestAsync((_, _, _) => Task.FromResult(1), default).WaitAsync(Watchdog);
 
         private static string ToolMessage(string arguments)
             => JsonSerializer.Serialize(new
@@ -254,8 +268,8 @@ public sealed class ChatInteroperabilityTests
 
         private static string StreamChunk(int number, string delta, string? finish = null)
             => $$"""
-                {"id":"chat-{{number}}","model":"server-model","created":1735689600,
-                 "choices":[{"index":0,"delta":{{delta}},"finish_reason":{{JsonSerializer.Serialize(finish)}}}]}
-                """;
+                 {"id":"chat-{{number}}","model":"server-model","created":1735689600,
+                  "choices":[{"index":0,"delta":{{delta}},"finish_reason":{{JsonSerializer.Serialize(finish)}}}]}
+                 """;
     }
 }

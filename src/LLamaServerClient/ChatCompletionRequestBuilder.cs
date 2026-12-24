@@ -15,10 +15,10 @@ namespace LLamaServerClient;
 internal sealed class ChatCompletionRequestBuilder
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-    private readonly string modelId;
-    private readonly bool streaming;
     private readonly JsonObject[] messages;
+    private readonly string modelId;
     private readonly JsonObject options;
+    private readonly bool streaming;
     private readonly ModelModalities usedModalities;
 
     /// <summary>
@@ -38,7 +38,7 @@ internal sealed class ChatCompletionRequestBuilder
         ArgumentNullException.ThrowIfNull(messages);
         this.modelId = client.Id;
         this.streaming = streaming;
-        this.ConversionContext = new(options?.Reasoning?.Output);
+        this.ConversionContext = new ChatCompletionConversionContext(options?.Reasoning?.Output);
 
         List<JsonObject> snapshot = [];
         foreach (ChatMessage message in messages)
@@ -129,109 +129,6 @@ internal sealed class ChatCompletionRequestBuilder
         }
 
         return payload;
-    }
-
-    /// <summary>
-    /// Copies raw and additional options in order, then overlays nonnull typed options.
-    /// </summary>
-    private JsonObject SnapshotOptions(ChatCompletionModel client, ChatOptions? options)
-    {
-        if (options is null)
-        {
-            return new JsonObject();
-        }
-
-        if (options.ConversationId is not null || options.ContinuationToken is not null || options.AllowBackgroundResponses == true)
-        {
-            throw new NotSupportedException("Conversation identifiers, continuation tokens, and background responses are not supported.");
-        }
-
-        if (options.ModelId is not null && !string.Equals(options.ModelId, this.modelId, StringComparison.Ordinal))
-        {
-            throw new ArgumentException($"The requested model must be '{this.modelId}'.", nameof(options));
-        }
-
-        object? raw = options.RawRepresentationFactory?.Invoke(client);
-        JsonObject payload = raw switch
-        {
-            null => new JsonObject(),
-            JsonObject value => (JsonObject)value.DeepClone(),
-            _ => throw new NotSupportedException("The raw chat options representation must be a JsonObject.")
-        };
-        this.ValidateProtectedFields(payload);
-
-        if (options.AdditionalProperties is { } additionalProperties)
-        {
-            JsonObject additional = new();
-            foreach (KeyValuePair<string, object?> property in additionalProperties)
-            {
-                additional[property.Key] = CopyValue(property.Value);
-            }
-
-            this.ValidateProtectedFields(additional);
-            foreach (KeyValuePair<string, JsonNode?> property in additional)
-            {
-                payload[property.Key] = property.Value?.DeepClone();
-            }
-        }
-
-        Set("temperature", options.Temperature);
-        Set("top_p", options.TopP);
-        Set("top_k", options.TopK);
-        Set("frequency_penalty", options.FrequencyPenalty);
-        Set("presence_penalty", options.PresencePenalty);
-        Set("seed", options.Seed);
-        Set("stop", options.StopSequences);
-        Set("parallel_tool_calls", options.AllowMultipleToolCalls);
-        if (options.Reasoning?.Effort is { } effort)
-        {
-            payload["reasoning_effort"] = effort switch
-            {
-                ReasoningEffort.None => "none",
-                ReasoningEffort.Low => "low",
-                ReasoningEffort.Medium => "medium",
-                ReasoningEffort.High => "high",
-                ReasoningEffort.ExtraHigh => "xhigh",
-                _ => throw new NotSupportedException("The requested reasoning effort is not supported.")
-            };
-        }
-
-        switch (this.ConversionContext.ReasoningOutput)
-        {
-            case null:
-                break;
-            case ReasoningOutput.Full:
-            case ReasoningOutput.None:
-                payload["reasoning_format"] = "deepseek";
-                break;
-            case ReasoningOutput.Summary:
-                throw new NotSupportedException("Reasoning summaries are not supported by /v1/chat/completions.");
-            default:
-                throw new NotSupportedException("The requested reasoning output is not supported.");
-        }
-
-        SnapshotTools(payload, options);
-        if (options.ResponseFormat is not null)
-        {
-            payload["response_format"] = SnapshotResponseFormat(options.ResponseFormat);
-        }
-
-        if (options.MaxOutputTokens is not null)
-        {
-            payload.Remove("n_predict");
-            payload.Remove("max_tokens");
-            Set("max_completion_tokens", options.MaxOutputTokens);
-        }
-
-        return payload;
-
-        void Set(string name, object? value)
-        {
-            if (value is not null)
-            {
-                payload[name] = CopyValue(value);
-            }
-        }
     }
 
     /// <summary>
@@ -380,7 +277,8 @@ internal sealed class ChatCompletionRequestBuilder
 
         snapshot.Add(item);
         return mediaModalities | (hasText || hasReasoning || calls.Count != 0 || mediaModalities == ModelModalities.Unknown
-            ? ModelModalities.Text : ModelModalities.Unknown);
+            ? ModelModalities.Text
+            : ModelModalities.Unknown);
 
         void AppendText()
         {
@@ -531,6 +429,115 @@ internal sealed class ChatCompletionRequestBuilder
     }
 
     /// <summary>
+    /// Creates an owned JSON value, preserving native names and nested values.
+    /// </summary>
+    private static JsonNode? CopyValue(object? value)
+        => value is JsonNode node ? node.DeepClone() : JsonSerializer.SerializeToNode(value, JsonOptions);
+
+    /// <summary>
+    /// Copies raw and additional options in order, then overlays nonnull typed options.
+    /// </summary>
+    private JsonObject SnapshotOptions(ChatCompletionModel client, ChatOptions? options)
+    {
+        if (options is null)
+        {
+            return new JsonObject();
+        }
+
+        if (options.ConversationId is not null || options.ContinuationToken is not null || options.AllowBackgroundResponses == true)
+        {
+            throw new NotSupportedException("Conversation identifiers, continuation tokens, and background responses are not supported.");
+        }
+
+        if (options.ModelId is not null && !string.Equals(options.ModelId, this.modelId, StringComparison.Ordinal))
+        {
+            throw new ArgumentException($"The requested model must be '{this.modelId}'.", nameof(options));
+        }
+
+        object? raw = options.RawRepresentationFactory?.Invoke(client);
+        JsonObject payload = raw switch
+        {
+            null => new JsonObject(),
+            JsonObject value => (JsonObject)value.DeepClone(),
+            _ => throw new NotSupportedException("The raw chat options representation must be a JsonObject.")
+        };
+        this.ValidateProtectedFields(payload);
+
+        if (options.AdditionalProperties is { } additionalProperties)
+        {
+            JsonObject additional = new();
+            foreach (KeyValuePair<string, object?> property in additionalProperties)
+            {
+                additional[property.Key] = CopyValue(property.Value);
+            }
+
+            this.ValidateProtectedFields(additional);
+            foreach (KeyValuePair<string, JsonNode?> property in additional)
+            {
+                payload[property.Key] = property.Value?.DeepClone();
+            }
+        }
+
+        Set("temperature", options.Temperature);
+        Set("top_p", options.TopP);
+        Set("top_k", options.TopK);
+        Set("frequency_penalty", options.FrequencyPenalty);
+        Set("presence_penalty", options.PresencePenalty);
+        Set("seed", options.Seed);
+        Set("stop", options.StopSequences);
+        Set("parallel_tool_calls", options.AllowMultipleToolCalls);
+        if (options.Reasoning?.Effort is { } effort)
+        {
+            payload["reasoning_effort"] = effort switch
+            {
+                ReasoningEffort.None => "none",
+                ReasoningEffort.Low => "low",
+                ReasoningEffort.Medium => "medium",
+                ReasoningEffort.High => "high",
+                ReasoningEffort.ExtraHigh => "xhigh",
+                _ => throw new NotSupportedException("The requested reasoning effort is not supported.")
+            };
+        }
+
+        switch (this.ConversionContext.ReasoningOutput)
+        {
+            case null:
+                break;
+            case ReasoningOutput.Full:
+            case ReasoningOutput.None:
+                payload["reasoning_format"] = "deepseek";
+                break;
+            case ReasoningOutput.Summary:
+                throw new NotSupportedException("Reasoning summaries are not supported by /v1/chat/completions.");
+            default:
+                throw new NotSupportedException("The requested reasoning output is not supported.");
+        }
+
+        SnapshotTools(payload, options);
+        if (options.ResponseFormat is not null)
+        {
+            payload["response_format"] = SnapshotResponseFormat(options.ResponseFormat);
+        }
+
+        if (options.MaxOutputTokens is not null)
+        {
+            payload.Remove("n_predict");
+            payload.Remove("max_tokens");
+            Set("max_completion_tokens", options.MaxOutputTokens);
+        }
+
+        return payload;
+
+        void Set(string name, object? value)
+        {
+            if (value is not null)
+            {
+                payload[name] = CopyValue(value);
+            }
+        }
+    }
+
+    /// <summary>
     /// Rejects routing, message, streaming, and completion-count overrides before merging each native source.
     /// </summary>
     private void ValidateProtectedFields(JsonObject options)
@@ -565,10 +572,4 @@ internal sealed class ChatCompletionRequestBuilder
             }
         }
     }
-
-    /// <summary>
-    /// Creates an owned JSON value, preserving native names and nested values.
-    /// </summary>
-    private static JsonNode? CopyValue(object? value)
-        => value is JsonNode node ? node.DeepClone() : JsonSerializer.SerializeToNode(value, JsonOptions);
 }

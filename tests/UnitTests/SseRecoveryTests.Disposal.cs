@@ -68,7 +68,10 @@ public sealed partial class SseRecoveryTests
         context.Initial = Models(load ? "unloaded" : "loaded");
         context.Operation = async token =>
         {
-            try { await Task.Delay(Timeout.InfiniteTimeSpan, token); }
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            }
             catch (OperationCanceledException)
             {
                 throw kind switch
@@ -122,8 +125,14 @@ public sealed partial class SseRecoveryTests
             Task[] shutdowns = await Task.WhenAll(calls).WaitAsync(Watchdog);
             for (int index = 0; index < shutdowns.Length; index++)
             {
-                if (index % 2 == 0) { Assert.AreSame(shared, shutdowns[index]); }
-                else { Assert.IsTrue(shutdowns[index].IsCompletedSuccessfully); }
+                if (index % 2 == 0)
+                {
+                    Assert.AreSame(shared, shutdowns[index]);
+                }
+                else
+                {
+                    Assert.IsTrue(shutdowns[index].IsCompletedSuccessfully);
+                }
             }
 
             await AssertDisposedOperationsAsync(server.Models[0]);
@@ -155,17 +164,27 @@ public sealed partial class SseRecoveryTests
         TaskCompletionSource started = NewSignal();
         TaskCompletionSource canceled = NewSignal();
         TaskCompletionSource release = NewSignal();
+
         async Task WaitForCleanupAsync(CancellationToken token)
         {
             using CancellationTokenRegistration registration = token.Register(() => canceled.TrySetResult());
             started.TrySetResult();
+
             // Ignore cancellation until cleanup is released, as a slow HTTP handler might.
             await release.Task;
             token.ThrowIfCancellationRequested();
         }
 
-        context.Snapshot = async token => { await WaitForCleanupAsync(token); return Models(); };
-        context.Properties = async (_, token) => { await WaitForCleanupAsync(token); return JsonResponse("{}"); };
+        context.Snapshot = async token =>
+        {
+            await WaitForCleanupAsync(token);
+            return Models();
+        };
+        context.Properties = async (_, token) =>
+        {
+            await WaitForCleanupAsync(token);
+            return JsonResponse("{}");
+        };
         await using LLamaServer server = await context.ConnectAsync();
         try
         {
@@ -260,22 +279,45 @@ public sealed partial class SseRecoveryTests
     {
         using Context context = new();
         TaskCompletionSource started = NewSignal();
+
         async Task InterruptAsync(CancellationToken token)
         {
             started.TrySetResult();
-            try { await Task.Delay(Timeout.InfiniteTimeSpan, token); }
-            catch (OperationCanceledException) { throw new ObjectDisposedException("interrupted HTTP request"); }
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            }
+            catch (OperationCanceledException)
+            {
+                throw new ObjectDisposedException("interrupted HTTP request");
+            }
         }
 
         DeferredStreamContent content = new();
         context.Open = async (index, token) =>
         {
-            if (index == 1) { return StreamResponse(context.NewStream()); }
-            if (stage == "stream") { return new HttpResponseMessage(HttpStatusCode.OK) { Content = content }; }
-            if (stage == "establishment") { await InterruptAsync(token); }
+            if (index == 1)
+            {
+                return StreamResponse(context.NewStream());
+            }
+
+            if (stage == "stream")
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+            }
+
+            if (stage == "establishment")
+            {
+                await InterruptAsync(token);
+            }
+
             return StreamResponse(context.NewStream());
         };
-        context.Snapshot = async token => { await InterruptAsync(token); return Models(); };
+        context.Snapshot = async token =>
+        {
+            await InterruptAsync(token);
+            return Models();
+        };
         await using LLamaServer server = await context.ConnectAsync();
         context.Streams[0].Complete();
         if (stage == "delay")
@@ -285,8 +327,14 @@ public sealed partial class SseRecoveryTests
         else
         {
             await AdvanceRetryAsync(context, 0);
-            if (stage == "stream") { await content.Started.Task.WaitAsync(Watchdog); }
-            else { await started.Task.WaitAsync(Watchdog); }
+            if (stage == "stream")
+            {
+                await content.Started.Task.WaitAsync(Watchdog);
+            }
+            else
+            {
+                await started.Task.WaitAsync(Watchdog);
+            }
         }
 
         Task shutdown = await StartDisposalAsync(server, asynchronous);
@@ -296,7 +344,11 @@ public sealed partial class SseRecoveryTests
         context.Clock.Advance(TimeSpan.FromSeconds(60));
         Assert.AreEqual(opens, context.OpenCount);
         Assert.IsTrue(context.Streams.All(stream => stream.Disposed));
-        if (stage == "stream") { Assert.IsTrue(content.Disposed); }
+        if (stage == "stream")
+        {
+            Assert.IsTrue(content.Disposed);
+        }
+
         Assert.AreEqual(0, context.Clock.ActiveTimers);
         Assert.IsNull(server.EventFailure);
     }
@@ -313,7 +365,8 @@ public sealed partial class SseRecoveryTests
         using Context context = new();
         InvalidOperationException cause = new("initialization failed");
         context.BeforeRequest = (request, _) => request.RequestUri!.AbsolutePath == endpoint
-            ? Task.FromException(cause) : Task.CompletedTask;
+            ? Task.FromException(cause)
+            : Task.CompletedTask;
         InvalidOperationException error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
             (publicOverload
                 ? LLamaServer.ConnectAsync(new Uri("http://localhost/"), httClient: context.HttpClient)
@@ -377,9 +430,20 @@ public sealed partial class SseRecoveryTests
         IOException cause = new("recorded failure");
         try
         {
-            if (terminal) { model.FailOperations(cause); }
-            else { model.FailPendingOperation(cause); }
-            if (callerCanceled) { caller.Cancel(); }
+            if (terminal)
+            {
+                model.FailOperations(cause);
+            }
+            else
+            {
+                model.FailPendingOperation(cause);
+            }
+
+            if (callerCanceled)
+            {
+                caller.Cancel();
+            }
+
             await server.DisposeAsync().AsTask().WaitAsync(Watchdog);
             release.SetResult();
             if (callerCanceled)
@@ -474,7 +538,10 @@ public sealed partial class SseRecoveryTests
             Task shared = server.DisposeAsync().AsTask();
             AggregateException failure = await Assert.ThrowsExactlyAsync<AggregateException>(() => shared.WaitAsync(Watchdog));
             Assert.IsTrue(failure.Flatten().InnerExceptions.Any(error => ReferenceEquals(error, cause)));
-            if (asynchronous) { Assert.AreSame(first, shared); }
+            if (asynchronous)
+            {
+                Assert.AreSame(first, shared);
+            }
             else
             {
                 Assert.IsTrue(first.IsCompletedSuccessfully);
@@ -522,8 +589,14 @@ public sealed partial class SseRecoveryTests
             Assert.IsFalse(shared.IsCompleted);
             for (int index = 0; index < shutdowns.Length; index++)
             {
-                if (index % 2 == 0) { Assert.AreSame(shared, shutdowns[index]); }
-                else { Assert.IsTrue(shutdowns[index].IsCompletedSuccessfully); }
+                if (index % 2 == 0)
+                {
+                    Assert.AreSame(shared, shutdowns[index]);
+                }
+                else
+                {
+                    Assert.IsTrue(shutdowns[index].IsCompletedSuccessfully);
+                }
             }
 
             release.SetResult();
@@ -663,7 +736,11 @@ public sealed partial class SseRecoveryTests
         // Put invocation under a watchdog so blocking synchronous disposal fails the test.
         return await Task.Factory.StartNew(() =>
         {
-            if (asynchronous) { return server.DisposeAsync().AsTask(); }
+            if (asynchronous)
+            {
+                return server.DisposeAsync().AsTask();
+            }
+
             server.Dispose();
             return Task.CompletedTask;
         }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, TaskScheduler.Default).WaitAsync(Watchdog);
@@ -681,17 +758,22 @@ public sealed partial class SseRecoveryTests
     {
         public int DisposeCount { get; private set; }
         public Exception? Failure { get; init; }
+
         protected override void Dispose(bool disposing)
         {
             this.DisposeCount++;
             base.Dispose(disposing);
-            if (this.Failure is { } failure) { throw failure; }
+            if (this.Failure is { } failure)
+            {
+                throw failure;
+            }
         }
     }
 
     private sealed class ShutdownTraceListener : TraceListener
     {
         public TaskCompletionSource Reported { get; } = NewSignal();
+
         public override void Write(string? message)
         {
             if (message?.Contains("Server shutdown failed:", StringComparison.Ordinal) == true)

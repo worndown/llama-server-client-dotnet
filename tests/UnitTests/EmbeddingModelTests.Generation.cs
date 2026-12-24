@@ -21,7 +21,7 @@ public sealed partial class EmbeddingModelTests
         IEmbeddingGenerator<string, Embedding<float>> generator = context.Model;
 
         GeneratedEmbeddings<Embedding<float>> result = await generator.GenerateAsync(texts,
-            new() { ModelId = context.Model.Id }).WaitAsync(Watchdog);
+            new EmbeddingGenerationOptions { ModelId = context.Model.Id }).WaitAsync(Watchdog);
 
         Assert.AreEqual(1, context.RequestCount);
         Assert.AreEqual(context.Model.Id, context.Payload.GetProperty("model").GetString());
@@ -62,12 +62,16 @@ public sealed partial class EmbeddingModelTests
         context.Respond = (_, _) => Task.FromResult(Json($"[{{\"index\":0,\"embedding\":[{vector}]}}]"));
 
         GeneratedEmbeddings<Embedding<float>> result = await context.Model.GenerateAsync(["text"],
-            new() { Dimensions = dimensions }).WaitAsync(Watchdog);
+            new EmbeddingGenerationOptions { Dimensions = dimensions }).WaitAsync(Watchdog);
 
         float[] actual = result[0].Vector.ToArray();
         float[] expected = JsonSerializer.Deserialize<float[]>(expectedJson)!;
         Assert.AreEqual(dimensions, result[0].Dimensions);
-        for (int i = 0; i < actual.Length; i++) { Assert.AreEqual(expected[i], actual[i], 1e-6f); }
+        for (int i = 0; i < actual.Length; i++)
+        {
+            Assert.AreEqual(expected[i], actual[i], 1e-6f);
+        }
+
         Assert.AreEqual(1d, Math.Sqrt(actual.Sum(value => (double)value * value)), 1e-6);
         Assert.AreEqual(3, context.Model.EmbeddingDimensions);
         CollectionAssert.AreEquivalent(new[] { "model", "content" }, context.Payload.EnumerateObject().Select(property => property.Name).ToArray());
@@ -104,11 +108,11 @@ public sealed partial class EmbeddingModelTests
     {
         using Context context = new();
         context.Respond = (_, _) => Task.FromResult(Json("""
-            [{"index":1,"embedding":[[0,0,0,0]]},{"index":0,"embedding":[[3.4028235e38,-3.4028235e38,1e-45,-0]]}]
-            """));
+                                                         [{"index":1,"embedding":[[0,0,0,0]]},{"index":0,"embedding":[[3.4028235e38,-3.4028235e38,1e-45,-0]]}]
+                                                         """));
 
         GeneratedEmbeddings<Embedding<float>> result = await context.Model.GenerateAsync(["first", "second"],
-            new() { AdditionalProperties = new() { ["embd_normalize"] = null } }).WaitAsync(Watchdog);
+            new EmbeddingGenerationOptions { AdditionalProperties = new AdditionalPropertiesDictionary { ["embd_normalize"] = null } }).WaitAsync(Watchdog);
 
         Assert.IsFalse(context.Payload.TryGetProperty("embd_normalize", out _));
         CollectionAssert.AreEqual(new[] { float.MaxValue, float.MinValue, float.Epsilon, -0f }.Select(BitConverter.SingleToInt32Bits).ToArray(),
@@ -127,8 +131,7 @@ public sealed partial class EmbeddingModelTests
         using Context context = new();
         SetNativeDimensions(context.Model, 3);
 
-        await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(
-            () => context.Model.GenerateAsync(["text"], new() { Dimensions = dimensions }).WaitAsync(Watchdog));
+        await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(() => context.Model.GenerateAsync(["text"], new EmbeddingGenerationOptions { Dimensions = dimensions }).WaitAsync(Watchdog));
 
         Assert.AreEqual(0, context.RequestCount);
         await context.Model.GenerateAsync(["next"]).WaitAsync(Watchdog);
@@ -143,8 +146,7 @@ public sealed partial class EmbeddingModelTests
         using Context context = new();
         SetNativeDimensions(context.Model, dimensions);
 
-        await Assert.ThrowsExactlyAsync<InvalidOperationException>(
-            () => context.Model.GenerateAsync(["text"], new() { Dimensions = 1 }).WaitAsync(Watchdog));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => context.Model.GenerateAsync(["text"], new EmbeddingGenerationOptions { Dimensions = 1 }).WaitAsync(Watchdog));
 
         Assert.AreEqual(0, context.RequestCount);
         await context.Model.GenerateAsync(["next"]).WaitAsync(Watchdog);
@@ -158,26 +160,30 @@ public sealed partial class EmbeddingModelTests
         Assert.ThrowsExactly<ArgumentNullException>(() => context.Model.GenerateAsync(["text", null!]));
         Assert.ThrowsExactly<ArgumentException>(() => context.Model.GenerateAsync([]));
         Assert.ThrowsExactly<ArgumentException>(() => context.Model.GenerateAsync(["text", ""]));
-        Assert.ThrowsExactly<ArgumentException>(() => context.Model.GenerateAsync(["text"], new() { ModelId = "TEST-MODEL" }));
-        Assert.ThrowsExactly<ArgumentException>(() => context.Model.GenerateAsync(["text"], new() { ModelId = "" }));
+        Assert.ThrowsExactly<ArgumentException>(() => context.Model.GenerateAsync(["text"], new EmbeddingGenerationOptions { ModelId = "TEST-MODEL" }));
+        Assert.ThrowsExactly<ArgumentException>(() => context.Model.GenerateAsync(["text"], new EmbeddingGenerationOptions { ModelId = "" }));
         foreach (object invalid in new object[] { "2", 2L, 2f, true, JsonSerializer.Deserialize<JsonElement>("2") })
         {
             Assert.ThrowsExactly<ArgumentException>(() => context.Model.GenerateAsync(["text"],
-                new() { AdditionalProperties = new() { ["embd_normalize"] = invalid } }));
+                new EmbeddingGenerationOptions { AdditionalProperties = new AdditionalPropertiesDictionary { ["embd_normalize"] = invalid } }));
         }
 
         Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => context.Model.GenerateAsync(["text"],
-            new() { AdditionalProperties = new() { ["embd_normalize"] = -2 } }));
+            new EmbeddingGenerationOptions { AdditionalProperties = new AdditionalPropertiesDictionary { ["embd_normalize"] = -2 } }));
         foreach (string name in new[] { "unknown", "dimensions", "model", "Embd_Normalize" })
         {
             Assert.ThrowsExactly<NotSupportedException>(() => context.Model.GenerateAsync(["text"],
-                new() { AdditionalProperties = new() { [name] = null } }));
+                new EmbeddingGenerationOptions { AdditionalProperties = new AdditionalPropertiesDictionary { [name] = null } }));
         }
 
         bool invoked = false;
-        Assert.ThrowsExactly<NotSupportedException>(() => context.Model.GenerateAsync(["text"], new()
+        Assert.ThrowsExactly<NotSupportedException>(() => context.Model.GenerateAsync(["text"], new EmbeddingGenerationOptions
         {
-            RawRepresentationFactory = _ => { invoked = true; return null; }
+            RawRepresentationFactory = _ =>
+            {
+                invoked = true;
+                return null;
+            }
         }));
         Assert.IsFalse(invoked);
         Assert.AreEqual(0, context.RequestCount);
@@ -190,15 +196,23 @@ public sealed partial class EmbeddingModelTests
         SetNativeDimensions(context.Model, 3);
         TaskCompletionSource<HttpResponseMessage> response = NewCompletion<HttpResponseMessage>();
         TaskCompletionSource started = NewSignal();
-        context.Respond = (_, token) => { started.SetResult(); return response.Task.WaitAsync(token); };
+        context.Respond = (_, token) =>
+        {
+            started.SetResult();
+            return response.Task.WaitAsync(token);
+        };
         Task active = context.Model.EmbedAsync("active");
         await started.Task.WaitAsync(Watchdog);
         string[] texts = [" first\n", "\tsecond "];
         int enumerations = 0;
+
         IEnumerable<string> Values()
         {
             Assert.AreEqual(1, ++enumerations, "Inputs must be enumerated once.");
-            foreach (string text in texts) { yield return text; }
+            foreach (string text in texts)
+            {
+                yield return text;
+            }
         }
 
         EmbeddingGenerationOptions options = new()
@@ -217,8 +231,8 @@ public sealed partial class EmbeddingModelTests
         options.AdditionalProperties["unknown"] = true;
         options.RawRepresentationFactory = _ => throw new AssertFailedException("A queued request must use snapshotted options.");
         context.Respond = (_, _) => Task.FromResult(Json("""
-            [{"index":1,"embedding":[[-4,3,12]]},{"index":0,"embedding":[[3,4,12]]}]
-            """));
+                                                         [{"index":1,"embedding":[[-4,3,12]]},{"index":0,"embedding":[[3,4,12]]}]
+                                                         """));
         response.SetResult(Json(SingleResponse));
         await active.WaitAsync(Watchdog);
         GeneratedEmbeddings<Embedding<float>> result = await queued.WaitAsync(Watchdog);
@@ -241,10 +255,14 @@ public sealed partial class EmbeddingModelTests
         SetNativeDimensions(context.Model, invalidateQueuedDimensions ? 4 : 2);
         TaskCompletionSource<HttpResponseMessage> response = NewCompletion<HttpResponseMessage>();
         TaskCompletionSource started = NewSignal();
-        context.Respond = (_, token) => { started.SetResult(); return response.Task.WaitAsync(token); };
+        context.Respond = (_, token) =>
+        {
+            started.SetResult();
+            return response.Task.WaitAsync(token);
+        };
         Task active = context.Model.EmbedAsync("active");
         await started.Task.WaitAsync(Watchdog);
-        Task<GeneratedEmbeddings<Embedding<float>>> queued = context.Model.GenerateAsync(["queued"], new() { Dimensions = 2 });
+        Task<GeneratedEmbeddings<Embedding<float>>> queued = context.Model.GenerateAsync(["queued"], new EmbeddingGenerationOptions { Dimensions = 2 });
         SetNativeDimensions(context.Model, invalidateQueuedDimensions ? 2 : 3);
         context.Respond = (_, _) =>
         {
@@ -279,11 +297,11 @@ public sealed partial class EmbeddingModelTests
         context.Respond = (_, _) => Task.FromResult(Json($"[{{\"index\":0,\"embedding\":{vectors}}}]"));
 
         JsonException error = await Assert.ThrowsExactlyAsync<JsonException>(() => context.Model.GenerateAsync(["text"],
-            new() { Dimensions = 2 }).WaitAsync(Watchdog));
+            new EmbeddingGenerationOptions { Dimensions = 2 }).WaitAsync(Watchdog));
 
         StringAssert.Contains(error.Message, "Input 0");
         context.Respond = (_, _) => Task.FromResult(Json("""[{"index":0,"embedding":[[3,4,12]]}]"""));
-        await context.Model.GenerateAsync(["next"], new() { Dimensions = 2 }).WaitAsync(Watchdog);
+        await context.Model.GenerateAsync(["next"], new EmbeddingGenerationOptions { Dimensions = 2 }).WaitAsync(Watchdog);
         Assert.AreEqual(2, context.RequestCount);
     }
 
@@ -295,11 +313,10 @@ public sealed partial class EmbeddingModelTests
         using Context context = new();
         SetNativeDimensions(context.Model, 3);
         context.Respond = (_, _) => Task.FromResult(Json("""
-            [{"index":1,"embedding":[[3,4,12],[5,6,7]]},{"index":0,"embedding":[[3,4,12]]}]
-            """));
+                                                         [{"index":1,"embedding":[[3,4,12],[5,6,7]]},{"index":0,"embedding":[[3,4,12]]}]
+                                                         """));
 
-        NotSupportedException error = await Assert.ThrowsExactlyAsync<NotSupportedException>(
-            () => context.Model.GenerateAsync(["first", "second"], new() { Dimensions = reduce ? 2 : null }).WaitAsync(Watchdog));
+        NotSupportedException error = await Assert.ThrowsExactlyAsync<NotSupportedException>(() => context.Model.GenerateAsync(["first", "second"], new EmbeddingGenerationOptions { Dimensions = reduce ? 2 : null }).WaitAsync(Watchdog));
 
         StringAssert.Contains(error.Message, "Input 1");
         StringAssert.Contains(error.Message, "pooling");
@@ -316,8 +333,8 @@ public sealed partial class EmbeddingModelTests
         using Context context = new();
         SetNativeDimensions(context.Model, 3);
         context.Respond = (_, _) => Task.FromResult(Json("""
-            [{"index":0,"embedding":[[3,4,12]]},{"index":1,"embedding":[[3,4,12]]}]
-            """));
+                                                         [{"index":0,"embedding":[[3,4,12]]},{"index":1,"embedding":[[3,4,12]]}]
+                                                         """));
         EmbeddingGenerationOptions options = new() { Dimensions = reduce ? 2 : null };
         GeneratedEmbeddings<Embedding<float>> first = await context.Model.GenerateAsync(["first", "second"], options).WaitAsync(Watchdog);
         GeneratedEmbeddings<Embedding<float>> second = await context.Model.GenerateAsync(["third", "fourth"], options).WaitAsync(Watchdog);

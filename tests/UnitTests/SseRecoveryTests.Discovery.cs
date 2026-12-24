@@ -48,7 +48,7 @@ public sealed partial class SseRecoveryTests
         await ReloadAsync(context);
 
         Assert.AreEqual(1, changes.Count);
-        var change = changes.Single();
+        (ModelsChangedEventArgs Args, IReadOnlyList<Model> Visible, object? Sender) change = changes.Single();
         Assert.AreSame(server, change.Sender);
         Assert.AreSame(server.Models, change.Visible);
         Assert.AreSame(beta, server.Models.Single(model => model.Id == "beta"));
@@ -72,7 +72,7 @@ public sealed partial class SseRecoveryTests
         ConcurrentQueue<ModelsChangedEventArgs> changes = Subscribe(server);
         context.Snapshot = _ => Task.FromResult(new ModelsResponseDto
         {
-            Data = [new ModelDto { Id = "alpha", ContextLength = 4096, Status = new() { Value = "loaded" } }, Dto("beta")]
+            Data = [new ModelDto { Id = "alpha", ContextLength = 4096, Status = new ModelStatusDto { Value = "loaded" } }, Dto("beta")]
         });
 
         await ReloadAsync(context);
@@ -357,7 +357,11 @@ public sealed partial class SseRecoveryTests
         using Context context = new();
         await using LLamaServer server = await context.ConnectAsync();
         ConcurrentQueue<int> calls = new();
-        server.ModelsChanged += (_, _) => { calls.Enqueue(1); throw new InvalidOperationException("subscriber failed"); };
+        server.ModelsChanged += (_, _) =>
+        {
+            calls.Enqueue(1);
+            throw new InvalidOperationException("subscriber failed");
+        };
         server.ModelsChanged += (_, _) => calls.Enqueue(2);
         context.Snapshot = _ => Task.FromResult(Registry("alpha", "beta", "gamma"));
         await ReloadAsync(context);
@@ -545,7 +549,7 @@ public sealed partial class SseRecoveryTests
     }
 
     private static ModelsResponseDto Registry(params string[] ids) => new() { Data = ids.Select(id => Dto(id)).ToList() };
-    private static ModelDto Dto(string id, string status = "unloaded") => new() { Id = id, Status = new() { Value = status } };
+    private static ModelDto Dto(string id, string status = "unloaded") => new() { Id = id, Status = new ModelStatusDto { Value = status } };
 
     private static async Task ReloadAsync(Context context, bool waitForIdle = true)
     {

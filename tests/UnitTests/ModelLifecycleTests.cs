@@ -22,6 +22,7 @@ public sealed class ModelLifecycleTests
         bool load, ModelStatus terminal, bool initiallyMatching, int responseKind)
     {
         using OperationContext context = new(load);
+
         void Notify()
         {
             if (terminal == ModelStatus.Sleeping)
@@ -34,18 +35,25 @@ public sealed class ModelLifecycleTests
             }
         }
 
-        if (initiallyMatching) { Notify(); }
+        if (initiallyMatching)
+        {
+            Notify();
+        }
+
         TaskCompletionSource<HttpResponseMessage> response = NewCompletion<HttpResponseMessage>();
         context.Respond = token => response.Task.WaitAsync(token);
         Task operation = await context.StartAsync();
-        if (!initiallyMatching) { Notify(); }
+        if (!initiallyMatching)
+        {
+            Notify();
+        }
+
         Assert.IsFalse(operation.IsCompleted);
         response.SetResult(Response(responseKind));
 
         if (load && terminal == ModelStatus.Incomplete && responseKind == 0)
         {
-            InvalidOperationException error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
-                () => operation.WaitAsync(Watchdog));
+            InvalidOperationException error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => operation.WaitAsync(Watchdog));
             StringAssert.Contains(error.Message, "expected Loaded, received Incomplete");
         }
         else
@@ -86,15 +94,37 @@ public sealed class ModelLifecycleTests
         void Stopped() => context.Model.SetModelStatus(ModelStatus.Incomplete);
         context.Respond = _ =>
         {
-            if (load == targetFirst) { Resident(); } else { Stopped(); }
+            if (load == targetFirst)
+            {
+                Resident();
+            }
+            else
+            {
+                Stopped();
+            }
+
             context.Model.SetModelStatus(ModelStatus.Loading);
-            if (load == targetFirst) { Stopped(); } else { Resident(); }
+            if (load == targetFirst)
+            {
+                Stopped();
+            }
+            else
+            {
+                Resident();
+            }
+
             return Task.FromResult(Response());
         };
 
         Task operation = await context.StartAsync();
-        if (targetFirst) { await operation.WaitAsync(Watchdog); }
-        else { await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => operation.WaitAsync(Watchdog)); }
+        if (targetFirst)
+        {
+            await operation.WaitAsync(Watchdog);
+        }
+        else
+        {
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => operation.WaitAsync(Watchdog));
+        }
     }
 
     [TestMethod]
@@ -220,8 +250,7 @@ public sealed class ModelLifecycleTests
 
         response.SetResult(ErrorResponse(status, message));
 
-        HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(
-            () => operation.WaitAsync(Watchdog));
+        HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => operation.WaitAsync(Watchdog));
         Assert.AreEqual(status, error.StatusCode);
         StringAssert.Contains(error.Message, message);
         await AssertSubsequentOperationAsync(context);
@@ -284,8 +313,7 @@ public sealed class ModelLifecycleTests
         Assert.IsFalse(operation.IsCompleted);
         response.SetResult(Response());
 
-        InvalidOperationException error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
-            () => operation.WaitAsync(Watchdog));
+        InvalidOperationException error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => operation.WaitAsync(Watchdog));
         StringAssert.Contains(error.Message, $"expected {context.Target}, received {context.Opposite}");
         await AssertSubsequentOperationAsync(context);
     }
@@ -316,8 +344,7 @@ public sealed class ModelLifecycleTests
         }
         else
         {
-            InvalidOperationException error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
-                () => operation.WaitAsync(Watchdog));
+            InvalidOperationException error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => operation.WaitAsync(Watchdog));
             StringAssert.Contains(error.Message, $"expected {context.Target}, received {first}");
         }
 
@@ -547,9 +574,9 @@ public sealed class ModelLifecycleTests
 
     private sealed class OperationContext : IDisposable
     {
-        private readonly CancellationTokenSource watchdog = new(Watchdog);
-        private readonly HttpClient httpClient;
         private readonly RestClient client;
+        private readonly HttpClient httpClient;
+        private readonly CancellationTokenSource watchdog = new(Watchdog);
         private int requestCount;
 
         public OperationContext(bool load)
@@ -581,6 +608,14 @@ public sealed class ModelLifecycleTests
 
         public Func<CancellationToken, Task<HttpResponseMessage>> Respond { get; set; } = _ => Task.FromResult(Response());
 
+        public void Dispose()
+        {
+            this.watchdog.Cancel();
+            this.watchdog.Dispose();
+            this.client.Dispose();
+            this.httpClient.Dispose();
+        }
+
         public async Task<Task> StartAsync(CancellationToken? token = null, bool? operationLoad = null)
         {
             // Keep the invocation itself under a watchdog so a synchronous blocking regression fails.
@@ -591,14 +626,6 @@ public sealed class ModelLifecycleTests
                 CancellationToken.None,
                 TaskCreationOptions.DenyChildAttach,
                 TaskScheduler.Default).WaitAsync(Watchdog);
-        }
-
-        public void Dispose()
-        {
-            this.watchdog.Cancel();
-            this.watchdog.Dispose();
-            this.client.Dispose();
-            this.httpClient.Dispose();
         }
     }
 }

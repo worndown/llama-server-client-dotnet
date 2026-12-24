@@ -11,24 +11,25 @@ namespace UnitTests;
 [TestCategory("ChatNonstreaming")]
 public sealed partial class ChatNonstreamingTests
 {
-    private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
     private const string TextResponse = """
-        {"id":"chat-123","model":"server-model","created":1735689600,
-         "choices":[{"index":0,"message":{"role":"assistant","content":"Hello, café 🌍!"},"finish_reason":"stop"}]}
-        """;
+                                        {"id":"chat-123","model":"server-model","created":1735689600,
+                                         "choices":[{"index":0,"message":{"role":"assistant","content":"Hello, café 🌍!"},"finish_reason":"stop"}]}
+                                        """;
+
+    private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
 
     [TestMethod]
     public async Task TextExchangeSendsExactAuthenticatedNonstreamingPayloadAndReturnsChatValues()
     {
         using Context context = new("folder/model with spaces&model=other#fragment");
         ChatResponse response = await context.Model.GetResponseAsync(
-            [new(ChatRole.User, "  Hello\n") { AuthorName = "user" }],
+            [new ChatMessage(ChatRole.User, "  Hello\n") { AuthorName = "user" }],
             new ChatOptions { Instructions = "Be brief", Temperature = 0.25f, MaxOutputTokens = 12 }).WaitAsync(Watchdog);
 
         Assert.IsTrue(JsonElement.DeepEquals(JsonSerializer.Deserialize<JsonElement>($$"""
-            {"model":{{JsonSerializer.Serialize(context.Model.Id)}},"stream":false,"temperature":0.25,"max_completion_tokens":12,
-             "messages":[{"role":"system","content":"Be brief"},{"role":"user","name":"user","content":"  Hello\n"}]}
-            """), context.Payload));
+                                                                                       {"model":{{JsonSerializer.Serialize(context.Model.Id)}},"stream":false,"temperature":0.25,"max_completion_tokens":12,
+                                                                                        "messages":[{"role":"system","content":"Be brief"},{"role":"user","name":"user","content":"  Hello\n"}]}
+                                                                                       """), context.Payload));
         Assert.AreEqual(1, context.RequestCount);
         Assert.AreEqual("chat-123", response.ResponseId);
         Assert.AreEqual("server-model", response.ModelId);
@@ -54,11 +55,15 @@ public sealed partial class ChatNonstreamingTests
         using Context context = new();
         string literal = "café 🌍 \"cedar\" \\ path\n  spaced\t終わり".Replace("\n", lineEnding, StringComparison.Ordinal);
         string content = """{"value":"café 🌍 \"cedar\" \\ path\n  spaced\t終わり"}""";
-        if (lineEnding == "\r\n") { content = content.Replace("\\n", "\\r\\n", StringComparison.Ordinal); }
+        if (lineEnding == "\r\n")
+        {
+            content = content.Replace("\\n", "\\r\\n", StringComparison.Ordinal);
+        }
+
         context.Respond = (_, _) => Task.FromResult(Json(ChangeResponse("choices.0.message.content", JsonSerializer.Serialize(content))));
 
         ChatResponse response = await context.Model.GetResponseAsync(
-            [new(ChatRole.User, literal)], new ChatOptions { ResponseFormat = ChatResponseFormat.Json }).WaitAsync(Watchdog);
+            [new ChatMessage(ChatRole.User, literal)], new ChatOptions { ResponseFormat = ChatResponseFormat.Json }).WaitAsync(Watchdog);
 
         Assert.AreEqual(literal, context.Payload.GetProperty("messages")[0].GetProperty("content").GetString());
         Assert.AreEqual("json_object", context.Payload.GetProperty("response_format").GetProperty("type").GetString());
@@ -76,7 +81,7 @@ public sealed partial class ChatNonstreamingTests
         using Context context = new();
         context.Respond = (_, _) => Task.FromResult(Json(ChangeResponse("choices.0.message.content", content)));
 
-        ChatResponse response = await context.Model.GetResponseAsync([new(ChatRole.User, "")]).WaitAsync(Watchdog);
+        ChatResponse response = await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "")]).WaitAsync(Watchdog);
 
         Assert.HasCount(1, response.Messages);
         Assert.AreEqual(ChatRole.Assistant, response.Messages[0].Role);
@@ -102,7 +107,7 @@ public sealed partial class ChatNonstreamingTests
         using Context context = new();
         context.Respond = (_, _) => Task.FromResult(Json(ChangeResponse("choices.0.finish_reason", JsonSerializer.Serialize(reason))));
 
-        ChatResponse response = await context.Model.GetResponseAsync([new(ChatRole.User, "text")]).WaitAsync(Watchdog);
+        ChatResponse response = await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "text")]).WaitAsync(Watchdog);
 
         Assert.AreEqual(reason, response.FinishReason?.Value);
     }
@@ -117,7 +122,7 @@ public sealed partial class ChatNonstreamingTests
         using Context context = new();
         context.Respond = (_, _) => Task.FromResult(Json(ChangeResponse("created", JsonSerializer.Serialize(seconds))));
 
-        ChatResponse response = await context.Model.GetResponseAsync([new(ChatRole.User, "text")]).WaitAsync(Watchdog);
+        ChatResponse response = await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "text")]).WaitAsync(Watchdog);
 
         Assert.AreEqual(DateTimeOffset.FromUnixTimeSeconds(seconds), response.CreatedAt);
         Assert.AreEqual(response.CreatedAt, response.Messages[0].CreatedAt);
@@ -128,17 +133,17 @@ public sealed partial class ChatNonstreamingTests
     {
         using Context context = new();
         const string body = """
-            {"id":"metadata-id","model":"model-alias","created":1735689600,"object":"chat.completion",
-             "system_fingerprint":"fingerprint","timings":{"prompt_n":10,"nested":[{"value":2}]},"future":{"array":[null,true,3]},
-             "usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12,"prompt_tokens_details":{"cached_tokens":7},"future":99},
-             "choices":[{"index":0,"finish_reason":"future_finish","logprobs":{"content":[{"token":"answer","logprob":-0.5}]},"choice_extra":[1,2],
-                         "message":{"role":"CuStOm","content":"answer","name":"café 🌍","created":1735689601,"message_extra":{"value":[4]},
-                                    "reasoning_content":"","tool_calls":[],"audio":null}}]}
-            """;
+                            {"id":"metadata-id","model":"model-alias","created":1735689600,"object":"chat.completion",
+                             "system_fingerprint":"fingerprint","timings":{"prompt_n":10,"nested":[{"value":2}]},"future":{"array":[null,true,3]},
+                             "usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12,"prompt_tokens_details":{"cached_tokens":7},"future":99},
+                             "choices":[{"index":0,"finish_reason":"future_finish","logprobs":{"content":[{"token":"answer","logprob":-0.5}]},"choice_extra":[1,2],
+                                         "message":{"role":"CuStOm","content":"answer","name":"café 🌍","created":1735689601,"message_extra":{"value":[4]},
+                                                    "reasoning_content":"","tool_calls":[],"audio":null}}]}
+                            """;
         context.Respond = (_, _) => Task.FromResult(Json(body));
-        ChatResponse response = await context.Model.GetResponseAsync([new(ChatRole.User, "text")]).WaitAsync(Watchdog);
+        ChatResponse response = await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "text")]).WaitAsync(Watchdog);
         context.Respond = (_, _) => Task.FromResult(Json(TextResponse));
-        await context.Model.GetResponseAsync([new(ChatRole.User, "next")]).WaitAsync(Watchdog);
+        await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "next")]).WaitAsync(Watchdog);
         context.Dispose();
 
         ChatMessage message = response.Messages[0];
@@ -182,7 +187,7 @@ public sealed partial class ChatNonstreamingTests
         body["timings"] = JsonNode.Parse("""{"prompt_n":50,"predicted_n":60}""");
         context.Respond = (_, _) => Task.FromResult(Json(body.ToJsonString()));
 
-        ChatResponse response = await context.Model.GetResponseAsync([new(ChatRole.User, "text")]).WaitAsync(Watchdog);
+        ChatResponse response = await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "text")]).WaitAsync(Watchdog);
 
         if (usage is null or "null")
         {
@@ -210,11 +215,10 @@ public sealed partial class ChatNonstreamingTests
         string body = ChangeResponse($"choices.0.message.{field}", value);
         context.Respond = (_, _) => Task.FromResult(Json(body));
 
-        NotSupportedException error = await Assert.ThrowsExactlyAsync<NotSupportedException>(
-            () => context.Model.GetResponseAsync([new(ChatRole.User, "text")]).WaitAsync(Watchdog));
+        NotSupportedException error = await Assert.ThrowsExactlyAsync<NotSupportedException>(() => context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "text")]).WaitAsync(Watchdog));
 
         context.Respond = (_, _) => Task.FromResult(Json(TextResponse));
-        await context.Model.GetResponseAsync([new(ChatRole.User, "next")]).WaitAsync(Watchdog);
+        await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "next")]).WaitAsync(Watchdog);
         using JsonDocument expected = JsonDocument.Parse(body);
         Assert.IsTrue(JsonElement.DeepEquals(expected.RootElement, (JsonElement)error.Data["RawRepresentation"]!));
         Assert.AreEqual(2, context.RequestCount);
@@ -230,8 +234,15 @@ public sealed partial class ChatNonstreamingTests
             parent = (parent is JsonArray array ? array[int.Parse(part)] : parent[part])!;
         }
 
-        if (value is null) { parent.AsObject().Remove(parts[^1]); }
-        else { parent[parts[^1]] = JsonNode.Parse(value); }
+        if (value is null)
+        {
+            parent.AsObject().Remove(parts[^1]);
+        }
+        else
+        {
+            parent[parts[^1]] = JsonNode.Parse(value);
+        }
+
         return root.ToJsonString();
     }
 
@@ -243,10 +254,10 @@ public sealed partial class ChatNonstreamingTests
 
     private sealed class Context : IDisposable
     {
-        private readonly CancellationTokenSource lifetime = new(Watchdog);
         private readonly RestClient client;
-        private int requestCount;
+        private readonly CancellationTokenSource lifetime = new(Watchdog);
         private bool disposed;
+        private int requestCount;
 
         public Context(string id = "test-model")
         {
@@ -273,17 +284,24 @@ public sealed partial class ChatNonstreamingTests
         public JsonElement Payload { get; private set; }
         public int RequestCount => Volatile.Read(ref this.requestCount);
         public CancellationToken LifetimeToken => this.lifetime.Token;
+
         public Func<string, CancellationToken, Task<HttpResponseMessage>> Respond { get; set; }
             = (path, _) => Task.FromResult(Json(path == "/api/v1/chat/completions" ? TextResponse : "{\"success\":true}"));
-        public void CancelLifetime() => this.lifetime.Cancel();
+
         public void Dispose()
         {
-            if (this.disposed) { return; }
+            if (this.disposed)
+            {
+                return;
+            }
+
             this.disposed = true;
             this.lifetime.Cancel();
             this.lifetime.Dispose();
             this.client.Dispose();
             this.HttpClient.Dispose();
         }
+
+        public void CancelLifetime() => this.lifetime.Cancel();
     }
 }

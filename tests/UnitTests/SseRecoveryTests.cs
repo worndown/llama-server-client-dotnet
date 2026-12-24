@@ -22,17 +22,18 @@ public sealed partial class SseRecoveryTests
         using LLamaServer server = await context.ConnectAsync();
         Model model = server.Models[0];
         Task load = model.LoadAsync();
+
         // Captured from llama-server b12977: model_status starts loading,
         // but status_change reports progress and the final loaded state.
         context.Streams[0].Publish("""
-            {"model":"meta/Llama-3.2-1B-Instruct","event":"model_status","data":{"status":"loading"}}
-            """);
+                                   {"model":"meta/Llama-3.2-1B-Instruct","event":"model_status","data":{"status":"loading"}}
+                                   """);
         context.Streams[0].Publish("""
-            {"model":"meta/Llama-3.2-1B-Instruct","event":"status_change","data":{"status":"loading","progress":{"stages":["text_model"],"current":"text_model","value":1.0}}}
-            """);
+                                   {"model":"meta/Llama-3.2-1B-Instruct","event":"status_change","data":{"status":"loading","progress":{"stages":["text_model"],"current":"text_model","value":1.0}}}
+                                   """);
         context.Streams[0].Publish("""
-            {"model":"meta/Llama-3.2-1B-Instruct","event":"status_change","data":{"status":"loaded","info":{"id":"meta/Llama-3.2-1B-Instruct","aliases":["meta/Llama-3.2-1B-Instruct"],"tags":[],"object":"model","architecture":{"input_modalities":["text"],"output_modalities":["text"]},"created":1797658151,"owned_by":"llamacpp","meta":{"vocab_type":2,"n_vocab":128256,"n_ctx":8192,"n_ctx_train":131072,"n_embd":2048,"n_params":1235814432,"size":2471764096,"ftype":"BF16"}},"memory":{"n_ctx":8192,"devices":[{"kind":"device","name":"CUDA0","model":2471764096,"context":268435456,"compute":75544704,"total":102641500160,"free":97092894720},{"kind":"host","name":"Host","model":525336576,"context":0,"compute":25217056}]}}}
-            """);
+                                   {"model":"meta/Llama-3.2-1B-Instruct","event":"status_change","data":{"status":"loaded","info":{"id":"meta/Llama-3.2-1B-Instruct","aliases":["meta/Llama-3.2-1B-Instruct"],"tags":[],"object":"model","architecture":{"input_modalities":["text"],"output_modalities":["text"]},"created":1797658151,"owned_by":"llamacpp","meta":{"vocab_type":2,"n_vocab":128256,"n_ctx":8192,"n_ctx_train":131072,"n_embd":2048,"n_params":1235814432,"size":2471764096,"ftype":"BF16"}},"memory":{"n_ctx":8192,"devices":[{"kind":"device","name":"CUDA0","model":2471764096,"context":268435456,"compute":75544704,"total":102641500160,"free":97092894720},{"kind":"host","name":"Host","model":525336576,"context":0,"compute":25217056}]}}}
+                                   """);
 
         await UntilAsync(() => context.PropertyRequests == 1);
         Assert.IsFalse(load.IsCompleted);
@@ -46,8 +47,8 @@ public sealed partial class SseRecoveryTests
         Assert.AreEqual(1, context.PropertyRequests);
         Task unload = model.UnloadAsync();
         context.Streams[0].Publish("""
-            {"model":"meta/Llama-3.2-1B-Instruct","event":"status_change","data":{"status":"unloaded","exit_code":0}}
-            """);
+                                   {"model":"meta/Llama-3.2-1B-Instruct","event":"status_change","data":{"status":"unloaded","exit_code":0}}
+                                   """);
         await unload.WaitAsync(Watchdog);
         Assert.AreEqual(ModelStatus.Unloaded, model.Status);
         Assert.AreEqual(2, context.OperationRequests);
@@ -351,7 +352,8 @@ public sealed partial class SseRecoveryTests
         using Context context = new();
         TaskCompletionSource<HttpResponseMessage> reopen = NewCompletion<HttpResponseMessage>();
         context.Open = (index, token) => index == 1
-            ? Task.FromResult(StreamResponse(context.NewStream())) : reopen.Task.WaitAsync(token);
+            ? Task.FromResult(StreamResponse(context.NewStream()))
+            : reopen.Task.WaitAsync(token);
         context.Snapshot = token => NewCompletion<ModelsResponseDto>().Task.WaitAsync(token);
         using LLamaServer server = await context.ConnectAsync();
         context.Streams[0].Complete();
@@ -375,7 +377,8 @@ public sealed partial class SseRecoveryTests
     {
         using Context context = new();
         context.Open = (index, _) => Task.FromResult(index == 2
-            ? JsonResponse("{}", status) : StreamResponse(context.NewStream()));
+            ? JsonResponse("{}", status)
+            : StreamResponse(context.NewStream()));
         using LLamaServer server = await context.ConnectAsync();
         context.Streams[0].Complete();
         await AdvanceRetryAsync(context, 0);
@@ -410,6 +413,7 @@ public sealed partial class SseRecoveryTests
         await UntilAsync(() => context.Clock.NextDelay == context.Timing.RetryDelays[1]);
         Assert.IsFalse(pending.IsCompleted);
         Assert.AreEqual(ModelStatus.Unknown, server.Models[0].Status);
+
         // Finish with a fatal response so the pending default-token operation is observed.
         context.Open = (_, _) => Task.FromResult(JsonResponse("{}", HttpStatusCode.Forbidden));
         await AdvanceRetryAsync(context, 1);
@@ -438,7 +442,8 @@ public sealed partial class SseRecoveryTests
     {
         using Context context = new();
         context.Open = (index, _) => Task.FromResult(index == 1
-            ? StreamResponse(context.NewStream()) : JsonResponse("{}", status));
+            ? StreamResponse(context.NewStream())
+            : JsonResponse("{}", status));
         using LLamaServer server = await context.ConnectAsync();
         Task[] operations =
         [
@@ -482,12 +487,20 @@ public sealed partial class SseRecoveryTests
         using Context context = new();
         context.Operation = async token =>
         {
-            try { await Task.Delay(Timeout.InfiniteTimeSpan, token); }
-            catch (OperationCanceledException) { throw new IOException("interrupted request"); }
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            }
+            catch (OperationCanceledException)
+            {
+                throw new IOException("interrupted request");
+            }
+
             return JsonResponse("{}");
         };
         context.Open = (index, _) => Task.FromResult(index == 1
-            ? StreamResponse(context.NewStream()) : JsonResponse("{}", HttpStatusCode.Forbidden));
+            ? StreamResponse(context.NewStream())
+            : JsonResponse("{}", HttpStatusCode.Forbidden));
         using LLamaServer server = await context.ConnectAsync();
         Task load = server.Models[0].LoadAsync();
         context.Streams[0].Complete();
@@ -527,7 +540,8 @@ public sealed partial class SseRecoveryTests
         using Context context = new();
         TaskCompletionSource<HttpResponseMessage> alphaProperties = NewCompletion<HttpResponseMessage>();
         context.Properties = (id, token) => id == "alpha"
-            ? alphaProperties.Task.WaitAsync(token) : Task.FromResult(JsonResponse("{}"));
+            ? alphaProperties.Task.WaitAsync(token)
+            : Task.FromResult(JsonResponse("{}"));
         using LLamaServer server = await context.ConnectAsync();
         Task alpha = server.Models[0].LoadAsync();
         Task beta = server.Models[1].LoadAsync();
@@ -549,17 +563,18 @@ public sealed partial class SseRecoveryTests
         context.Initial.Data[1].Status.Value = "loaded";
         TaskCompletionSource<HttpResponseMessage> alphaProperties = NewCompletion<HttpResponseMessage>();
         context.Properties = (id, token) => id == "alpha"
-            ? alphaProperties.Task.WaitAsync(token) : Task.FromResult(JsonResponse("{}"));
+            ? alphaProperties.Task.WaitAsync(token)
+            : Task.FromResult(JsonResponse("{}"));
         using LLamaServer server = await context.ConnectAsync();
         int initialPropertyRequests = context.PropertyRequests;
         Task alpha = server.Models[0].LoadAsync();
         Task beta = server.Models[1].UnloadAsync();
         context.Streams[0].Publish("""
-            {"model":"alpha","event":"model_status","data":{"status":"loaded","info":{
-            "id":"alpha","aliases":[],"tags":[],"object":"model","created":0,"owned_by":"test",
-            "architecture":{},"meta":{"vocab_type":1,"n_vocab":32000,"n_ctx":4096,"n_ctx_train":8192,
-            "n_embd":1024,"n_params":1000000,"size":2000000,"ftype":"known"}}}}
-            """);
+                                   {"model":"alpha","event":"model_status","data":{"status":"loaded","info":{
+                                   "id":"alpha","aliases":[],"tags":[],"object":"model","created":0,"owned_by":"test",
+                                   "architecture":{},"meta":{"vocab_type":1,"n_vocab":32000,"n_ctx":4096,"n_ctx_train":8192,
+                                   "n_embd":1024,"n_params":1000000,"size":2000000,"ftype":"known"}}}}
+                                   """);
         await UntilAsync(() => context.PropertyRequests == initialPropertyRequests + 1);
         if (timeout)
         {
@@ -581,6 +596,7 @@ public sealed partial class SseRecoveryTests
             Assert.AreEqual(HttpStatusCode.ServiceUnavailable, error.StatusCode);
             StringAssert.Contains(error.StackTrace!, "SendWithResponseAsync");
         }
+
         Assert.AreEqual(ModelStatus.Unknown, server.Models[0].Status);
         Assert.AreEqual("known", server.Models[0].FType);
         Assert.IsFalse(beta.IsCompleted);
@@ -600,6 +616,7 @@ public sealed partial class SseRecoveryTests
     {
         using Context context = new();
         TaskCompletionSource<HttpResponseMessage> stale = NewCompletion<HttpResponseMessage>();
+
         // Deliberately ignore cancellation to simulate a response racing supersession.
         context.Properties = (_, _) => stale.Task;
         using LLamaServer server = await context.ConnectAsync();
@@ -675,8 +692,15 @@ public sealed partial class SseRecoveryTests
         TaskCompletionSource canceled = NewSignal();
         context.Properties = async (_, token) =>
         {
-            try { await Task.Delay(Timeout.InfiniteTimeSpan, token); }
-            finally { canceled.TrySetResult(); }
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            }
+            finally
+            {
+                canceled.TrySetResult();
+            }
+
             return JsonResponse("{}");
         };
         LLamaServer server = await context.ConnectAsync();
@@ -693,7 +717,11 @@ public sealed partial class SseRecoveryTests
 
         server.Dispose();
         await server.EventProcessingTask.WaitAsync(Watchdog);
-        if (refresh) { await canceled.Task.WaitAsync(Watchdog); }
+        if (refresh)
+        {
+            await canceled.Task.WaitAsync(Watchdog);
+        }
+
         context.Clock.Advance(TimeSpan.FromSeconds(60));
         Assert.AreEqual(1, context.OpenCount);
         Assert.AreEqual(0, context.Clock.ActiveTimers);
@@ -708,9 +736,20 @@ public sealed partial class SseRecoveryTests
         TaskCompletionSource canceled = NewSignal();
         context.Open = async (index, token) =>
         {
-            if (index == 1) { return StreamResponse(context.NewStream()); }
-            try { await Task.Delay(Timeout.InfiniteTimeSpan, token); }
-            finally { canceled.TrySetResult(); }
+            if (index == 1)
+            {
+                return StreamResponse(context.NewStream());
+            }
+
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            }
+            finally
+            {
+                canceled.TrySetResult();
+            }
+
             return JsonResponse("{}");
         };
         LLamaServer server = await context.ConnectAsync();
@@ -733,13 +772,19 @@ public sealed partial class SseRecoveryTests
     private static async Task UntilAsync(Func<bool> predicate)
     {
         using CancellationTokenSource watchdog = new(Watchdog);
-        while (!predicate()) { await Task.Delay(1, watchdog.Token); }
+        while (!predicate())
+        {
+            await Task.Delay(1, watchdog.Token);
+        }
     }
 
     private static TaskCompletionSource<T> NewCompletion<T>() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     private static Task<ModelsResponseDto> ThrowSnapshotFailure()
         => throw new HttpRequestException("snapshot forbidden", null, HttpStatusCode.Forbidden);
+
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     private static ModelsResponseDto Models(string alphaStatus = "unloaded") => new()
     {
         Data =
@@ -748,8 +793,10 @@ public sealed partial class SseRecoveryTests
             new ModelDto { Id = "beta", Status = new ModelStatusDto { Value = "unloaded" } }
         ]
     };
+
     private static HttpResponseMessage JsonResponse(string json, HttpStatusCode status = HttpStatusCode.OK)
         => new(status) { Content = new StringContent(json) };
+
     private static HttpResponseMessage StreamResponse(ControlledEventStream stream, HttpStatusCode status = HttpStatusCode.OK)
     {
         HttpResponseMessage response = new(status) { Content = new StreamContent(stream) };
@@ -759,8 +806,9 @@ public sealed partial class SseRecoveryTests
 
     private sealed class Context : IDisposable
     {
-        private int requestCount, openCount, modelRequests, propertyRequests, operationRequests;
         private readonly List<ControlledEventStream> streams = [];
+        private int requestCount, openCount, modelRequests, propertyRequests, operationRequests;
+
         public Context()
         {
             this.Timing = new SseTiming { TimeProvider = this.Clock };
@@ -812,11 +860,28 @@ public sealed partial class SseRecoveryTests
         public int ModelRequests => Volatile.Read(ref this.modelRequests);
         public int PropertyRequests => Volatile.Read(ref this.propertyRequests);
         public int OperationRequests => Volatile.Read(ref this.operationRequests);
-        public IReadOnlyList<ControlledEventStream> Streams { get { lock (this.streams) { return this.streams.ToArray(); } } }
+
+        public IReadOnlyList<ControlledEventStream> Streams
+        {
+            get
+            {
+                lock (this.streams)
+                {
+                    return this.streams.ToArray();
+                }
+            }
+        }
+
+        public void Dispose() => this.HttpClient.Dispose();
+
         public ControlledEventStream NewStream()
         {
             ControlledEventStream stream = new();
-            lock (this.streams) { this.streams.Add(stream); }
+            lock (this.streams)
+            {
+                this.streams.Add(stream);
+            }
+
             return stream;
         }
 
@@ -830,7 +895,6 @@ public sealed partial class SseRecoveryTests
 
             return server;
         }
-        public void Dispose() => this.HttpClient.Dispose();
     }
 
     private sealed class DeferredStreamContent : HttpContent
@@ -838,6 +902,7 @@ public sealed partial class SseRecoveryTests
         public TaskCompletionSource Started { get; } = NewSignal();
         public TaskCompletionSource<Stream> Stream { get; } = NewCompletion<Stream>();
         public bool Disposed { get; private set; }
+
         protected override Task<Stream> CreateContentReadStreamAsync(CancellationToken cancellationToken)
         {
             this.Started.TrySetResult();
@@ -851,6 +916,11 @@ public sealed partial class SseRecoveryTests
         }
 
         protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => throw new NotSupportedException();
-        protected override bool TryComputeLength(out long length) { length = 0; return false; }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
     }
 }

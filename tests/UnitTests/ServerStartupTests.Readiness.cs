@@ -14,11 +14,20 @@ public sealed partial class ServerStartupTests
     public async Task ExactDiscoveryOrderAndAuthenticationPrecedePublication(bool router, bool prefix)
     {
         await using Context context = new() { Router = router };
-        if (prefix) { context.Options.Add("api-prefix", "/sdk"); }
-        if (router) { context.Listing = """{"data":[{"id":"local-chat","status":{"value":"unloaded"}}]}"""; }
+        if (prefix)
+        {
+            context.Options.Add("api-prefix", "/sdk");
+        }
+
+        if (router)
+        {
+            context.Listing = """{"data":[{"id":"local-chat","status":{"value":"unloaded"}}]}""";
+        }
+
         await using LLamaServer server = await context.StartAsync().WaitAsync(Watchdog);
         string root = prefix ? "/sdk" : "";
-        string[] expected = router ? [root + "/health", root + "/props", root + "/models", root + "/models/sse"]
+        string[] expected = router
+            ? [root + "/health", root + "/props", root + "/models", root + "/models/sse"]
             : [root + "/health", root + "/props", root + "/models", root + "/props?model=neutral", root + "/models/sse"];
         CollectionAssert.AreEqual(expected, context.Requests.Take(expected.Length).Select(request => request.Target).ToArray());
         Assert.AreEqual(prefix ? "fixture-key" : null, context.Requests[0].Bearer);
@@ -48,6 +57,7 @@ public sealed partial class ServerStartupTests
                 entered.TrySetResult();
                 await release.Task.WaitAsync(token);
             }
+
             return await context.DefaultResponse(request, token);
         };
         Task<LLamaServer> start = context.StartAsync();
@@ -74,6 +84,7 @@ public sealed partial class ServerStartupTests
             Assert.AreEqual(0, context.Active);
             context.Clock.Advance(TimeSpan.FromMilliseconds(milliseconds));
         }
+
         await using LLamaServer server = await start.WaitAsync(Watchdog);
         Assert.AreEqual(7, probes);
         Assert.AreEqual(1, context.Requests.Count(request => request.Target == "/props"));
@@ -162,13 +173,25 @@ public sealed partial class ServerStartupTests
     {
         await using Context context = new();
         context.Respond = (request, token) => request.RequestUri!.PathAndQuery == "/" + route
-            ? Task.FromResult(Json(json, (HttpStatusCode)status)) : context.DefaultResponse(request, token);
+            ? Task.FromResult(Json(json, (HttpStatusCode)status))
+            : context.DefaultResponse(request, token);
         Exception? failure = null;
-        try { await context.StartAsync().WaitAsync(Watchdog); }
-        catch (Exception error) { failure = error; }
+        try
+        {
+            await context.StartAsync().WaitAsync(Watchdog);
+        }
+        catch (Exception error)
+        {
+            failure = error;
+        }
+
         Assert.IsNotNull(failure);
         Assert.AreEqual(expected, failure.GetType());
-        if (failure is HttpRequestException http) { Assert.AreEqual((HttpStatusCode)status, http.StatusCode); }
+        if (failure is HttpRequestException http)
+        {
+            Assert.AreEqual((HttpStatusCode)status, http.StatusCode);
+        }
+
         Assert.AreEqual(1, context.Requests.Count(request => request.Target == "/" + route));
         Assert.AreEqual(1, context.Child.Stops);
         Assert.IsTrue(context.Child.Rollback);
@@ -185,8 +208,11 @@ public sealed partial class ServerStartupTests
         await using Context context = new()
         {
             Router = true,
-            Listing = JsonSerializer.Serialize(new { data = Enumerable.Range(0, count).Select(index => new
-                { id = "model-" + index, status = new { value = "unloaded" } }) })
+            Listing = JsonSerializer.Serialize(new
+            {
+                data = Enumerable.Range(0, count).Select(index => new
+                    { id = "model-" + index, status = new { value = "unloaded" } })
+            })
         };
         await using LLamaServer server = await context.StartAsync().WaitAsync(Watchdog);
         Assert.AreEqual(count, server.Models.Count);

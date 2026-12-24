@@ -102,7 +102,10 @@ internal static class ServerParametersValidator
 
     private static void ValidateApiKey(string? value)
     {
-        if (value is null) { return; }
+        if (value is null)
+        {
+            return;
+        }
 
         bool hasToken = false;
         bool padding = false;
@@ -159,14 +162,28 @@ internal static class ServerParametersValidator
     private static bool IsDnsName(string value)
     {
         string ascii;
-        try { ascii = new IdnMapping { UseStd3AsciiRules = true }.GetAscii(value); }
-        catch (ArgumentException) { return false; }
+        try
+        {
+            ascii = new IdnMapping { UseStd3AsciiRules = true }.GetAscii(value);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
 
-        if (Uri.CheckHostName(ascii) != UriHostNameType.Dns) { return false; }
+        if (Uri.CheckHostName(ascii) != UriHostNameType.Dns)
+        {
+            return false;
+        }
+
         string name = ascii.EndsWith('.') ? ascii[..^1] : ascii;
-        if (name.Length is 0 or > 253) { return false; }
+        if (name.Length is 0 or > 253)
+        {
+            return false;
+        }
+
         return name.Split('.').All(label => label.Length is > 0 and <= 63 &&
-            char.IsAsciiLetterOrDigit(label[0]) && char.IsAsciiLetterOrDigit(label[^1]) &&
-            label.All(character => char.IsAsciiLetterOrDigit(character) || character == '-'));
+                                            char.IsAsciiLetterOrDigit(label[0]) && char.IsAsciiLetterOrDigit(label[^1]) &&
+                                            label.All(character => char.IsAsciiLetterOrDigit(character) || character == '-'));
     }
 }

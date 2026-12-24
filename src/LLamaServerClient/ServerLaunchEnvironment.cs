@@ -12,7 +12,7 @@ internal static class ServerLaunchEnvironment
     {
         StringComparison comparison = isWindows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         Dictionary<string, string?> filtered = new(isWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
-        foreach (var entry in environment)
+        foreach (KeyValuePair<string, string?> entry in environment)
         {
             if (!Prefixes.Any(prefix => entry.Key.StartsWith(prefix, comparison)) &&
                 !Names.Any(name => entry.Key.Equals(name, comparison)))

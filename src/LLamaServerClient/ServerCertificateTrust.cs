@@ -18,6 +18,11 @@ public sealed class ServerCertificateTrust
     }
 
     /// <summary>
+    /// Whether TLS validation must additionally match the presented leaf certificate.
+    /// </summary>
+    internal bool MatchLeaf => this.matchLeaf;
+
+    /// <summary>
     /// Trusts valid server certificate chains ending at the supplied private certificate authority.
     /// </summary>
     /// <param name="certificate">The public certificate authority certificate.</param>
@@ -42,11 +47,6 @@ public sealed class ServerCertificateTrust
     /// </summary>
     internal X509Certificate2 CreateCertificate()
         => X509CertificateLoader.LoadCertificate(this.certificateData);
-
-    /// <summary>
-    /// Whether TLS validation must additionally match the presented leaf certificate.
-    /// </summary>
-    internal bool MatchLeaf => this.matchLeaf;
 
     /// <summary>
     /// Compares the presented leaf with the captured public certificate.

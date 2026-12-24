@@ -49,11 +49,18 @@ public sealed partial class ServerLaunchSpecTests
             ServerParameters parameters = CreateParameters(router, ("ApiKey", key));
             ServerLaunchSpec spec = files.Build(parameters, isWindows);
             Dictionary<string, string?> filtered = spec.FilterEnvironment(parent);
-            string[] preserved = ["PATH", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "CUDA_VISIBLE_DEVICES", "UNRELATED",
-                "NULL_VALUE", "LLAMACPP", "GGML", "MTMD", "MY_LLAMA_SETTING"];
+            string[] preserved =
+            [
+                "PATH", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "CUDA_VISIBLE_DEVICES", "UNRELATED",
+                "NULL_VALUE", "LLAMACPP", "GGML", "MTMD", "MY_LLAMA_SETTING"
+            ];
 
             CollectionAssert.AreEquivalent(preserved, filtered.Keys.ToArray());
-            foreach (string name in preserved) { Assert.AreEqual(parent[name], filtered[name]); }
+            foreach (string name in preserved)
+            {
+                Assert.AreEqual(parent[name], filtered[name]);
+            }
+
             CollectionAssert.AreEqual(originalParent, parent.ToArray());
             Assert.AreEqual(new Uri("http://127.0.0.1:62888/"), spec.BaseUri);
             Assert.AreEqual(key, spec.ApiKey);
@@ -76,15 +83,22 @@ public sealed partial class ServerLaunchSpecTests
     public void EnvironmentNameCasingFollowsTheSelectedPlatform(bool router, bool isWindows)
     {
         using LaunchFiles files = new();
-        string[] names = ["llama_arg_port", "LlAmA_server_api_key", "llamacpp_future", "ggml_future", "mtmd_future",
-            "hf_token", "aip_mode", "aip_http_port", "aip_health_route", "aip_predict_route"];
+        string[] names =
+        [
+            "llama_arg_port", "LlAmA_server_api_key", "llamacpp_future", "ggml_future", "mtmd_future",
+            "hf_token", "aip_mode", "aip_http_port", "aip_health_route", "aip_predict_route"
+        ];
         Dictionary<string, string?> parent = names.ToDictionary(name => name, _ => (string?)"override", StringComparer.Ordinal);
         parent.Add("Path", "preserved");
         ServerLaunchSpec spec = files.Build(CreateParameters(router), isWindows);
         Dictionary<string, string?> filtered = spec.FilterEnvironment(parent);
 
         Assert.AreEqual(isWindows ? 1 : names.Length + 1, filtered.Count);
-        foreach (string name in names) { Assert.AreEqual(!isWindows, filtered.ContainsKey(name)); }
+        foreach (string name in names)
+        {
+            Assert.AreEqual(!isWindows, filtered.ContainsKey(name));
+        }
+
         Assert.AreEqual("preserved", filtered["Path"]);
         Assert.AreEqual(isWindows, filtered.ContainsKey("PATH"));
         Assert.AreEqual(names.Length + 1, parent.Count);

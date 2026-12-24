@@ -4,6 +4,8 @@
 
 **Outcome** — Both factories work with the supported llama.cpp build on the declared platforms. The release documents how to start, observe and reliably stop a server. Offline coverage remains runnable on a development machine without native dependencies.
 
+Implementation: [live tests](../tests/IntegrationTests/OwnedServerTests.cs), [usage guide](server-start.md) and [actual verification record](server-start-verification.md). The record scopes platform and build claims to observed results and identifies outstanding coverage.
+
 ## 1. Add an opt-in live suite
 
 Add `OwnedServerTests.cs` to [IntegrationTests](../tests/IntegrationTests/IntegrationTests.csproj) with `[TestCategory("ServerStartLive")]` and `[DoNotParallelize]`. Keep the existing endpoint-driven suites and profile files unchanged. Follow the [existing integration harness](../tests/IntegrationTests/ChatTestHarness.cs) for explicit omissions, finite deadlines and diagnostic evidence.
@@ -13,6 +15,7 @@ Add `OwnedServerTests.cs` to [IntegrationTests](../tests/IntegrationTests/Integr
 | `LLAMA_SERVER_START_MODEL` | Absolute path to a small, trusted local chat GGUF. Setting it opts into both core modes. |
 | `LLAMA_SERVER_START_DIR` | Optional directory containing the target llama-server build. Use `PATH` when omitted. |
 | `LLAMA_SERVER_START_PROJECTOR` | Optional matching projector for the additional multimodal row. |
+| `LLAMA_SERVER_START_NO_TLS_DIR` | Optional separately confirmed non-TLS executable directory for the rejection rows. |
 
 When the required model setting is absent, mark live rows inconclusive with a setup message. When configured, missing files, missing executable, incompatible build, failed startup and timeouts fail the affected rows. Missing optional projector coverage is a separate omission. Never silently count skipped rows as passed.
 
@@ -80,7 +83,9 @@ Record the OS and architecture, SDK and llama.cpp build, verified [TLS capabilit
 
 ## Success criteria
 
-- [ ] Solution build, full unit suite and offline `ChatHarness` pass without a native server or external model. Existing endpoint-based tests remain usable without new settings.
+- [x] Solution build, full unit suite and offline `ChatHarness` pass without a native server or external model. Existing endpoint-based tests remain usable without new settings.
 - [ ] Live HTTP and HTTPS single-model and router rows pass on every platform advertised for owned startup. Evidence includes successful model use, effective preset precedence, authenticated discovery, worker exit and a successful restart on the same port.
-- [ ] Failure, cancellation and disposal runs leave no owned process or lingering listener. An attached client's disposal never stops the control server. No credential appears in SDK diagnostics or stored results.
-- [ ] All connection and startup examples compile against the public API. XML documentation and the test setup agree with the defaults and semantics in phases 0–5. Publish a verification record with actual results and clearly identified omissions before declaring implementation complete.
+- [x] Failure, cancellation and disposal runs leave no owned process or lingering listener. An attached client's disposal never stops the control server. No credential appears in SDK diagnostics or stored results.
+- [x] All connection and startup examples compile against the public API. XML documentation and the test setup agree with the defaults and semantics in phases 0–5. Publish a verification record with actual results and clearly identified omissions before declaring implementation complete.
+
+Windows x64 HTTP and HTTPS verification passed. The live platform criterion remains open for the initial Linux matrix; see the [verification record](server-start-verification.md#release-checks-and-omissions) for exact build coverage and omissions.

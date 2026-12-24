@@ -13,20 +13,38 @@ internal sealed class ServerProcessSignal : IDisposable
 
     private ServerProcessSignal(SafeFileHandle descriptor) => this.descriptor = descriptor;
 
+    public void Dispose() => this.descriptor.Dispose();
+
     internal static ServerProcessSignal? TryAcquire(Process process)
     {
-        if (!OperatingSystem.IsLinux()) { return null; }
+        if (!OperatingSystem.IsLinux())
+        {
+            return null;
+        }
+
         try
         {
-            if (process.HasExited) { return null; }
+            if (process.HasExited)
+            {
+                return null;
+            }
+
             int fd = Open(process.Id, 0);
-            if (fd < 0) { return null; }
+            if (fd < 0)
+            {
+                return null;
+            }
+
             SafeFileHandle descriptor = new((IntPtr)fd, ownsHandle: true);
+
             // The retained Process wait state identifies this launch. Reject a descriptor acquired
             // after that child exited, even if the numeric ID has since been reused.
             try
             {
-                if (!process.HasExited) { return new ServerProcessSignal(descriptor); }
+                if (!process.HasExited)
+                {
+                    return new ServerProcessSignal(descriptor);
+                }
             }
             catch
             {
@@ -36,19 +54,31 @@ internal sealed class ServerProcessSignal : IDisposable
 
             descriptor.Dispose();
         }
-        catch (EntryPointNotFoundException) { }
-        catch (DllNotFoundException) { }
+        catch (EntryPointNotFoundException)
+        {
+        }
+        catch (DllNotFoundException)
+        {
+        }
+
         return null;
     }
 
     internal bool TryTerminate()
     {
-        try { return Send(this.descriptor, 15, IntPtr.Zero, 0) == 0; }
-        catch (EntryPointNotFoundException) { return false; }
-        catch (DllNotFoundException) { return false; }
+        try
+        {
+            return Send(this.descriptor, 15, IntPtr.Zero, 0) == 0;
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return false;
+        }
+        catch (DllNotFoundException)
+        {
+            return false;
+        }
     }
-
-    public void Dispose() => this.descriptor.Dispose();
 
     [DllImport("libc", EntryPoint = "pidfd_open", SetLastError = true)]
     private static extern int Open(int pid, uint flags);

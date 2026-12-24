@@ -18,12 +18,20 @@ public sealed partial class ServerStartupTests
     [DataRow(false, "::ffff:127.0.0.1", false)]
     public async Task PublicFactoriesOwnRealSilentFixtureAndReturnUsableClients(bool router, string host, bool prefix)
     {
-        if (host.Contains(':') && !Socket.OSSupportsIPv6) { Assert.Inconclusive("IPv6 is unavailable."); }
+        if (host.Contains(':') && !Socket.OSSupportsIPv6)
+        {
+            Assert.Inconclusive("IPv6 is unavailable.");
+        }
+
         await using StartupFixture fixture = new() { Host = host };
         fixture.Options.Add("fixture-loading-probes", 2);
         fixture.Options.Add("fixture-bind-delay", 100);
         fixture.Options.Add("log-disable", true);
-        if (prefix) { fixture.Options.Add("api-prefix", "/sdk"); }
+        if (prefix)
+        {
+            fixture.Options.Add("api-prefix", "/sdk");
+        }
+
         using CancellationTokenSource caller = new();
         LLamaServer server = await fixture.StartAsync(router, caller.Token).WaitAsync(Watchdog);
         Assert.AreEqual(router, server.RouterMode);
@@ -33,10 +41,14 @@ public sealed partial class ServerStartupTests
             ChatCompletionModel model = (ChatCompletionModel)server.Models.Single();
             Assert.AreEqual(ModelStatus.Loaded, model.Status);
             Assert.IsTrue(model.PropertiesInitialized);
-            ChatResponse response = await model.GetResponseAsync([new(ChatRole.User, "hi")]).WaitAsync(Watchdog);
+            ChatResponse response = await model.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]).WaitAsync(Watchdog);
             Assert.AreEqual("ready", response.Text);
         }
-        else { Assert.AreEqual(ModelStatus.Unloaded, server.Models.Single().Status); }
+        else
+        {
+            Assert.AreEqual(ModelStatus.Unloaded, server.Models.Single().Status);
+        }
+
         string[] requests = fixture.Read("requests").Split('\n', StringSplitOptions.RemoveEmptyEntries);
         Assert.AreEqual(3, requests.Count(request => request.StartsWith(prefix ? "/sdk/health " : "/health ", StringComparison.Ordinal)));
         Assert.IsTrue(requests.Where(request => !request.Contains("/health ", StringComparison.Ordinal)).All(request => request.EndsWith("bearer=True")));
@@ -71,7 +83,11 @@ public sealed partial class ServerStartupTests
         await fixture.WaitForFileAsync("sse-count");
         fixture.Write("sse-disconnect");
         await fixture.WaitAsync(() => fixture.Exists("sse-count") && fixture.Read("sse-count") == "2");
-        if (!router) { await fixture.WaitAsync(() => server.Models.Single().PropertiesInitialized); }
+        if (!router)
+        {
+            await fixture.WaitAsync(() => server.Models.Single().PropertiesInitialized);
+        }
+
         Assert.IsTrue((await server.CheckHealthAsync()).Success);
         Assert.IsTrue(fixture.Read("requests").Split('\n').Where(line => line.Contains("/models/sse ")).All(line => line.EndsWith("bearer=True")));
         await server.DisposeAsync();
@@ -179,6 +195,7 @@ public sealed partial class ServerStartupTests
             OperationCanceledException error = await Assert.ThrowsAsync<OperationCanceledException>(() => start.WaitAsync(Watchdog));
             Assert.AreEqual(caller.Token, error.CancellationToken);
         }
+
         fixture.AssertStopped();
     }
 
@@ -209,7 +226,7 @@ public sealed partial class ServerStartupTests
         await fixture.WaitForFileAsync("entered-properties");
         Assert.AreEqual(ModelStatus.Loaded, model.Status);
         Assert.IsTrue(model.PropertiesInitialized);
-        ChatResponse response = await model.GetResponseAsync([new(ChatRole.User, "hi")]).WaitAsync(Watchdog);
+        ChatResponse response = await model.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]).WaitAsync(Watchdog);
         Assert.AreEqual("ready", response.Text);
         fixture.Write("json-properties", """{"total_slots":7}""");
         fixture.Delete("hold-properties");

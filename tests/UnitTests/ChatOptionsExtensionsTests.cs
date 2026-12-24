@@ -104,7 +104,7 @@ public sealed class ChatOptionsExtensionsTests
     {
         foreach (object invalid in new object[] { "0.05", 0, 0L, 0.05d, 0.05m, true, JsonSerializer.Deserialize<JsonElement>("0.05"), JsonValue.Create(0.05f)! })
         {
-            ChatOptions options = new() { AdditionalProperties = new() { ["min_p"] = invalid } };
+            ChatOptions options = new() { AdditionalProperties = new AdditionalPropertiesDictionary { ["min_p"] = invalid } };
 
             ArgumentException exception = Assert.ThrowsExactly<ArgumentException>(() => _ = options.MinP);
 

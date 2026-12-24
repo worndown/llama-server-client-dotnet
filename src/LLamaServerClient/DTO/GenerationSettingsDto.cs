@@ -1,6 +1,6 @@
-﻿namespace LLamaServerClient.DTO;
+﻿using System.Text.Json.Serialization;
 
-using System.Text.Json.Serialization;
+namespace LLamaServerClient.DTO;
 
 /// <summary>
 /// Contains default generation parameters and runtime context size.
@@ -19,4 +19,3 @@ internal class GenerationSettingsDto
     [JsonPropertyName("n_ctx")]
     public int ContextSize { get; set; }
 }
-

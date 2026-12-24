@@ -7,7 +7,7 @@ using LLamaServerClient.DTO;
 namespace LLamaServerClient;
 
 /// <summary>
-/// Connects to llama-server and manages model discovery, lifecycle events, and shutdown.
+/// Starts or connects to llama-server and manages model discovery, lifecycle events, and shutdown.
 /// </summary>
 public partial class LLamaServer : IDisposable, IAsyncDisposable
 {
@@ -134,6 +134,7 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     /// <returns>llama-server client instance.</returns>
     /// <remarks>
     /// Initializes loaded and sleeping model properties and establishes the event stream before returning.
+    /// When a single-model listing omits status, model properties establish resident readiness.
     /// The SDK does not read connection settings from the environment; applications supply them explicitly.
     /// Disposal releases SDK-owned transport resources but does not stop the external server.
     /// A supplied HTTP client retains its transport settings and remains owned by the caller.
@@ -161,6 +162,7 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     /// <returns>llama-server client instance.</returns>
     /// <remarks>
     /// Initializes loaded and sleeping model properties before returning. A supplied HTTP client remains owned by the caller.
+    /// When a single-model listing omits status, model properties establish resident readiness.
     /// HTTPS uses system trust unless the caller supplies a configured HTTP client.
     /// Applications migrating from the removed environment-based overload must pass their endpoint and optional API key explicitly.
     /// Disposal releases SDK-owned transport resources but does not stop the external server.
@@ -276,7 +278,8 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
                 throw new InvalidOperationException($"Owned single-model server reports a nonresident model during startup at {this.BaseUri}.");
             }
 
-            if (model.Status is ModelStatus.Loaded or ModelStatus.Sleeping || this.ownedSingleModel)
+            if (model.Status is ModelStatus.Loaded or ModelStatus.Sleeping || this.ownedSingleModel ||
+                (!this.RouterMode && !this.initialModelHasStatus))
             {
                 ModelPropsDto props = await model.ReadModelPropsAsync(cancellationToken).ConfigureAwait(false);
                 model.InitializeModelProperties(props);

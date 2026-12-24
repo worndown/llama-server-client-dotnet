@@ -5,6 +5,22 @@ namespace UnitTests;
 
 public sealed partial class ServerParametersTests
 {
+    public static IEnumerable<object[]> InvalidTlsNames()
+    {
+        string[] names =
+        [
+            "", " ", "localhost ", "localhost\0", "https://localhost", "localhost:62888", "localhost/path", "localhost?query",
+            "localhost#fragment", "user@localhost", "127.0.0.1", "::1", "[::1]", "*.example", "-server.example",
+            "server-.example", "server_name.example", "server..example", ".example", ".", new string('a', 64) + ".example",
+            string.Join('.', Enumerable.Repeat(new string('a', 63), 4))
+        ];
+        foreach (string name in names)
+        {
+            yield return [name, false];
+            yield return [name, true];
+        }
+    }
+
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -20,11 +36,11 @@ public sealed partial class ServerParametersTests
         foreach (ServerCertificateTrust? trust in policies)
         {
             foreach (string? name in new[]
-            {
-                null, "localhost", "server.example", "server-1.example.", "münchen.example",
-                new string('a', 63) + ".example",
-                string.Join('.', new string('a', 63), new string('b', 63), new string('c', 63), new string('d', 61))
-            })
+                     {
+                         null, "localhost", "server.example", "server-1.example.", "münchen.example",
+                         new string('a', 63) + ".example",
+                         string.Join('.', new string('a', 63), new string('b', 63), new string('c', 63), new string('d', 61))
+                     })
             {
                 ServerParameters parameters = router
                     ? new RouterParameters
@@ -86,21 +102,5 @@ public sealed partial class ServerParametersTests
             : new ModelParameters { Model = "chat.gguf", SslKeyFile = "key.pem", SslCertFile = "cert.pem", TlsServerName = name };
 
         Assert.AreEqual("TlsServerName", Assert.ThrowsExactly<ArgumentException>(() => ServerParametersValidator.Validate(parameters)).ParamName);
-    }
-
-    public static IEnumerable<object[]> InvalidTlsNames()
-    {
-        string[] names =
-        [
-            "", " ", "localhost ", "localhost\0", "https://localhost", "localhost:62888", "localhost/path", "localhost?query",
-            "localhost#fragment", "user@localhost", "127.0.0.1", "::1", "[::1]", "*.example", "-server.example",
-            "server-.example", "server_name.example", "server..example", ".example", ".", new string('a', 64) + ".example",
-            string.Join('.', Enumerable.Repeat(new string('a', 63), 4))
-        ];
-        foreach (string name in names)
-        {
-            yield return [name, false];
-            yield return [name, true];
-        }
     }
 }

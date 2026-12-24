@@ -1,3 +1,4 @@
+using System.Net.ServerSentEvents;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
@@ -12,10 +13,10 @@ namespace LLamaServerClient;
 /// <param name="context">The snapshotted per-request response preferences.</param>
 internal sealed class ChatCompletionStreamReader(ChatCompletionConversionContext context)
 {
-    private string? responseId;
-    private string? modelId;
-    private bool finished;
     private readonly SortedDictionary<int, ToolCallBuffer> toolCalls = [];
+    private bool finished;
+    private string? modelId;
+    private string? responseId;
 
     /// <summary>
     /// Owns an authenticated connection until [DONE], failure, cancellation, or early consumer disposal.
@@ -27,7 +28,7 @@ internal sealed class ChatCompletionStreamReader(ChatCompletionConversionContext
         using ServerEventConnection connection = await client.OpenServerEventsAsync(
             HttpMethod.Post, "v1/chat/completions", request.Build(inputModalities), cancellationToken).ConfigureAwait(false);
         ChatCompletionStreamReader reader = new(request.ConversionContext);
-        await foreach (var item in connection.ReadAsync(cancellationToken).ConfigureAwait(false))
+        await foreach (SseItem<string> item in connection.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             if (string.IsNullOrWhiteSpace(item.Data))
             {
@@ -64,6 +65,67 @@ internal sealed class ChatCompletionStreamReader(ChatCompletionConversionContext
         }
 
         throw new IOException("Chat stream ended before [DONE].");
+    }
+
+    /// <summary>
+    /// Accepts omitted continuation fields, requiring strings for every supplied tool field.
+    /// </summary>
+    private static string? ReadToolString(JsonElement value, string name)
+    {
+        if (!value.TryGetProperty(name, out JsonElement property))
+        {
+            return null;
+        }
+
+        if (property.ValueKind != JsonValueKind.String)
+        {
+            throw new JsonException($"Chat streamed tool field '{name}' must be a string when supplied.");
+        }
+
+        return property.GetString();
+    }
+
+    /// <summary>
+    /// Validates known object metadata without imposing a schema on unfamiliar properties.
+    /// </summary>
+    private static void ValidateOptionalObject(JsonElement value, string name)
+    {
+        if (value.TryGetProperty(name, out JsonElement property) && property.ValueKind != JsonValueKind.Null)
+        {
+            RequireObject(property, $"Chat stream field '{name}'");
+        }
+    }
+
+    /// <summary>
+    /// Retains embedded SSE error details without treating the server's error code as an HTTP status.
+    /// </summary>
+    private static HttpRequestException CreateError(JsonElement envelope, JsonElement error)
+    {
+        RequireObject(error, "Chat stream error");
+        string message = "Chat streaming error.";
+        if (error.TryGetProperty("code", out JsonElement code) && code.ValueKind != JsonValueKind.Null)
+        {
+            if (code.ValueKind is not (JsonValueKind.Number or JsonValueKind.String))
+            {
+                throw new JsonException("Chat stream error code must be a number, string, or null.");
+            }
+
+            message += $" Server error code: {(code.ValueKind == JsonValueKind.String ? code.GetString() : code.GetRawText())}.";
+        }
+
+        if (ReadOptionalString(error, "type") is { } type)
+        {
+            message += $" Server error type: {type}.";
+        }
+
+        if (ReadOptionalString(error, "message") is { } details)
+        {
+            message += $" {details}";
+        }
+
+        HttpRequestException result = new(message);
+        result.Data[nameof(ChatResponseUpdate.RawRepresentation)] = envelope.Clone();
+        return result;
     }
 
     /// <summary>
@@ -138,7 +200,7 @@ internal sealed class ChatCompletionStreamReader(ChatCompletionConversionContext
             this.ReadToolCalls(delta);
 
             AdditionalPropertiesDictionary properties = CopyUnmappedProperties(choice, "index", "delta", "finish_reason");
-            foreach (var property in CopyUnmappedProperties(delta, "role", "content", "name"))
+            foreach (KeyValuePair<string, object?> property in CopyUnmappedProperties(delta, "role", "content", "name"))
             {
                 properties[property.Key] = property.Value;
             }
@@ -169,7 +231,7 @@ internal sealed class ChatCompletionStreamReader(ChatCompletionConversionContext
 
             if (finish is not null)
             {
-                foreach (var tool in this.toolCalls)
+                foreach (KeyValuePair<int, ToolCallBuffer> tool in this.toolCalls)
                 {
                     message.Contents.Add(ReadToolCall(JsonSerializer.SerializeToElement(new
                     {
@@ -258,7 +320,7 @@ internal sealed class ChatCompletionStreamReader(ChatCompletionConversionContext
 
             if (!this.toolCalls.TryGetValue(number, out ToolCallBuffer? buffer))
             {
-                buffer = new();
+                buffer = new ToolCallBuffer();
                 this.toolCalls.Add(number, buffer);
             }
 
@@ -275,24 +337,6 @@ internal sealed class ChatCompletionStreamReader(ChatCompletionConversionContext
     }
 
     /// <summary>
-    /// Accepts omitted continuation fields, requiring strings for every supplied tool field.
-    /// </summary>
-    private static string? ReadToolString(JsonElement value, string name)
-    {
-        if (!value.TryGetProperty(name, out JsonElement property))
-        {
-            return null;
-        }
-
-        if (property.ValueKind != JsonValueKind.String)
-        {
-            throw new JsonException($"Chat streamed tool field '{name}' must be a string when supplied.");
-        }
-
-        return property.GetString();
-    }
-
-    /// <summary>
     /// Owns the identity and argument text for one tool index within one enumeration.
     /// </summary>
     private sealed class ToolCallBuffer
@@ -300,48 +344,5 @@ internal sealed class ChatCompletionStreamReader(ChatCompletionConversionContext
         internal string? Id { get; set; }
         internal string? Name { get; set; }
         internal StringBuilder Arguments { get; } = new();
-    }
-
-    /// <summary>
-    /// Validates known object metadata without imposing a schema on unfamiliar properties.
-    /// </summary>
-    private static void ValidateOptionalObject(JsonElement value, string name)
-    {
-        if (value.TryGetProperty(name, out JsonElement property) && property.ValueKind != JsonValueKind.Null)
-        {
-            RequireObject(property, $"Chat stream field '{name}'");
-        }
-    }
-
-    /// <summary>
-    /// Retains embedded SSE error details without treating the server's error code as an HTTP status.
-    /// </summary>
-    private static HttpRequestException CreateError(JsonElement envelope, JsonElement error)
-    {
-        RequireObject(error, "Chat stream error");
-        string message = "Chat streaming error.";
-        if (error.TryGetProperty("code", out JsonElement code) && code.ValueKind != JsonValueKind.Null)
-        {
-            if (code.ValueKind is not (JsonValueKind.Number or JsonValueKind.String))
-            {
-                throw new JsonException("Chat stream error code must be a number, string, or null.");
-            }
-
-            message += $" Server error code: {(code.ValueKind == JsonValueKind.String ? code.GetString() : code.GetRawText())}.";
-        }
-
-        if (ReadOptionalString(error, "type") is { } type)
-        {
-            message += $" Server error type: {type}.";
-        }
-
-        if (ReadOptionalString(error, "message") is { } details)
-        {
-            message += $" {details}";
-        }
-
-        HttpRequestException result = new(message);
-        result.Data[nameof(ChatResponseUpdate.RawRepresentation)] = envelope.Clone();
-        return result;
     }
 }

@@ -14,16 +14,22 @@ internal sealed class StartupFixture : IAsyncDisposable
 {
     private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("LLamaServerClient-start-模型-");
     private LLamaServer? server;
+
     internal StartupFixture()
     {
         string source = Path.Combine(AppContext.BaseDirectory, "ServerProcessFixture");
-        foreach (string file in Directory.GetFiles(source)) { File.Copy(file, this.GetPath(Path.GetFileName(file))); }
+        foreach (string file in Directory.GetFiles(source))
+        {
+            File.Copy(file, this.GetPath(Path.GetFileName(file)));
+        }
+
         File.Move(this.GetPath(OperatingSystem.IsWindows() ? "ServerProcessFixture.exe" : "ServerProcessFixture"),
             this.GetPath(OperatingSystem.IsWindows() ? "llama-server.exe" : "llama-server"));
         if (!OperatingSystem.IsWindows())
         {
             File.SetUnixFileMode(this.GetPath("llama-server"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
+
         this.Write("neutral.gguf", "fixture");
         this.Write("presets.ini", "fixture");
     }
@@ -34,22 +40,66 @@ internal sealed class StartupFixture : IAsyncDisposable
     internal ServerCertificateTrust? Trust { get; set; }
     internal TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(10);
     internal Dictionary<string, object> Options { get; } = [];
-    internal string GetPath(string name) => Path.Combine(this.directory.FullName, name);
-    internal void Write(string name, string value = "ready") => File.WriteAllText(this.GetPath(name), value);
-    internal string Read(string name)
+
+    public async ValueTask DisposeAsync()
     {
-        using FileStream file = new(this.GetPath(name), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        using StreamReader reader = new(file);
-        return reader.ReadToEnd();
+        if (this.server is not null)
+        {
+            await this.server.DisposeAsync();
+        }
+
+        if (this.Exists("pid"))
+        {
+            try
+            {
+                using Process process = Process.GetProcessById(int.Parse(this.Read("pid")));
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+
+                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch (ArgumentException)
+            {
+            }
+        }
+
+        using CancellationTokenSource deletion = new(TimeSpan.FromSeconds(5));
+        while (true)
+        {
+            try
+            {
+                this.directory.Delete(recursive: true);
+                break;
+            }
+            catch (Exception error) when (!deletion.IsCancellationRequested && error is IOException or UnauthorizedAccessException)
+            {
+                // Windows can briefly retain an apphost image mapping after process exit has been confirmed.
+                await Task.Delay(10);
+            }
+        }
     }
-    internal bool Exists(string name) => File.Exists(this.GetPath(name));
-    internal void Delete(string name) => File.Delete(this.GetPath(name));
+
     internal static int FreePort()
     {
         using TcpListener listener = new(IPAddress.Loopback, 0);
         listener.Start();
         return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
+
+    internal string GetPath(string name) => Path.Combine(this.directory.FullName, name);
+    internal void Write(string name, string value = "ready") => File.WriteAllText(this.GetPath(name), value);
+
+    internal string Read(string name)
+    {
+        using FileStream file = new(this.GetPath(name), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using StreamReader reader = new(file);
+        return reader.ReadToEnd();
+    }
+
+    internal bool Exists(string name) => File.Exists(this.GetPath(name));
+    internal void Delete(string name) => File.Delete(this.GetPath(name));
 
     internal void UseCertificate(X509Certificate2 certificate)
     {
@@ -60,22 +110,28 @@ internal sealed class StartupFixture : IAsyncDisposable
 
     internal ServerParameters Parameters(bool router = false)
     {
-        ServerParameters parameters = router ? new RouterParameters
-        {
-            Path = this.directory.FullName, ModelsPreset = this.GetPath("presets.ini"), Host = this.Host, Port = this.Port,
-            StartupTimeout = this.Timeout, ApiKey = "fixture-key", TlsServerName = this.TlsServerName, ServerTrust = this.Trust,
-            SslCertFile = this.Exists("certificate.pem") ? this.GetPath("certificate.pem") : null,
-            SslKeyFile = this.Exists("key.pem") ? this.GetPath("key.pem") : null
-        } : new ModelParameters
-        {
-            Path = this.directory.FullName, Model = this.GetPath("neutral.gguf"), Host = this.Host, Port = this.Port,
-            StartupTimeout = this.Timeout, ApiKey = "fixture-key", TlsServerName = this.TlsServerName, ServerTrust = this.Trust,
-            SslCertFile = this.Exists("certificate.pem") ? this.GetPath("certificate.pem") : null,
-            SslKeyFile = this.Exists("key.pem") ? this.GetPath("key.pem") : null
-        };
+        ServerParameters parameters = router
+            ? new RouterParameters
+            {
+                Path = this.directory.FullName, ModelsPreset = this.GetPath("presets.ini"), Host = this.Host, Port = this.Port,
+                StartupTimeout = this.Timeout, ApiKey = "fixture-key", TlsServerName = this.TlsServerName, ServerTrust = this.Trust,
+                SslCertFile = this.Exists("certificate.pem") ? this.GetPath("certificate.pem") : null,
+                SslKeyFile = this.Exists("key.pem") ? this.GetPath("key.pem") : null
+            }
+            : new ModelParameters
+            {
+                Path = this.directory.FullName, Model = this.GetPath("neutral.gguf"), Host = this.Host, Port = this.Port,
+                StartupTimeout = this.Timeout, ApiKey = "fixture-key", TlsServerName = this.TlsServerName, ServerTrust = this.Trust,
+                SslCertFile = this.Exists("certificate.pem") ? this.GetPath("certificate.pem") : null,
+                SslKeyFile = this.Exists("key.pem") ? this.GetPath("key.pem") : null
+            };
         parameters.AdditionalProperties.Add("fixture-mode", "http");
         parameters.AdditionalProperties.Add("fixture-directory", this.directory.FullName);
-        foreach (var option in this.Options) { parameters.AdditionalProperties.Add(option.Key, option.Value); }
+        foreach (KeyValuePair<string, object> option in this.Options)
+        {
+            parameters.AdditionalProperties.Add(option.Key, option.Value);
+        }
+
         return parameters;
     }
 
@@ -83,49 +139,36 @@ internal sealed class StartupFixture : IAsyncDisposable
     {
         ServerParameters parameters = this.Parameters(router);
         return this.server = parameters is ModelParameters model
-            ? await LLamaServer.StartAsync(model, token) : await LLamaServer.StartAsync((RouterParameters)parameters, token);
+            ? await LLamaServer.StartAsync(model, token)
+            : await LLamaServer.StartAsync((RouterParameters)parameters, token);
     }
 
     internal async Task WaitAsync(Func<bool> predicate)
     {
         using CancellationTokenSource watchdog = new(TimeSpan.FromSeconds(10));
-        while (!predicate()) { await Task.Delay(10, watchdog.Token); }
+        while (!predicate())
+        {
+            await Task.Delay(10, watchdog.Token);
+        }
     }
+
     internal Task WaitForFileAsync(string name) => this.WaitAsync(() => this.Exists(name));
+
     internal void AssertStopped()
     {
-        if (!this.Exists("pid")) { return; }
+        if (!this.Exists("pid"))
+        {
+            return;
+        }
+
         int pid = int.Parse(this.Read("pid"));
         try
         {
             using Process process = Process.GetProcessById(pid);
             Assert.IsTrue(process.HasExited, $"Fixture child {pid} is still alive.");
         }
-        catch (ArgumentException) { }
-    }
-    public async ValueTask DisposeAsync()
-    {
-        if (this.server is not null) { await this.server.DisposeAsync(); }
-        if (this.Exists("pid"))
+        catch (ArgumentException)
         {
-            try
-            {
-                using Process process = Process.GetProcessById(int.Parse(this.Read("pid")));
-                if (!process.HasExited) { process.Kill(entireProcessTree: true); }
-                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
-            }
-            catch (ArgumentException) { }
-        }
-
-        using CancellationTokenSource deletion = new(TimeSpan.FromSeconds(5));
-        while (true)
-        {
-            try { this.directory.Delete(recursive: true); break; }
-            catch (Exception error) when (!deletion.IsCancellationRequested && error is IOException or UnauthorizedAccessException)
-            {
-                // Windows can briefly retain an apphost image mapping after process exit has been confirmed.
-                await Task.Delay(10);
-            }
         }
     }
 }

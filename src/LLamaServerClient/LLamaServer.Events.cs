@@ -410,7 +410,7 @@ public partial class LLamaServer
     /// </summary>
     private void ApplyLifecycle(Model model, ModelEventDataDto data, List<RefreshWork> refreshes, CancellationToken token)
     {
-        bool duplicateLoaded = this.ownedSingleModel && data is LoadedDataDto &&
+        bool duplicateLoaded = !this.RouterMode && data is LoadedDataDto &&
                                model.Status == ModelStatus.Loaded && model.PropertiesInitialized;
         this.AdvanceLifecycle(model, refreshes);
         switch (data)
@@ -640,8 +640,8 @@ public partial class LLamaServer
         bool propertiesInitialized = model.PropertiesInitialized;
 
         // Status-less single-model listings can also omit modalities. Keep properties-derived capabilities ready.
-        model.UpdateModelInfo(dto, preserveModalities: this.ownedSingleModel && !dto.HasStatus && propertiesInitialized);
-        if (this.ownedSingleModel && !dto.HasStatus)
+        model.UpdateModelInfo(dto, preserveModalities: !this.RouterMode && !dto.HasStatus && propertiesInitialized);
+        if (!this.RouterMode && !dto.HasStatus)
         {
             if (!(initialSubscription && propertiesInitialized && model.Status is ModelStatus.Loaded or ModelStatus.Sleeping))
             {

@@ -13,12 +13,6 @@ internal sealed class ServerEventConnection(HttpRequestMessage request, HttpResp
     private int disposed;
 
     /// <summary>
-    /// Parses events from the response stream until completion or cancellation.
-    /// </summary>
-    public IAsyncEnumerable<SseItem<string>> ReadAsync(CancellationToken cancellationToken)
-        => SseParser.Create(stream).EnumerateAsync(cancellationToken);
-
-    /// <summary>
     /// Disposes the response, its stream, and the request once.
     /// </summary>
     public void Dispose()
@@ -29,4 +23,10 @@ internal sealed class ServerEventConnection(HttpRequestMessage request, HttpResp
             request.Dispose();
         }
     }
+
+    /// <summary>
+    /// Parses events from the response stream until completion or cancellation.
+    /// </summary>
+    public IAsyncEnumerable<SseItem<string>> ReadAsync(CancellationToken cancellationToken)
+        => SseParser.Create(stream).EnumerateAsync(cancellationToken);
 }

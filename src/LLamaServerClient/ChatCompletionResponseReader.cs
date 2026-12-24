@@ -49,12 +49,13 @@ internal static class ChatCompletionResponseReader
         string? reasoning = ReadOptionalString(wireMessage, "reasoning_content");
         string? authorName = ReadOptionalString(wireMessage, "name");
         DateTimeOffset messageCreated = wireMessage.TryGetProperty("created", out _)
-            ? ReadTimestamp(wireMessage, "created") : created;
+            ? ReadTimestamp(wireMessage, "created")
+            : created;
         UsageDetails? usage = ReadUsage(envelope);
         ValidateSupportedContent(envelope, wireMessage);
 
         AdditionalPropertiesDictionary messageProperties = CopyUnmappedProperties(choice, "index", "message", "finish_reason");
-        foreach (var property in CopyUnmappedProperties(wireMessage, "role", "content", "name", "created"))
+        foreach (KeyValuePair<string, object?> property in CopyUnmappedProperties(wireMessage, "role", "content", "name", "created"))
         {
             messageProperties[property.Key] = property.Value;
         }
@@ -91,27 +92,6 @@ internal static class ChatCompletionResponseReader
             RawRepresentation = envelope.Clone(),
             AdditionalProperties = CopyUnmappedProperties(envelope, "id", "model", "created", "choices", "usage")
         };
-    }
-
-    /// <summary>
-    /// Converts structurally valid function calls, retaining model argument failures on the individual call.
-    /// </summary>
-    private static void ReadToolCalls(JsonElement message, IList<AIContent> contents)
-    {
-        if (!message.TryGetProperty("tool_calls", out JsonElement tools) || tools.ValueKind == JsonValueKind.Null)
-        {
-            return;
-        }
-
-        if (tools.ValueKind != JsonValueKind.Array)
-        {
-            throw new JsonException("Chat message field 'tool_calls' must be an array or null.");
-        }
-
-        foreach (JsonElement tool in tools.EnumerateArray())
-        {
-            contents.Add(ReadToolCall(tool));
-        }
     }
 
     /// <summary>
@@ -303,6 +283,27 @@ internal static class ChatCompletionResponseReader
             NotSupportedException error = new("Chat legacy function and media response content is not supported yet.");
             error.Data[nameof(ChatResponse.RawRepresentation)] = envelope.Clone();
             throw error;
+        }
+    }
+
+    /// <summary>
+    /// Converts structurally valid function calls, retaining model argument failures on the individual call.
+    /// </summary>
+    private static void ReadToolCalls(JsonElement message, IList<AIContent> contents)
+    {
+        if (!message.TryGetProperty("tool_calls", out JsonElement tools) || tools.ValueKind == JsonValueKind.Null)
+        {
+            return;
+        }
+
+        if (tools.ValueKind != JsonValueKind.Array)
+        {
+            throw new JsonException("Chat message field 'tool_calls' must be an array or null.");
+        }
+
+        foreach (JsonElement tool in tools.EnumerateArray())
+        {
+            contents.Add(ReadToolCall(tool));
         }
     }
 }

@@ -13,10 +13,7 @@ public sealed class ChatCompletionModelTests : ChatLiveTests
     [TestMethod]
     [DynamicData(nameof(ChatCases.Profiles), typeof(ChatCases))]
     public Task BasicCompletion(ChatProfile profile, bool streaming) =>
-        this.RunAsync(profile, streaming, ChatFeature.Text, async run =>
-        {
-            await run.InferAsync([new(ChatRole.User, "What is 2 + 2?")]);
-        });
+        this.RunAsync(profile, streaming, ChatFeature.Text, async run => { await run.InferAsync([new ChatMessage(ChatRole.User, "What is 2 + 2?")]); });
 
     [TestMethod]
     [DynamicData(nameof(ChatCases.Profiles), typeof(ChatCases))]
@@ -27,7 +24,7 @@ public sealed class ChatCompletionModelTests : ChatLiveTests
             ChatResponse first = await run.InferAsync(history);
             string raw = JsonSerializer.Serialize(first.Messages[0].RawRepresentation);
             history.AddRange(first.Messages);
-            history.Add(new(ChatRole.User, "What was the identifier and number?"));
+            history.Add(new ChatMessage(ChatRole.User, "What was the identifier and number?"));
             await run.InferAsync(history);
             Assert.AreEqual(raw, JsonSerializer.Serialize(first.Messages[0].RawRepresentation), "Raw data must remain owned across subsequent requests.");
         });
@@ -35,10 +32,7 @@ public sealed class ChatCompletionModelTests : ChatLiveTests
     [TestMethod]
     [DynamicData(nameof(ChatCases.Profiles), typeof(ChatCases))]
     public Task ReasoningResponsePreservesWireContent(ChatProfile profile, bool streaming) =>
-        this.RunAsync(profile, streaming, ChatFeature.Reasoning, async run =>
-        {
-            await run.InferAsync([new(ChatRole.User, "Calculate 17 times 19.")], run.Options(reasoning: true));
-        });
+        this.RunAsync(profile, streaming, ChatFeature.Reasoning, async run => { await run.InferAsync([new ChatMessage(ChatRole.User, "Calculate 17 times 19.")], run.Options(reasoning: true)); });
 
     [TestMethod]
     [DynamicData(nameof(ChatCases.Profiles), typeof(ChatCases))]
@@ -55,7 +49,7 @@ public sealed class ChatCompletionModelTests : ChatLiveTests
             options.ToolMode = ChatToolMode.None;
             options.AllowMultipleToolCalls = false;
             await run.InferAsync(
-                [new(ChatRole.User, "Add 17 and 25."), new(ChatRole.Assistant, [call]), new(ChatRole.Tool, [result])], options);
+                [new ChatMessage(ChatRole.User, "Add 17 and 25."), new ChatMessage(ChatRole.Assistant, [call]), new ChatMessage(ChatRole.Tool, [result])], options);
             Assert.HasCount(1, run.Ledger.Entries);
         });
 
@@ -71,7 +65,7 @@ public sealed class ChatCompletionModelTests : ChatLiveTests
             options.Tools = [tool];
             options.ToolMode = ChatToolMode.None;
             await run.InferAsync(
-                [new(ChatRole.User, "What is the date and time?"), new(ChatRole.Assistant, [call]), new(ChatRole.Tool, [result])], options);
+                [new ChatMessage(ChatRole.User, "What is the date and time?"), new ChatMessage(ChatRole.Assistant, [call]), new ChatMessage(ChatRole.Tool, [result])], options);
             Assert.HasCount(1, run.Ledger.Entries);
         });
 
@@ -94,9 +88,10 @@ public sealed class ChatCompletionModelTests : ChatLiveTests
             options.Tools = tools.Cast<AITool>().ToList();
             options.ToolMode = ChatToolMode.None;
             options.AllowMultipleToolCalls = true;
+
             // Test-owned history exercises serialization without requiring the model to choose both tools.
             await run.InferAsync(
-                [new(ChatRole.User, "Report the date and city."), new(ChatRole.Assistant, calls.Cast<AIContent>().ToList()), new(ChatRole.Tool, results)], options);
+                [new ChatMessage(ChatRole.User, "Report the date and city."), new ChatMessage(ChatRole.Assistant, calls.Cast<AIContent>().ToList()), new ChatMessage(ChatRole.Tool, results)], options);
             Assert.HasCount(2, run.Ledger.Entries);
         });
 
@@ -111,26 +106,22 @@ public sealed class ChatCompletionModelTests : ChatLiveTests
     [TestMethod]
     [DynamicData(nameof(ChatCases.Profiles), typeof(ChatCases))]
     public Task PngImage(ChatProfile profile, bool streaming) =>
-        this.RunAsync(profile, streaming, ChatFeature.Image, async run =>
-        {
-            await run.InferAsync([new(ChatRole.User, [new TextContent("Describe this image."), ChatFixtures.Media("red.png", useOverride: true)])]);
-        });
+        this.RunAsync(profile, streaming, ChatFeature.Image, async run => { await run.InferAsync([new ChatMessage(ChatRole.User, [new TextContent("Describe this image."), ChatFixtures.Media("red.png", useOverride: true)])]); });
 
     [TestMethod]
     [DynamicData(nameof(ChatCases.Profiles), typeof(ChatCases))]
     public Task JpegImage(ChatProfile profile, bool streaming) =>
-        this.RunAsync(profile, streaming, ChatFeature.Image, async run =>
-        {
-            await run.InferAsync([new(ChatRole.User, [new TextContent("Describe this image."), ChatFixtures.Media("parrot.jpg")])]);
-        });
+        this.RunAsync(profile, streaming, ChatFeature.Image, async run => { await run.InferAsync([new ChatMessage(ChatRole.User, [new TextContent("Describe this image."), ChatFixtures.Media("parrot.jpg")])]); });
 
     [TestMethod]
     [DynamicData(nameof(ChatCases.Profiles), typeof(ChatCases))]
     public Task MultipleImagesPreserveInputOrder(ChatProfile profile, bool streaming) =>
         this.RunAsync(profile, streaming, ChatFeature.Image, async run =>
         {
-            await run.InferAsync([new(ChatRole.User,
-                [new TextContent("Describe these images in order."), ChatFixtures.Media("red.png"), ChatFixtures.Media("blue.png")])]);
+            await run.InferAsync([
+                new ChatMessage(ChatRole.User,
+                    [new TextContent("Describe these images in order."), ChatFixtures.Media("red.png"), ChatFixtures.Media("blue.png")])
+            ]);
         });
 
     [TestMethod]
@@ -138,8 +129,10 @@ public sealed class ChatCompletionModelTests : ChatLiveTests
     public Task AudioInput(ChatProfile profile, bool streaming) =>
         this.RunAsync(profile, streaming, ChatFeature.Audio, async run =>
         {
-            await run.InferAsync([new(ChatRole.User,
-                [new TextContent("Transcribe this recording."), ChatFixtures.Media("speech.wav", useOverride: true)])]);
+            await run.InferAsync([
+                new ChatMessage(ChatRole.User,
+                    [new TextContent("Transcribe this recording."), ChatFixtures.Media("speech.wav", useOverride: true)])
+            ]);
         });
 
     [TestMethod]
@@ -147,8 +140,10 @@ public sealed class ChatCompletionModelTests : ChatLiveTests
     public Task VideoInput(ChatProfile profile, bool streaming) =>
         this.RunAsync(profile, streaming, ChatFeature.Video, async run =>
         {
-            await run.InferAsync([new(ChatRole.User,
-                [new TextContent("Describe this video."), ChatFixtures.Media("video.mp4")])]);
+            await run.InferAsync([
+                new ChatMessage(ChatRole.User,
+                    [new TextContent("Describe this video."), ChatFixtures.Media("video.mp4")])
+            ]);
         });
 
     [TestMethod]
@@ -159,7 +154,7 @@ public sealed class ChatCompletionModelTests : ChatLiveTests
             using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(run.Token);
             timeout.CancelAfter(ChatRun.RequestTimeout);
             await using (IAsyncEnumerator<ChatResponseUpdate> iterator =
-                         run.Model.GetStreamingResponseAsync([new(ChatRole.User, "Count from 1 to 100.")], run.Options(), timeout.Token).GetAsyncEnumerator())
+                         run.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "Count from 1 to 100.")], run.Options(), timeout.Token).GetAsyncEnumerator())
             {
                 Assert.IsTrue(await iterator.MoveNextAsync());
                 Assert.IsNotNull(iterator.Current.RawRepresentation);
@@ -175,7 +170,7 @@ public sealed class ChatCompletionModelTests : ChatLiveTests
         {
             ChatOptions options = run.Options();
             options.AdditionalProperties!["stream_options"] = new JsonObject { ["include_usage"] = false };
-            ChatResponse response = await run.InferAsync([new(ChatRole.User, "What is 2 + 2?")], options, useStreaming: true);
+            ChatResponse response = await run.InferAsync([new ChatMessage(ChatRole.User, "What is 2 + 2?")], options, useStreaming: true);
             Assert.IsNull(response.Usage);
         });
 
@@ -187,6 +182,6 @@ public sealed class ChatCompletionModelTests : ChatLiveTests
                 ? ChatResponseFormat.ForJsonSchema(JsonSerializer.Deserialize<JsonElement>(
                     """{"type":"object","properties":{"color":{"type":"string"},"count":{"type":"integer"}},"required":["color","count"],"additionalProperties":false}"""), "ColorCount")
                 : ChatResponseFormat.Json;
-            await run.InferAsync([new(ChatRole.User, "Return JSON with a color and a count.")], options);
+            await run.InferAsync([new ChatMessage(ChatRole.User, "Return JSON with a color and a count.")], options);
         });
 }

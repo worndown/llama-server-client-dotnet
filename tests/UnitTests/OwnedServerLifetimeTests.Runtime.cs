@@ -36,6 +36,7 @@ public sealed partial class OwnedServerLifetimeTests
         try
         {
             process.ExitWithCode(code);
+
             // Only the retained exit observer can initiate this shutdown.
             await process.StopStarted.Task.WaitAsync(Watchdog);
             await context.Streams[0].CancellationObserved.Task.WaitAsync(Watchdog);
@@ -97,7 +98,11 @@ public sealed partial class OwnedServerLifetimeTests
         TaskCompletionSource canceled = NewSignal();
         context.BeforeRequest = async (request, token) =>
         {
-            if (request.RequestUri!.AbsolutePath != "/models/sse") { return; }
+            if (request.RequestUri!.AbsolutePath != "/models/sse")
+            {
+                return;
+            }
+
             using CancellationTokenRegistration registration = token.Register(() => canceled.TrySetResult());
             opening.TrySetResult();
             await Task.Delay(Timeout.InfiniteTimeSpan, token);
@@ -113,7 +118,11 @@ public sealed partial class OwnedServerLifetimeTests
         process.ExitWithCode(0);
         await process.StopStarted.Task.WaitAsync(Watchdog);
         await server.DisposeAsync().AsTask().WaitAsync(Watchdog);
-        if (duringEstablishment) { await canceled.Task.WaitAsync(Watchdog); }
+        if (duringEstablishment)
+        {
+            await canceled.Task.WaitAsync(Watchdog);
+        }
+
         int requests = context.Requests;
         context.Clock.Advance(TimeSpan.FromMinutes(1));
         Assert.AreEqual(requests, context.Requests);
@@ -130,7 +139,11 @@ public sealed partial class OwnedServerLifetimeTests
         using Context context = new();
         ControlledProcess process = new();
         await using LLamaServer server = await context.CreateAsync(process).WaitAsync(Watchdog);
-        if (terminal) { context.OpenFailure = HttpStatusCode.Unauthorized; }
+        if (terminal)
+        {
+            context.OpenFailure = HttpStatusCode.Unauthorized;
+        }
+
         context.Streams[0].Complete();
         await UntilAsync(() => context.Clock.NextDelay == TimeSpan.FromMilliseconds(250));
         context.Clock.Advance(TimeSpan.FromMilliseconds(250));
@@ -175,7 +188,11 @@ public sealed partial class OwnedServerLifetimeTests
         try
         {
             model.FailOperations(cause);
-            if (callerCanceled) { caller.Cancel(); }
+            if (callerCanceled)
+            {
+                caller.Cancel();
+            }
+
             process.ExitWithCode(0);
             await process.StopStarted.Task.WaitAsync(Watchdog);
             await server.DisposeAsync().AsTask().WaitAsync(Watchdog);
@@ -185,12 +202,19 @@ public sealed partial class OwnedServerLifetimeTests
                 OperationCanceledException error = await Assert.ThrowsAsync<OperationCanceledException>(() => active.WaitAsync(Watchdog));
                 Assert.AreEqual(caller.Token, error.CancellationToken);
             }
-            else { Assert.AreSame(cause, await Assert.ThrowsExactlyAsync<IOException>(() => active.WaitAsync(Watchdog))); }
+            else
+            {
+                Assert.AreSame(cause, await Assert.ThrowsExactlyAsync<IOException>(() => active.WaitAsync(Watchdog)));
+            }
+
             Assert.AreSame(cause, await Assert.ThrowsExactlyAsync<IOException>(() => queued.WaitAsync(Watchdog)));
             await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => model.LoadAsync());
             Assert.AreEqual(1, context.Operations);
         }
-        finally { release.TrySetResult(); }
+        finally
+        {
+            release.TrySetResult();
+        }
     }
 
     [TestMethod]
@@ -203,7 +227,11 @@ public sealed partial class OwnedServerLifetimeTests
         CancellationToken startup = default;
         context.BeforeRequest = (_, token) =>
         {
-            if (startup == default) { startup = token; }
+            if (startup == default)
+            {
+                startup = token;
+            }
+
             return Task.CompletedTask;
         };
         await using LLamaServer server = await context.CreateAsync(process, caller.Token, deadline.Token).WaitAsync(Watchdog);

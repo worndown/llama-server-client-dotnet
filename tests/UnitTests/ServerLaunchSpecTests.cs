@@ -17,10 +17,16 @@ public sealed partial class ServerLaunchSpecTests
         using LaunchFiles files = new();
         ServerLaunchSpec spec = files.Build(CreateParameters(router));
         string[] expected = router
-            ? ["--host", "127.0.0.1", "--port", "62888", "--log-verbosity", "3",
-                "--models-preset", files.GetPath("models/presets.ini"), "--models-max", "1"]
-            : ["--host", "127.0.0.1", "--port", "62888", "--log-verbosity", "3",
-                "--model", files.GetPath("models/my model.gguf"), "--ctx-size", "0"];
+            ?
+            [
+                "--host", "127.0.0.1", "--port", "62888", "--log-verbosity", "3",
+                "--models-preset", files.GetPath("models/presets.ini"), "--models-max", "1"
+            ]
+            :
+            [
+                "--host", "127.0.0.1", "--port", "62888", "--log-verbosity", "3",
+                "--model", files.GetPath("models/my model.gguf"), "--ctx-size", "0"
+            ];
 
         CollectionAssert.AreEqual(expected, spec.Arguments.ToArray());
         Assert.AreEqual(router ? ServerLaunchMode.Router : ServerLaunchMode.Model, spec.Mode);
@@ -63,9 +69,11 @@ public sealed partial class ServerLaunchSpecTests
         expected.AddRange(router
             ? ["--models-preset", files.GetPath("models/presets.ini"), "--models-max", "0"]
             : ["--model", files.GetPath("models/my model.gguf"), "--mmproj", files.GetPath("models/projector 模型.gguf")]);
-        expected.AddRange(["--ctx-size", "0", "--temp", "0.7", "--top-p", "0.9", "--top-k", "40", "--min-p", "0.1",
+        expected.AddRange([
+            "--ctx-size", "0", "--temp", "0.7", "--top-p", "0.9", "--top-k", "40", "--min-p", "0.1",
             "--presence-penalty", "-0.5", "--repeat-penalty", "1.1", "--frequency-penalty", "-0.25",
-            "--n-gpu-layers", "32", "--no-webui"]);
+            "--n-gpu-layers", "32", "--no-webui"
+        ]);
 
         CollectionAssert.AreEqual(expected, spec.Arguments.ToArray());
         Assert.AreEqual(TestKey, spec.ApiKey);
@@ -96,9 +104,16 @@ public sealed partial class ServerLaunchSpecTests
             tokens.Add(files.Build(parameters).Arguments.SkipWhile(token => token != "--ctx-size").ToArray());
         }
 
-        string[] expected = ["--ctx-size", context.ToString(CultureInfo.InvariantCulture), "--temp", "0", "--top-p", "1",
-            "--top-k", "0", "--min-p", "0", "--presence-penalty", "0", "--repeat-penalty", "1", "--frequency-penalty", "-1"];
-        foreach (string[] vector in tokens) { CollectionAssert.AreEqual(expected, vector); }
+        string[] expected =
+        [
+            "--ctx-size", context.ToString(CultureInfo.InvariantCulture), "--temp", "0", "--top-p", "1",
+            "--top-k", "0", "--min-p", "0", "--presence-penalty", "0", "--repeat-penalty", "1", "--frequency-penalty", "-1"
+        ];
+        foreach (string[] vector in tokens)
+        {
+            CollectionAssert.AreEqual(expected, vector);
+        }
+
         CollectionAssert.AreEqual(tokens[0], tokens[1]);
     }
 
@@ -126,24 +141,34 @@ public sealed partial class ServerLaunchSpecTests
         ServerParameters parameters = router
             ? new RouterParameters { ModelsPreset = "models/presets.ini" }
             : new ModelParameters { Model = "models/my model.gguf" };
-        foreach (var setting in settings) { parameters.GetType().GetProperty(setting.Name)!.SetValue(parameters, setting.Value); }
+        foreach ((string Name, object? Value) setting in settings)
+        {
+            parameters.GetType().GetProperty(setting.Name)!.SetValue(parameters, setting.Value);
+        }
+
         return parameters;
     }
 
     private sealed class LaunchFiles : IDisposable
     {
         private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("LLamaServerClient-launch-");
-        internal string WorkingDirectory => this.directory.FullName;
-        internal string Executable => this.GetPath(OperatingSystem.IsWindows() ? "tools/llama-server.exe" : "tools/llama-server");
 
         internal LaunchFiles()
         {
             foreach (string path in new[]
+                     {
+                         "tools/llama-server.exe", "tools/llama-server", "models/my model.gguf", "models/presets.ini",
+                         "models/projector 模型.gguf", "certificates/server key.pem", "certificates/server 模型.pem"
+                     })
             {
-                "tools/llama-server.exe", "tools/llama-server", "models/my model.gguf", "models/presets.ini",
-                "models/projector 模型.gguf", "certificates/server key.pem", "certificates/server 模型.pem"
-            }) { this.WriteFile(path); }
+                this.WriteFile(path);
+            }
         }
+
+        internal string WorkingDirectory => this.directory.FullName;
+        internal string Executable => this.GetPath(OperatingSystem.IsWindows() ? "tools/llama-server.exe" : "tools/llama-server");
+
+        public void Dispose() => this.directory.Delete(recursive: true);
 
         internal string GetPath(string path) => Path.GetFullPath(path, this.WorkingDirectory);
 
@@ -158,7 +183,5 @@ public sealed partial class ServerLaunchSpecTests
         internal ServerLaunchSpec Build(ServerParameters parameters, bool? isWindows = null, IEnumerable<string>? searchDirectories = null)
             => ServerLaunchSpecBuilder.Build(parameters, this.WorkingDirectory, isWindows ?? OperatingSystem.IsWindows(),
                 searchDirectories ?? [this.GetPath("tools")]);
-
-        public void Dispose() => this.directory.Delete(recursive: true);
     }
 }

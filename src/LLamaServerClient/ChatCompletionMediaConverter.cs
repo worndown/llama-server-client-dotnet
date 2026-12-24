@@ -50,9 +50,21 @@ internal static class ChatCompletionMediaConverter
     {
         int slash = mediaType.IndexOf('/');
         ReadOnlySpan<char> type = (slash < 0 ? mediaType.AsSpan() : mediaType.AsSpan(0, slash)).Trim();
-        if (type.Equals("image", StringComparison.OrdinalIgnoreCase)) { return ModelModalities.Image; }
-        if (type.Equals("audio", StringComparison.OrdinalIgnoreCase)) { return ModelModalities.Audio; }
-        if (type.Equals("video", StringComparison.OrdinalIgnoreCase)) { return ModelModalities.Video; }
+        if (type.Equals("image", StringComparison.OrdinalIgnoreCase))
+        {
+            return ModelModalities.Image;
+        }
+
+        if (type.Equals("audio", StringComparison.OrdinalIgnoreCase))
+        {
+            return ModelModalities.Audio;
+        }
+
+        if (type.Equals("video", StringComparison.OrdinalIgnoreCase))
+        {
+            return ModelModalities.Video;
+        }
+
         throw new NotSupportedException($"Chat media MIME type '{mediaType}' is not supported.");
     }
 

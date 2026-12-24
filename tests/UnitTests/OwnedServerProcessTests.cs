@@ -50,12 +50,25 @@ public sealed partial class OwnedServerProcessTests
     {
         await using ProcessFiles files = new();
         ServerLaunchSpec spec = files.Build("echo", _ => { });
-        if (missing) { File.Delete(spec.Executable); }
-        else { File.WriteAllText(spec.Executable, "unlaunchable fixture"); }
+        if (missing)
+        {
+            File.Delete(spec.Executable);
+        }
+        else
+        {
+            File.WriteAllText(spec.Executable, "unlaunchable fixture");
+        }
+
         OwnedServerProcess? created = null;
         Exception? error = null;
-        try { await OwnedServerProcess.StartAsync(spec, new ServerProcessTestHooks { Created = owner => created = owner }); }
-        catch (Exception failure) { error = failure; }
+        try
+        {
+            await OwnedServerProcess.StartAsync(spec, new ServerProcessTestHooks { Created = owner => created = owner });
+        }
+        catch (Exception failure)
+        {
+            error = failure;
+        }
 
         Assert.IsNotNull(error);
         Assert.IsNotNull(created);
@@ -109,7 +122,11 @@ public sealed partial class OwnedServerProcessTests
             serial &= Interlocked.Increment(ref callbacks) == 1;
             background &= SynchronizationContext.Current is null;
             lines.Add(line);
-            if (line.Text == "startup" && Interlocked.Increment(ref starts) == 2) { startup.TrySetResult(); }
+            if (line.Text == "startup" && Interlocked.Increment(ref starts) == 2)
+            {
+                startup.TrySetResult();
+            }
+
             Interlocked.Decrement(ref callbacks);
         };
         SynchronizationContext? previous = SynchronizationContext.Current;
@@ -122,7 +139,11 @@ public sealed partial class OwnedServerProcessTests
                 Read = singleCharacterReads ? (reader, buffer, token) => reader.ReadAsync(buffer[..1], token) : null
             });
         }
-        finally { SynchronizationContext.SetSynchronizationContext(previous); }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+
         OwnedServerProcess owner = await launch;
         await startup.Task.WaitAsync(TestTimeout);
         Assert.IsTrue(owner.IsAlive);
@@ -157,8 +178,6 @@ public sealed partial class OwnedServerProcessTests
         private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("LLamaServerClient-process-模型-");
         private readonly List<Process> processes = [];
         private OwnedServerProcess? owner;
-        internal ServerLaunchSpec? Spec { get; private set; }
-        internal Process Root => this.processes[0];
 
         internal ProcessFiles()
         {
@@ -171,7 +190,8 @@ public sealed partial class OwnedServerProcessTests
             }
 
             string apphost = Path.Combine(executableDirectory, OperatingSystem.IsWindows()
-                ? "ServerProcessFixture.exe" : "ServerProcessFixture");
+                ? "ServerProcessFixture.exe"
+                : "ServerProcessFixture");
             File.Move(apphost, Path.Combine(executableDirectory, OperatingSystem.IsWindows() ? "llama-server.exe" : "llama-server"));
             if (!OperatingSystem.IsWindows())
             {
@@ -181,6 +201,47 @@ public sealed partial class OwnedServerProcessTests
 
             this.Write("model with spaces 模型.gguf");
             this.Write("presets with spaces 模型.ini");
+        }
+
+        internal ServerLaunchSpec? Spec { get; private set; }
+        internal Process Root => this.processes[0];
+
+        public async ValueTask DisposeAsync()
+        {
+            try
+            {
+                if (this.owner is not null)
+                {
+                    try
+                    {
+                        await this.owner.StopAsync(rollback: true).WaitAsync(TestTimeout);
+                    }
+                    catch (Exception)
+                    {
+                    }
+                }
+            }
+            finally
+            {
+                foreach (Process process in this.processes)
+                {
+                    try
+                    {
+                        if (!process.HasExited)
+                        {
+                            process.Kill(entireProcessTree: true);
+                        }
+
+                        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                    }
+                    finally
+                    {
+                        process.Dispose();
+                    }
+                }
+
+                this.directory.Delete(recursive: true);
+            }
         }
 
         internal string GetPath(string path) => Path.Combine(this.directory.FullName, path);
@@ -218,8 +279,14 @@ public sealed partial class OwnedServerProcessTests
                 ConfigureStartInfo = hooks.ConfigureStartInfo,
                 AfterStart = id =>
                 {
-                    try { this.processes.Add(Process.GetProcessById(id)); }
-                    catch (ArgumentException) { }
+                    try
+                    {
+                        this.processes.Add(Process.GetProcessById(id));
+                    }
+                    catch (ArgumentException)
+                    {
+                    }
+
                     hooks.AfterStart?.Invoke(id);
                 },
                 Read = hooks.Read,
@@ -236,7 +303,10 @@ public sealed partial class OwnedServerProcessTests
         internal async Task WaitForFileAsync(string path)
         {
             using CancellationTokenSource deadline = new(TestTimeout);
-            while (!File.Exists(this.GetPath(path))) { await Task.Delay(10, deadline.Token); }
+            while (!File.Exists(this.GetPath(path)))
+            {
+                await Task.Delay(10, deadline.Token);
+            }
         }
 
         internal async Task<Process> RetainWorkerAsync()
@@ -245,32 +315,6 @@ public sealed partial class OwnedServerProcessTests
             Process worker = Process.GetProcessById(int.Parse(this.Read("worker-pid")));
             this.processes.Add(worker);
             return worker;
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            try
-            {
-                if (this.owner is not null)
-                {
-                    try { await this.owner.StopAsync(rollback: true).WaitAsync(TestTimeout); }
-                    catch (Exception) { }
-                }
-            }
-            finally
-            {
-                foreach (Process process in this.processes)
-                {
-                    try
-                    {
-                        if (!process.HasExited) { process.Kill(entireProcessTree: true); }
-                        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
-                    }
-                    finally { process.Dispose(); }
-                }
-
-                this.directory.Delete(recursive: true);
-            }
         }
     }
 }

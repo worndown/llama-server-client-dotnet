@@ -49,8 +49,7 @@ public sealed class HttpsConnectionTests
             _ => null
         };
         await using LoopbackHttpsServer endpoint = new(certificate);
-        HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(
-            () => ConnectAsync(endpoint, trust, "secret-key"));
+        HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => ConnectAsync(endpoint, trust, "secret-key"));
 
         Assert.AreEqual(HttpRequestError.SecureConnectionError, error.HttpRequestError);
         Assert.IsNotNull(error.InnerException);
@@ -78,8 +77,7 @@ public sealed class HttpsConnectionTests
             validity: scenario,
             serverAuthentication: scenario != "wrong_usage");
         await using LoopbackHttpsServer endpoint = new(certificate);
-        HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(
-            () => ConnectAsync(endpoint, Trust(privateAuthority, authority, certificate), "secret-key"));
+        HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => ConnectAsync(endpoint, Trust(privateAuthority, authority, certificate), "secret-key"));
 
         Assert.AreEqual(HttpRequestError.SecureConnectionError, error.HttpRequestError);
         Assert.IsEmpty(endpoint.Requests);
@@ -129,7 +127,7 @@ public sealed class HttpsConnectionTests
             await Task.Delay(10, ready.Token);
         }
 
-        ChatResponse response = await model.GetStreamingResponseAsync([new(ChatRole.User, "Hello")])
+        ChatResponse response = await model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "Hello")])
             .ToChatResponseAsync().WaitAsync(Watchdog);
 
         Assert.AreEqual("Hello", response.Text);
@@ -198,23 +196,40 @@ public sealed class HttpsConnectionTests
     {
         using X509Certificate2 certificate = TestCertificates.CreateServer();
         await using LoopbackHttpsServer endpoint = new(certificate);
-        if (scenario == "failure") { endpoint.Respond = _ => new LoopbackHttpsServer.Response("{}", 500); }
-        if (scenario == "active_cancellation") { endpoint.WithholdResponses = true; }
+        if (scenario == "failure")
+        {
+            endpoint.Respond = _ => new LoopbackHttpsServer.Response("{}", 500);
+        }
+
+        if (scenario == "active_cancellation")
+        {
+            endpoint.WithholdResponses = true;
+        }
+
         using CancellationTokenSource cancellation = new();
-        if (scenario == "cancellation") { cancellation.Cancel(); }
+        if (scenario == "cancellation")
+        {
+            cancellation.Cancel();
+        }
 
         // Capture the SDK-created resources before running the same initialization and cleanup
         // path as the public factories, including failure before the event supervisor starts.
         LLamaServer server = (LLamaServer)typeof(LLamaServer).GetConstructor(
             BindingFlags.Instance | BindingFlags.NonPublic, null, [typeof(ConnectionParameters)], null)!.Invoke(
-                [new ConnectionParameters { BaseUri = endpoint.BaseUri, ServerTrust = ServerCertificateTrust.FromSelfSignedCertificate(certificate) }]);
+            [new ConnectionParameters { BaseUri = endpoint.BaseUri, ServerTrust = ServerCertificateTrust.FromSelfSignedCertificate(certificate) }]);
         RestClient client = (RestClient)Field(server, "client");
         HttpClient httpClient = (HttpClient)Field(client, "httpClient");
         X509Certificate2 ownedCertificate = (X509Certificate2)Field(client, "trustCertificate");
         Task<LLamaServer> connecting = (Task<LLamaServer>)typeof(LLamaServer).GetMethod(
             "ConnectInitializedAsync", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [server, cancellation.Token])!;
-        if (scenario == "failure") { await Assert.ThrowsExactlyAsync<HttpRequestException>(() => connecting.WaitAsync(Watchdog)); }
-        else if (scenario == "cancellation") { await Assert.ThrowsAsync<OperationCanceledException>(() => connecting.WaitAsync(Watchdog)); }
+        if (scenario == "failure")
+        {
+            await Assert.ThrowsExactlyAsync<HttpRequestException>(() => connecting.WaitAsync(Watchdog));
+        }
+        else if (scenario == "cancellation")
+        {
+            await Assert.ThrowsAsync<OperationCanceledException>(() => connecting.WaitAsync(Watchdog));
+        }
         else if (scenario == "active_cancellation")
         {
             await endpoint.FirstRequest.Task.WaitAsync(Watchdog);

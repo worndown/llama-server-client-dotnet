@@ -33,8 +33,8 @@ public sealed partial class SseRecoveryTests
         PublishLoadingProgress(context.Streams[0], "alpha", """{"current":"text_model","value":1.0}""", eventName, status);
         await UntilAsync(() => updates.Count == 4);
 
-        var observed = updates.ToArray();
-        foreach (var update in observed)
+        (object? Sender, ModelLoadingProgressEventArgs Args, ModelStatus Status)[] observed = updates.ToArray();
+        foreach ((object? Sender, ModelLoadingProgressEventArgs Args, ModelStatus Status) update in observed)
         {
             Assert.AreSame(server, update.Sender);
             Assert.AreEqual("alpha", update.Args.ModelId);
@@ -45,7 +45,7 @@ public sealed partial class SseRecoveryTests
         Assert.IsNull(observed[0].Args.Current);
         Assert.IsNull(observed[0].Args.Stages);
         Assert.IsNull(observed[0].Args.Value);
-        foreach (var update in observed.Skip(1).Take(2))
+        foreach ((object? Sender, ModelLoadingProgressEventArgs Args, ModelStatus Status) update in observed.Skip(1).Take(2))
         {
             Assert.IsNull(update.Args.Stage);
             Assert.AreEqual("text_model", update.Args.Current);
@@ -91,7 +91,7 @@ public sealed partial class SseRecoveryTests
             ("""{"value":-0.25}""", null, null, null, -0.25),
             ("""{"value":1.25}""", null, null, null, 1.25)
         ];
-        foreach (var expected in cases)
+        foreach ((string Json, string? Stage, string? Current, string[]? Stages, double? Value) expected in cases)
         {
             PublishLoadingProgress(context.Streams[0], "alpha", expected.Json, eventName);
         }
@@ -189,7 +189,7 @@ public sealed partial class SseRecoveryTests
         PublishLoadingProgress(context.Streams[0], id, """{"stage":"text_model"}""", eventName);
         PublishLoadingProgress(context.Streams[0], id, """{"current":"text_model","value":0.5}""", eventName);
         await UntilAsync(() => updates.Count == 2);
-        foreach (var update in updates)
+        foreach ((ModelLoadingProgressEventArgs Args, bool Discovered) update in updates)
         {
             Assert.AreEqual(id, update.Args.ModelId);
             Assert.IsFalse(update.Discovered);
@@ -217,12 +217,17 @@ public sealed partial class SseRecoveryTests
         await using LLamaServer server = await context.ConnectAsync();
         ConcurrentQueue<ModelLoadingProgressEventArgs> updates = new();
         server.ModelLoadingProgress += (_, args) => updates.Enqueue(args);
+
         // Loading by another client is observable without calling LoadAsync here.
         PublishLoadingProgress(context.Streams[0], id, """{"value":0.25}""");
         await UntilAsync(() => updates.Count == 1);
         Assert.AreEqual(id, updates.Single().ModelId);
         Assert.AreEqual(ModelStatus.Loading, server.Models.Single().Status);
-        if (!routerMode) { Assert.AreNotEqual(id, server.Models.Single().Id); }
+        if (!routerMode)
+        {
+            Assert.AreNotEqual(id, server.Models.Single().Id);
+        }
+
         Assert.AreEqual(0, context.OperationRequests);
         Assert.IsNull(server.EventFailure);
     }
@@ -282,8 +287,16 @@ public sealed partial class SseRecoveryTests
         await using LLamaServer server = await context.ConnectAsync();
         ConcurrentQueue<int> calls = new();
         ConcurrentQueue<ModelLoadingProgressEventArgs> updates = new();
-        server.ModelLoadingProgress += (_, _) => { calls.Enqueue(1); throw new InvalidOperationException("subscriber failed"); };
-        server.ModelLoadingProgress += (_, args) => { updates.Enqueue(args); calls.Enqueue(2); };
+        server.ModelLoadingProgress += (_, _) =>
+        {
+            calls.Enqueue(1);
+            throw new InvalidOperationException("subscriber failed");
+        };
+        server.ModelLoadingProgress += (_, args) =>
+        {
+            updates.Enqueue(args);
+            calls.Enqueue(2);
+        };
         Task load = server.Models[0].LoadAsync();
         PublishLoadingProgress(context.Streams[0], "alpha", """{"value":0.25}""");
         PublishLoadingProgress(context.Streams[0], "alpha", """{"value":0.5}""");

@@ -115,7 +115,10 @@ public sealed partial class OwnedServerProcessTests
             release.Set();
             await owner.StopAsync().WaitAsync(TestTimeout);
         }
-        finally { release.Set(); }
+        finally
+        {
+            release.Set();
+        }
 
         Assert.AreEqual(1025, calls);
         Assert.AreEqual(10979L, owner.DroppedOutputCount);
@@ -134,7 +137,10 @@ public sealed partial class OwnedServerProcessTests
         OwnedServerProcess owner = await files.StartAsync("one-eof", line =>
         {
             lines.Add(line);
-            if (line.Text == "closed") { closed.TrySetResult(); }
+            if (line.Text == "closed")
+            {
+                closed.TrySetResult();
+            }
         });
         await closed.Task.WaitAsync(TestTimeout);
         await files.WaitForFileAsync("ready");
@@ -150,16 +156,44 @@ public sealed partial class OwnedServerProcessTests
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         using CancellationTokenSource deadline = new(TestTimeout);
-        while (!condition()) { await Task.Delay(10, deadline.Token); }
+        while (!condition())
+        {
+            await Task.Delay(10, deadline.Token);
+        }
     }
 
     private sealed class OutputTrace : TraceListener
     {
         private readonly StringBuilder text = new();
-        internal string Text { get { lock (this.text) { return this.text.ToString(); } } }
         internal OutputTrace() => Trace.Listeners.Add(this);
-        public override void Write(string? message) { lock (this.text) { this.text.Append(message); } }
-        public override void WriteLine(string? message) { lock (this.text) { this.text.AppendLine(message); } }
+
+        internal string Text
+        {
+            get
+            {
+                lock (this.text)
+                {
+                    return this.text.ToString();
+                }
+            }
+        }
+
+        public override void Write(string? message)
+        {
+            lock (this.text)
+            {
+                this.text.Append(message);
+            }
+        }
+
+        public override void WriteLine(string? message)
+        {
+            lock (this.text)
+            {
+                this.text.AppendLine(message);
+            }
+        }
+
         protected override void Dispose(bool disposing)
         {
             Trace.Listeners.Remove(this);

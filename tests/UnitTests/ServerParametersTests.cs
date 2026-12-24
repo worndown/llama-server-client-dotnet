@@ -60,7 +60,7 @@ public sealed partial class ServerParametersTests
             (typeof(ModelParameters), nameof(ModelParameters.Model), ["Model", "Projector"]),
             (typeof(RouterParameters), nameof(RouterParameters.ModelsPreset), ["ModelsPreset", "ModelsMax"])
         ];
-        foreach (var mode in modes)
+        foreach ((Type Type, string Path, string[] Properties) mode in modes)
         {
             Assert.IsTrue(mode.Type.IsSealed);
             Assert.AreEqual(typeof(ServerParameters), mode.Type.BaseType);
@@ -77,8 +77,14 @@ public sealed partial class ServerParametersTests
             foreach (PropertyInfo property in typeof(ServerParameters).GetProperties())
             {
                 Assert.AreEqual(typeof(ServerParameters), mode.Type.GetProperty(property.Name)!.DeclaringType);
-                if (property.Name == nameof(ServerParameters.AdditionalProperties)) { Assert.IsNull(property.SetMethod); }
-                else { Assert.IsTrue(property.SetMethod!.ReturnParameter.GetRequiredCustomModifiers().Contains(typeof(IsExternalInit))); }
+                if (property.Name == nameof(ServerParameters.AdditionalProperties))
+                {
+                    Assert.IsNull(property.SetMethod);
+                }
+                else
+                {
+                    Assert.IsTrue(property.SetMethod!.ReturnParameter.GetRequiredCustomModifiers().Contains(typeof(IsExternalInit)));
+                }
             }
         }
     }
@@ -181,7 +187,10 @@ public sealed partial class ServerParametersTests
             new(ServerOutputStream.StandardOutput, "")
         ];
         Assert.AreSame(output, parameters.Output);
-        foreach (ServerOutputLine line in lines) { parameters.Output!(line); }
+        foreach (ServerOutputLine line in lines)
+        {
+            parameters.Output!(line);
+        }
 
         CollectionAssert.AreEqual(lines, received);
         Assert.AreEqual(ServerOutputStream.StandardOutput, received[0].Stream);
@@ -192,7 +201,11 @@ public sealed partial class ServerParametersTests
         Assert.AreEqual("", received[2].Text);
         Assert.IsFalse(received[2].IsPartial);
         Assert.IsTrue(typeof(ServerOutputLine).IsSealed);
-        foreach (PropertyInfo property in typeof(ServerOutputLine).GetProperties()) { Assert.IsNull(property.SetMethod); }
+        foreach (PropertyInfo property in typeof(ServerOutputLine).GetProperties())
+        {
+            Assert.IsNull(property.SetMethod);
+        }
+
         CollectionAssert.AreEqual(new[] { ServerOutputStream.StandardOutput, ServerOutputStream.StandardError }, Enum.GetValues<ServerOutputStream>());
         Assert.ThrowsExactly<ArgumentNullException>(() => new ServerOutputLine(ServerOutputStream.StandardOutput, null!));
     }
@@ -202,7 +215,11 @@ public sealed partial class ServerParametersTests
         ServerParameters parameters = router
             ? new RouterParameters { ModelsPreset = "models/presets.ini" }
             : new ModelParameters { Model = "models/chat.gguf" };
-        if (propertyName is not null) { parameters.GetType().GetProperty(propertyName)!.SetValue(parameters, value); }
+        if (propertyName is not null)
+        {
+            parameters.GetType().GetProperty(propertyName)!.SetValue(parameters, value);
+        }
+
         return parameters;
     }
 }

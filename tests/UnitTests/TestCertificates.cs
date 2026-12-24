@@ -24,15 +24,26 @@ internal static class TestCertificates
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
         request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment, true));
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
-            new OidCollection { new(serverAuthentication ? "1.3.6.1.5.5.7.3.1" : "1.3.6.1.5.5.7.3.2") }, true));
+            new OidCollection { new Oid(serverAuthentication ? "1.3.6.1.5.5.7.3.1" : "1.3.6.1.5.5.7.3.2") }, true));
         SubjectAlternativeNameBuilder names = new();
-        if (IPAddress.TryParse(host, out IPAddress? address)) { names.AddIpAddress(address); }
-        else { names.AddDnsName(host); }
+        if (IPAddress.TryParse(host, out IPAddress? address))
+        {
+            names.AddIpAddress(address);
+        }
+        else
+        {
+            names.AddDnsName(host);
+        }
+
         request.CertificateExtensions.Add(names.Build());
         DateTimeOffset now = DateTimeOffset.UtcNow;
         DateTimeOffset start = validity == "future" ? now.AddDays(1) : now.AddDays(-2);
         DateTimeOffset end = validity == "expired" ? now.AddDays(-1) : now.AddDays(2);
-        if (authority is null) { return request.CreateSelfSigned(start, end); }
+        if (authority is null)
+        {
+            return request.CreateSelfSigned(start, end);
+        }
+
         using X509Certificate2 certificate = request.Create(authority, start, end, RandomNumberGenerator.GetBytes(16));
         return certificate.CopyWithPrivateKey(key);
     }

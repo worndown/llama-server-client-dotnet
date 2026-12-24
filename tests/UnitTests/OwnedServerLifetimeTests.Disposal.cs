@@ -42,8 +42,14 @@ public sealed partial class OwnedServerLifetimeTests
             Task shared = server.DisposeAsync().AsTask();
             for (int index = 0; index < shutdowns.Length; index++)
             {
-                if (index % 2 == 0) { Assert.AreSame(shared, shutdowns[index]); }
-                else { Assert.IsTrue(shutdowns[index].IsCompletedSuccessfully); }
+                if (index % 2 == 0)
+                {
+                    Assert.AreSame(shared, shutdowns[index]);
+                }
+                else
+                {
+                    Assert.IsTrue(shutdowns[index].IsCompletedSuccessfully);
+                }
             }
 
             Assert.IsFalse(shared.IsCompleted);
@@ -66,11 +72,18 @@ public sealed partial class OwnedServerLifetimeTests
                 else
                 {
                     streamRelease.TrySetResult();
+
                     // Linked stream cancellation is independently held back by the callback.
-                    if (callbackCompleted.Task.IsCompleted) { await server.EventProcessingTask.WaitAsync(Watchdog); }
+                    if (callbackCompleted.Task.IsCompleted)
+                    {
+                        await server.EventProcessingTask.WaitAsync(Watchdog);
+                    }
                 }
 
-                if (part != last) { Assert.IsFalse(shared.IsCompleted); }
+                if (part != last)
+                {
+                    Assert.IsFalse(shared.IsCompleted);
+                }
             }
 
             await shared.WaitAsync(Watchdog);
@@ -120,12 +133,23 @@ public sealed partial class OwnedServerLifetimeTests
         using Context context = new();
         ControlledProcess process = new();
         InvalidOperationException cause = new("cleanup failed");
-        if (stage == "stream") { context.CreateContent = stream => new FailingStreamContent(stream, cause); }
+        if (stage == "stream")
+        {
+            context.CreateContent = stream => new FailingStreamContent(stream, cause);
+        }
+
         LLamaServer server = await context.CreateAsync(process).WaitAsync(Watchdog);
-        if (stage == "transport") { context.Handler.DisposeFailure = cause; }
+        if (stage == "transport")
+        {
+            context.Handler.DisposeFailure = cause;
+        }
+
         using CancellationTokenRegistration registration = Lifetime(server).Register(() =>
         {
-            if (stage == "callback") { throw cause; }
+            if (stage == "callback")
+            {
+                throw cause;
+            }
         });
         try
         {
@@ -147,7 +171,10 @@ public sealed partial class OwnedServerLifetimeTests
             Assert.AreEqual(1, context.Handler.DisposeCount);
             Assert.IsTrue(context.Streams[0].Disposed);
         }
-        finally { context.Handler.DisposeFailure = null; }
+        finally
+        {
+            context.Handler.DisposeFailure = null;
+        }
     }
 
     [TestMethod]
@@ -175,7 +202,10 @@ public sealed partial class OwnedServerLifetimeTests
             Assert.IsTrue(context.Streams[0].Disposed);
             Assert.IsTrue(Lifetime(server).IsCancellationRequested);
         }
-        finally { context.Handler.DisposeFailure = null; }
+        finally
+        {
+            context.Handler.DisposeFailure = null;
+        }
     }
 
     [TestMethod]

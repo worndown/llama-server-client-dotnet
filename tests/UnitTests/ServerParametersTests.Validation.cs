@@ -4,24 +4,6 @@ namespace UnitTests;
 
 public sealed partial class ServerParametersTests
 {
-    [TestMethod]
-    public void NullParameterObjectIsRejected()
-    {
-        Assert.AreEqual("parameters", Assert.ThrowsExactly<ArgumentNullException>(
-            () => ServerParametersValidator.Validate(null!)).ParamName);
-    }
-
-    [TestMethod]
-    [DynamicData(nameof(ValidSettings))]
-    public void BothModesAcceptSharedBoundaries(string propertyName, object? value, bool router)
-    {
-        ServerParameters parameters = CreateParameters(router, propertyName, value);
-
-        ServerParametersValidator.Validate(parameters);
-
-        Assert.AreEqual(value, parameters.GetType().GetProperty(propertyName)!.GetValue(parameters));
-    }
-
     public static IEnumerable<object?[]> ValidSettings()
     {
         (string Property, object?[] Values)[] cases =
@@ -42,32 +24,12 @@ public sealed partial class ServerParametersTests
             ("StartupTimeout", [TimeSpan.FromTicks(1), TimeSpan.FromMilliseconds(uint.MaxValue - 1), Timeout.InfiniteTimeSpan]),
             ("OutputBufferCapacity", [null, 1, int.MaxValue])
         ];
-        foreach (var test in cases)
+        foreach ((string Property, object?[] Values) test in cases)
         {
             foreach (object? value in test.Values)
             {
                 yield return [test.Property, value, false];
                 yield return [test.Property, value, true];
-            }
-        }
-    }
-
-    [TestMethod]
-    [DynamicData(nameof(InvalidSettings))]
-    public void BothModesRejectInvalidSettingsWithSafePropertyIdentification(string propertyName, object? value, bool numeric, bool router)
-    {
-        ServerParameters parameters = CreateParameters(router, propertyName, value);
-        ArgumentException error = numeric
-            ? Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => ServerParametersValidator.Validate(parameters))
-            : Assert.ThrowsExactly<ArgumentException>(() => ServerParametersValidator.Validate(parameters));
-
-        Assert.AreEqual(propertyName, error.ParamName);
-        if (propertyName == nameof(ServerParameters.ApiKey))
-        {
-            Assert.IsFalse(error is ArgumentOutOfRangeException);
-            if (value is string key && !string.IsNullOrWhiteSpace(key))
-            {
-                Assert.IsFalse(error.ToString().Contains(key, StringComparison.Ordinal));
             }
         }
     }
@@ -89,11 +51,13 @@ public sealed partial class ServerParametersTests
             ("TopK", [-1, int.MinValue], true),
             ("MinP", [-float.Epsilon, float.BitIncrement(1f)], true),
             ("RepeatPenalty", [-1f, 0f, -0f, float.Epsilon, float.BitDecrement(1f / float.MaxValue)], true),
-            ("StartupTimeout", [TimeSpan.Zero, TimeSpan.FromTicks(-1), TimeSpan.FromMilliseconds(-2), TimeSpan.MinValue,
-                TimeSpan.FromMilliseconds(uint.MaxValue - 1).Add(TimeSpan.FromTicks(1)), TimeSpan.MaxValue], true),
+            ("StartupTimeout", [
+                TimeSpan.Zero, TimeSpan.FromTicks(-1), TimeSpan.FromMilliseconds(-2), TimeSpan.MinValue,
+                TimeSpan.FromMilliseconds(uint.MaxValue - 1).Add(TimeSpan.FromTicks(1)), TimeSpan.MaxValue
+            ], true),
             ("OutputBufferCapacity", [0, -1, int.MinValue], true)
         ];
-        foreach (var test in cases)
+        foreach ((string Property, object?[] Values, bool Numeric) test in cases)
         {
             foreach (object? value in test.Values)
             {
@@ -124,6 +88,43 @@ public sealed partial class ServerParametersTests
 
         yield return ["ModelsMax", -1, true, true];
         yield return ["ModelsMax", int.MinValue, true, true];
+    }
+
+    [TestMethod]
+    public void NullParameterObjectIsRejected()
+    {
+        Assert.AreEqual("parameters", Assert.ThrowsExactly<ArgumentNullException>(() => ServerParametersValidator.Validate(null!)).ParamName);
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(ValidSettings))]
+    public void BothModesAcceptSharedBoundaries(string propertyName, object? value, bool router)
+    {
+        ServerParameters parameters = CreateParameters(router, propertyName, value);
+
+        ServerParametersValidator.Validate(parameters);
+
+        Assert.AreEqual(value, parameters.GetType().GetProperty(propertyName)!.GetValue(parameters));
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(InvalidSettings))]
+    public void BothModesRejectInvalidSettingsWithSafePropertyIdentification(string propertyName, object? value, bool numeric, bool router)
+    {
+        ServerParameters parameters = CreateParameters(router, propertyName, value);
+        ArgumentException error = numeric
+            ? Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => ServerParametersValidator.Validate(parameters))
+            : Assert.ThrowsExactly<ArgumentException>(() => ServerParametersValidator.Validate(parameters));
+
+        Assert.AreEqual(propertyName, error.ParamName);
+        if (propertyName == nameof(ServerParameters.ApiKey))
+        {
+            Assert.IsFalse(error is ArgumentOutOfRangeException);
+            if (value is string key && !string.IsNullOrWhiteSpace(key))
+            {
+                Assert.IsFalse(error.ToString().Contains(key, StringComparison.Ordinal));
+            }
+        }
     }
 
     [TestMethod]

@@ -1,4 +1,3 @@
-using System.Net;
 using LLamaServerClient;
 
 namespace UnitTests;
@@ -16,6 +15,7 @@ public sealed partial class ServerStartupTests
         Assert.IsFalse(fixture.Exists("pid"));
         Assert.AreEqual(0, unrelated.BytesReceived);
         Assert.IsFalse(unrelated.Stopped);
+
         // The independent listener still answers a request from its own caller after the failed launch.
         using HttpClient caller = new(new SocketsHttpHandler { UseProxy = false });
         string response = await caller.GetStringAsync($"http://127.0.0.1:{fixture.Port}/health");
@@ -31,7 +31,11 @@ public sealed partial class ServerStartupTests
         OwnedServerProcess? child = null;
         Task<LLamaServer> start = LLamaServer.StartAsync(fixture.Parameters(), new ServerStartupTestHooks
         {
-            CheckBind = spec => { OwnedServerTransport.CheckBind(spec); unrelated.Start(); },
+            CheckBind = spec =>
+            {
+                OwnedServerTransport.CheckBind(spec);
+                unrelated.Start();
+            },
             CreateProcess = async spec => child = await OwnedServerProcess.StartAsync(spec)
         });
         InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(() => start.WaitAsync(Watchdog));

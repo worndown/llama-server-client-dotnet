@@ -11,7 +11,11 @@ public sealed partial class OwnedServerLifetimeTests
     {
         ControlledProcess process = new() { HoldStop = true };
         InvalidOperationException cause = new("transport construction failed");
-        if (cleanupFails) { process.StopFailure = new IOException("stop failed"); }
+        if (cleanupFails)
+        {
+            process.StopFailure = new IOException("stop failed");
+        }
+
         Task<LLamaServer> creating = LLamaServer.CreateOwnedAsync(new ConnectionParameters { BaseUri = Endpoint }, process,
             hooks: new ServerLifetimeTestHooks { CreateClient = _ => throw cause });
         await process.StopStarted.Task.WaitAsync(Watchdog);
@@ -51,8 +55,17 @@ public sealed partial class OwnedServerLifetimeTests
         Task<LLamaServer> creating = context.CreateAsync(process, constructed: server =>
         {
             privateServer = server;
-            if (stage == "construction") { throw cause; }
-        }, beforePublication: _ => { if (stage == "publication") { throw cause; } });
+            if (stage == "construction")
+            {
+                throw cause;
+            }
+        }, beforePublication: _ =>
+        {
+            if (stage == "publication")
+            {
+                throw cause;
+            }
+        });
         InvalidOperationException error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => creating.WaitAsync(Watchdog));
         Assert.AreSame(cause, error);
         Assert.IsNotNull(privateServer);
@@ -95,7 +108,11 @@ public sealed partial class OwnedServerLifetimeTests
                 "properties" => request.RequestUri!.AbsolutePath == "/props" && request.RequestUri.Query.Length != 0,
                 _ => request.RequestUri!.AbsolutePath == "/models/sse"
             };
-            if (!matches) { return; }
+            if (!matches)
+            {
+                return;
+            }
+
             using CancellationTokenRegistration registration = token.Register(() => canceled.TrySetResult());
             started.TrySetResult();
             await release.Task;
@@ -106,8 +123,15 @@ public sealed partial class OwnedServerLifetimeTests
         {
             await started.Task.WaitAsync(Watchdog);
             IOException cause = new("pipe failed");
-            if (pipeFailure) { process.Failed.SetResult(cause); }
-            else { process.ExitWithCode(0); }
+            if (pipeFailure)
+            {
+                process.Failed.SetResult(cause);
+            }
+            else
+            {
+                process.ExitWithCode(0);
+            }
+
             await canceled.Task.WaitAsync(Watchdog);
             Assert.IsFalse(creating.IsCompleted);
             Assert.AreEqual(0, process.StopCalls);
@@ -130,7 +154,10 @@ public sealed partial class OwnedServerLifetimeTests
             Assert.AreEqual(1, process.StopCalls);
             Assert.AreEqual(1, context.Handler.DisposeCount);
         }
-        finally { release.TrySetResult(); }
+        finally
+        {
+            release.TrySetResult();
+        }
     }
 
     [TestMethod]
@@ -191,7 +218,11 @@ public sealed partial class OwnedServerLifetimeTests
             started.TrySetResult();
             await Task.Delay(Timeout.InfiniteTimeSpan, token);
         };
-        if (!duringInitialization) { caller.Cancel(); }
+        if (!duringInitialization)
+        {
+            caller.Cancel();
+        }
+
         Task<LLamaServer> creating = context.CreateAsync(process, caller.Token);
         if (duringInitialization)
         {

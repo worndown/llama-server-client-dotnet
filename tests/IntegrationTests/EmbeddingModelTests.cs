@@ -58,7 +58,10 @@ public sealed class EmbeddingModelTests
             Assert.AreEqual(options.Dimensions ?? model.EmbeddingDimensions, embedding.Dimensions);
             float[] vector = embedding.Vector.ToArray();
             Assert.IsTrue(vector.All(float.IsFinite));
-            if (reduce) { Assert.AreEqual(1d, Math.Sqrt(vector.Sum(value => (double)value * value)), 1e-5); }
+            if (reduce)
+            {
+                Assert.AreEqual(1d, Math.Sqrt(vector.Sum(value => (double)value * value)), 1e-5);
+            }
         }
     }
 

@@ -23,9 +23,10 @@ public sealed partial class RerankerModelTests
                 case "/props":
                     propertiesStarted.TrySetResult();
                     return await properties.Task.WaitAsync(token);
-                case "/models": return Json("""
-                    {"data":[{"id":"test-reranker","status":{"value":"unloaded","args":["--reranking"]}}]}
-                    """);
+                case "/models":
+                    return Json("""
+                                {"data":[{"id":"test-reranker","status":{"value":"unloaded","args":["--reranking"]}}]}
+                                """);
                 case "/models/sse": return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(events) };
                 case "/models/load":
                     loadStarted.SetResult();

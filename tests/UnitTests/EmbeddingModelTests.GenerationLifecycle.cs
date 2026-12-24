@@ -69,12 +69,16 @@ public sealed partial class EmbeddingModelTests
         TaskCompletionSource started = NewSignal();
         context.Respond = (path, _) =>
         {
-            if (path != "/api/embedding") { started.SetResult(); }
+            if (path != "/api/embedding")
+            {
+                started.SetResult();
+            }
+
             return Task.FromResult(Json(path == "/api/embedding" ? """[{"index":0,"embedding":[[3,4,12]]}]""" : "{\"success\":true}"));
         };
         Task lifecycle = load ? context.Model.LoadAsync() : context.Model.UnloadAsync();
         await started.Task.WaitAsync(Watchdog);
-        Task<GeneratedEmbeddings<Embedding<float>>> generation = context.Model.GenerateAsync(["text"], new() { Dimensions = 2 });
+        Task<GeneratedEmbeddings<Embedding<float>>> generation = context.Model.GenerateAsync(["text"], new EmbeddingGenerationOptions { Dimensions = 2 });
         Assert.IsFalse(generation.IsCompleted);
         Assert.AreEqual(1, context.RequestCount);
         if (load)
@@ -82,7 +86,11 @@ public sealed partial class EmbeddingModelTests
             SetNativeDimensions(context.Model, 3);
             context.Model.InitializeModelProperties(new ModelPropsDto());
         }
-        else { context.Model.SetModelStatus(ModelStatus.Unloaded); }
+        else
+        {
+            context.Model.SetModelStatus(ModelStatus.Unloaded);
+        }
+
         await lifecycle.WaitAsync(Watchdog);
         if (load)
         {
@@ -106,7 +114,11 @@ public sealed partial class EmbeddingModelTests
         using CancellationTokenSource caller = new();
         TaskCompletionSource<HttpResponseMessage> response = NewCompletion<HttpResponseMessage>();
         TaskCompletionSource started = NewSignal();
-        context.Respond = (_, token) => { started.TrySetResult(); return response.Task.WaitAsync(token); };
+        context.Respond = (_, token) =>
+        {
+            started.TrySetResult();
+            return response.Task.WaitAsync(token);
+        };
         Task active = context.Model.GenerateAsync(["text"], cancellationToken: queued ? default : caller.Token);
         await started.Task.WaitAsync(Watchdog);
         Task canceled = queued ? context.Model.GenerateAsync(["queued"], cancellationToken: caller.Token) : active;
@@ -134,8 +146,7 @@ public sealed partial class EmbeddingModelTests
         caller.Cancel();
         context.Model.FailOperations(new IOException("terminal failure"));
         context.CancelLifetime();
-        OperationCanceledException error = await Assert.ThrowsAsync<OperationCanceledException>(
-            () => context.Model.GenerateAsync(["text"], cancellationToken: caller.Token).WaitAsync(Watchdog));
+        OperationCanceledException error = await Assert.ThrowsAsync<OperationCanceledException>(() => context.Model.GenerateAsync(["text"], cancellationToken: caller.Token).WaitAsync(Watchdog));
         Assert.AreEqual(caller.Token, error.CancellationToken);
         Assert.AreEqual(0, context.RequestCount);
     }
@@ -160,7 +171,11 @@ public sealed partial class EmbeddingModelTests
         await started.Task.WaitAsync(Watchdog);
         IOException original = new("terminal failure");
         context.Model.FailOperations(original);
-        if (cancelCaller) { caller.Cancel(); }
+        if (cancelCaller)
+        {
+            caller.Cancel();
+        }
+
         release.SetResult();
         if (cancelCaller)
         {
@@ -189,8 +204,7 @@ public sealed partial class EmbeddingModelTests
             switch (request.RequestUri!.AbsolutePath)
             {
                 case "/props": return Json(request.RequestUri.Query.Length == 0 ? "{\"role\":\"router\"}" : "{}");
-                case "/models": return Json(Volatile.Read(ref invalidSnapshot) != 0 ? "{\"data\":null}" :
-                    """{"data":[{"id":"embedding-model","status":{"value":"sleeping"},"architecture":{"input_modalities":["text"]}}]}""");
+                case "/models": return Json(Volatile.Read(ref invalidSnapshot) != 0 ? "{\"data\":null}" : """{"data":[{"id":"embedding-model","status":{"value":"sleeping"},"architecture":{"input_modalities":["text"]}}]}""");
                 case "/models/sse": return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(events) };
                 case "/embedding":
                     Interlocked.Increment(ref embeddingRequests);
@@ -237,7 +251,10 @@ public sealed partial class EmbeddingModelTests
                 await UntilAsync(() => server.Models.Count == 0);
                 Assert.IsNull(server.EventFailure);
             }
-            else { Assert.AreSame(failure, server.EventFailure); }
+            else
+            {
+                Assert.AreSame(failure, server.EventFailure);
+            }
         }
 
         Assert.AreEqual(1, embeddingRequests);
@@ -269,10 +286,10 @@ public sealed partial class EmbeddingModelTests
         using Context context = new();
         SetNativeDimensions(context.Model, 3);
         context.Respond = (_, _) => Task.FromResult(Json("""
-            [{"index":0,"embedding":[[3,4,12]]},{"index":1,"embedding":[[0,0,12]]}]
-            """));
+                                                         [{"index":0,"embedding":[[3,4,12]]},{"index":1,"embedding":[[0,0,12]]}]
+                                                         """));
         JsonException error = await Assert.ThrowsExactlyAsync<JsonException>(() => context.Model.GenerateAsync(["first", "second"],
-            new() { Dimensions = 2 }).WaitAsync(Watchdog));
+            new EmbeddingGenerationOptions { Dimensions = 2 }).WaitAsync(Watchdog));
         StringAssert.Contains(error.Message, "Input 1");
         context.Respond = (_, _) => Task.FromResult(Json(SingleResponse));
         await context.Model.GenerateAsync(["next"]).WaitAsync(Watchdog);

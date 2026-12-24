@@ -71,7 +71,11 @@ internal sealed class ModelDto
     public ModelStatusDto Status
     {
         get => this.status;
-        set { this.status = value; this.HasStatus = true; }
+        set
+        {
+            this.status = value;
+            this.HasStatus = true;
+        }
     }
 
     /// <summary>

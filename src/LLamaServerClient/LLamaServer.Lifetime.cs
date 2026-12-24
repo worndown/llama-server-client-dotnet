@@ -24,7 +24,11 @@ public partial class LLamaServer
         {
             // The local guard owns rollback until construction succeeds. ConnectAsync never uses this path.
             server = new LLamaServer(parameters, processOwner, hooks?.CreateClient);
-            if (hooks?.Timing is { } timing) { server.timing = timing; }
+            if (hooks?.Timing is { } timing)
+            {
+                server.timing = timing;
+            }
+
             Task<int> exit = processOwner.Exit;
             Task<Exception> failure = processOwner.Failure;
             using CancellationTokenSource startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadlineToken);
@@ -50,7 +54,10 @@ public partial class LLamaServer
                     server.ThrowIfOwnedStartupFailed(exit, failure, cancellationToken, deadlineToken);
                     cause = ExceptionDispatchInfo.Capture(error);
                 }
-                catch (Exception startupError) { cause = ExceptionDispatchInfo.Capture(startupError); }
+                catch (Exception startupError)
+                {
+                    cause = ExceptionDispatchInfo.Capture(startupError);
+                }
 
                 Task cancellation = startup.CancelAsync();
                 await OwnedServerProcess.ObserveCompletionAsync(
@@ -62,20 +69,57 @@ public partial class LLamaServer
         catch
         {
             // Initialization has finished assigning EventProcessingTask before shared shutdown begins.
-            if (server is not null) { await server.CleanupFailedInitializationAsync().ConfigureAwait(false); }
+            if (server is not null)
+            {
+                await server.CleanupFailedInitializationAsync().ConfigureAwait(false);
+            }
+
             throw;
         }
         finally
         {
             if (server is null)
             {
-                try { await processOwner.StopAsync(rollback: true).ConfigureAwait(false); }
+                try
+                {
+                    await processOwner.StopAsync(rollback: true).ConfigureAwait(false);
+                }
                 catch (Exception error)
                 {
                     Trace.TraceError("Server construction rollback failed; child: {0}, error type: {1}.", processOwner.ChildId, error.GetType().Name);
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Returns safe startup diagnostics from retained process signals, including a zero exit code.
+    /// </summary>
+    private static Exception? GetProcessFailure(Task<int> exit, Task<Exception> failure, string stage, Uri baseUri)
+    {
+        if (failure.IsCompletedSuccessfully)
+        {
+            return failure.Result;
+        }
+
+        if (failure.IsCompleted)
+        {
+            _ = failure.Exception;
+            return new IOException($"Server process failure observation failed during {stage} at {baseUri}.");
+        }
+
+        if (exit.IsCompletedSuccessfully)
+        {
+            return new InvalidOperationException($"Server process exited with code {exit.Result} during {stage} at {baseUri}.");
+        }
+
+        if (exit.IsCompleted)
+        {
+            _ = exit.Exception;
+            return new InvalidOperationException($"Server process exit observation failed during {stage} at {baseUri}.");
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -90,7 +134,11 @@ public partial class LLamaServer
             throw new TimeoutException($"Server startup timed out during initialization at {this.BaseUri}.");
         }
 
-        if (this.lifetimeToken.IsCancellationRequested) { throw new ObjectDisposedException(nameof(LLamaServer)); }
+        if (this.lifetimeToken.IsCancellationRequested)
+        {
+            throw new ObjectDisposedException(nameof(LLamaServer));
+        }
+
         if (GetProcessFailure(exit, failure, "initialization", this.BaseUri) is { } error)
         {
             ExceptionDispatchInfo.Capture(error).Throw();
@@ -118,7 +166,11 @@ public partial class LLamaServer
                 throw new TimeoutException($"Server startup timed out during publication at {this.BaseUri}.");
             }
 
-            if (this.shutdownTask is not null) { throw new ObjectDisposedException(nameof(LLamaServer)); }
+            if (this.shutdownTask is not null)
+            {
+                throw new ObjectDisposedException(nameof(LLamaServer));
+            }
+
             if (GetProcessFailure(exit, failure, "publication", this.BaseUri) is { } error)
             {
                 ExceptionDispatchInfo.Capture(error).Throw();
@@ -133,44 +185,29 @@ public partial class LLamaServer
     /// </summary>
     private async Task ObserveProcessLifetimeAsync(Task<int> exit, Task<Exception> failure)
     {
-        try { await Task.WhenAny(exit, failure).WaitAsync(this.lifetimeToken).ConfigureAwait(false); }
-        catch (OperationCanceledException) when (this.lifetimeToken.IsCancellationRequested) { return; }
-        if (this.lifetimeToken.IsCancellationRequested) { return; }
+        try
+        {
+            await Task.WhenAny(exit, failure).WaitAsync(this.lifetimeToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (this.lifetimeToken.IsCancellationRequested)
+        {
+            return;
+        }
+
+        if (this.lifetimeToken.IsCancellationRequested)
+        {
+            return;
+        }
 
         bool pipeFailure = failure.IsCompleted;
         Trace.TraceError("Server process failed; stage: runtime {0}, child: {1}, exit code: {2}.",
             pipeFailure ? "pipe or observation" : "exit", this.processOwner!.ChildId,
             exit.IsCompletedSuccessfully ? exit.Result.ToString(System.Globalization.CultureInfo.InvariantCulture) : "unknown");
+
         // Observe signal faults as well as result-bearing failure signals.
         _ = exit.Exception;
         _ = failure.Exception;
         _ = this.ObserveShutdownAsync(this.BeginShutdown(pipeFailure ? ShutdownReason.ProcessFailure : ShutdownReason.ProcessExit));
-    }
-
-    /// <summary>
-    /// Returns safe startup diagnostics from retained process signals, including a zero exit code.
-    /// </summary>
-    private static Exception? GetProcessFailure(Task<int> exit, Task<Exception> failure, string stage, Uri baseUri)
-    {
-        if (failure.IsCompletedSuccessfully) { return failure.Result; }
-        if (failure.IsCompleted)
-        {
-            _ = failure.Exception;
-            return new IOException($"Server process failure observation failed during {stage} at {baseUri}.");
-        }
-
-        if (exit.IsCompletedSuccessfully)
-        {
-            return new InvalidOperationException($"Server process exited with code {exit.Result} during {stage} at {baseUri}.");
-        }
-
-        if (exit.IsCompleted)
-        {
-            _ = exit.Exception;
-            return new InvalidOperationException($"Server process exit observation failed during {stage} at {baseUri}.");
-        }
-
-        return null;
     }
 
     /// <summary>

@@ -29,6 +29,59 @@ Console.WriteLine(health.Success ? "Healthy" : health.Message);
 
 **Breaking change:** The environment-based `ConnectAsync()` overload has been removed. Pass a URI as above or a `ConnectionParameters` object. Applications using `LLAMA_SERVER_ENDPOINT` and `LLAMA_SERVER_API_KEY` must read those settings themselves and pass them explicitly. The URI overload retains its `baseUri`, `apiKey`, `httClient`, and `cancellationToken` named arguments. A null API key adds no SDK bearer credential.
 
+To start and own a local llama-server, install a compatible native binary and a trusted local GGUF first. Put the executable on `PATH`, or set `Path` to its directory. The SDK does not download or install either dependency. Both examples below assume an application-supplied `CancellationToken cancellationToken`:
+
+```csharp
+using LLamaServerClient;
+
+await using LLamaServer server = await LLamaServer.StartAsync(
+    new ModelParameters
+    {
+        Model = "./models/chat.gguf",
+        ContextSize = 8192,
+        Temperature = 0.7f,
+        Output = line => Console.WriteLine($"[{line.Stream}] {line.Text}"),
+        AdditionalProperties = { ["n-gpu-layers"] = 32, ["no-webui"] = true }
+    },
+    cancellationToken);
+
+Model model = server.Models.Single();
+Console.WriteLine($"{model.Id} is {model.Status} at {server.BaseUri}");
+```
+
+`StartAsync(ModelParameters)` returns with one resident model, initialized properties and an established event stream. A chat model can handle a request immediately. The returned server owns the child until disposal. Keep it in the application's scope and use `await using` to wait for shutdown before reusing its port.
+
+The same inherited `Temperature` property applies to every model the router launches. Leaving `ContextSize` and the other sampling settings unassigned preserves each preset's values. Select the desired model by its exact ID and load it when needed:
+
+```csharp
+using LLamaServerClient;
+
+await using LLamaServer router = await LLamaServer.StartAsync(
+    new RouterParameters
+    {
+        Path = "./bin",
+        Port = 62889,
+        ModelsPreset = "./models/presets.ini",
+        ModelsMax = 1,
+        Temperature = 0.7f,
+        StartupTimeout = TimeSpan.FromMinutes(10)
+    },
+    cancellationToken);
+
+Model selected = router.Models.Single(m => m.Id == "local-chat");
+await selected.LoadAsync(cancellationToken);
+```
+
+Defaults are IPv4 loopback (`127.0.0.1`), port `62888`, verbosity `3`, a five-minute startup deadline, no API key or TLS, and at most one resident router model. A single-model launch sends context size `0` for full model context; a router omits it unless assigned. Explicit `ContextSize = 0` requests full context for every worker. Sampling properties default to null. `ModelsMax = 0` allows unlimited resident models. Relative executable, model, projector, preset and PEM paths resolve against the working directory captured at startup; paths inside an INI are interpreted by llama-server against that same directory.
+
+Additional native options use long names without dashes: `AdditionalProperties = { ["offline"] = true }` explicitly prevents downloads. Boolean true emits a switch, false omits it, and string values are individual argument tokens, so do not add shell quoting. Use string arrays for grouped values or jagged arrays for repeated options. Names normalize underscores to hyphens. Typed options and their aliases are reserved even when left unset; for example, use `Temperature` instead of an additional `temp` or `temperature`. Conflicting aliases, invalid values and incompatible modes fail before launch. Unknown options require a build that supports them.
+
+Owned launches remove inherited `LLAMA_`, `LLAMACPP_`, `GGML_` and `MTMD_` variables, `HF_TOKEN`, and `AIP_MODE`, `AIP_HTTP_PORT`, `AIP_HEALTH_ROUTE` and `AIP_PREDICT_ROUTE` from the child only. This includes native argument, cache, authentication and backend overrides. Pass desired settings explicitly; the application's environment and unrelated variables remain intact. Native machine and user `config.ini` files still apply.
+
+`StartupTimeout` covers launch, health, discovery, properties and event establishment; it differs from llama-server's HTTP `--timeout`. Startup cancellation completes rollback before throwing. Canceling the startup token after success does not stop the server; pass tokens separately to later operations. An occupied port is rejected without evicting its host, and the SDK verifies the local socket belongs to its child before sending credentials. A wildcard `Host` (`0.0.0.0` or `::`) exposes the native listener beyond loopback even though the SDK connects locally. API keys can be visible in operating-system process listings.
+
+The optional output callback is installed before launch, including failed starts, and runs serially on a background thread without a UI context. Return promptly and marshal UI work yourself. The default queue holds 1024 notifications, drops incoming notifications when full and reports loss counts. `OutputBufferCapacity = null` opts into unbounded memory use. Callback exceptions are isolated, and shutdown waits at most two seconds for the dispatcher. With no callback, output is drained and discarded. Native output may contain sensitive data; restrict any console or file sink. See [starting a local server](docs/server-start.md) for HTTPS startup, safe error capture, disposal and troubleshooting, and the [verification record](docs/server-start-verification.md) for tested builds and platform limitations.
+
 Connection initializes loaded and sleeping model properties and opens `/models/sse` before returning; a single-model server must list exactly one model. Disposal cancels SDK work and releases SDK-owned transport resources without stopping the external server. A supplied `HttpClient` retains its settings and remains caller-owned. Use `await using` to wait for cleanup.
 
 HTTPS uses system certificate trust by default. To connect to a self-signed endpoint, load its public PEM or DER certificate and supply an explicit trust policy. This example assumes application-supplied `apiKey` and `cancellationToken` values:

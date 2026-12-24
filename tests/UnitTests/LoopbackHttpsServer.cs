@@ -13,12 +13,12 @@ namespace UnitTests;
 /// </summary>
 internal sealed class LoopbackHttpsServer : IAsyncDisposable
 {
-    private readonly TcpListener listener = new(IPAddress.Loopback, 0);
-    private readonly TcpListener? ipv6Listener;
-    private readonly CancellationTokenSource cancellation = new();
-    private readonly ConcurrentBag<Task> connections = [];
-    private readonly X509Certificate2 certificate;
     private readonly Task accepting;
+    private readonly CancellationTokenSource cancellation = new();
+    private readonly X509Certificate2 certificate;
+    private readonly ConcurrentBag<Task> connections = [];
+    private readonly TcpListener? ipv6Listener;
+    private readonly TcpListener listener = new(IPAddress.Loopback, 0);
     private int eventRequests;
     private int handshakes;
 
@@ -37,8 +37,7 @@ internal sealed class LoopbackHttpsServer : IAsyncDisposable
         }
 
         this.BaseUri = new Uri($"https://{host}:{port}/");
-        this.accepting = this.ipv6Listener is null ? this.AcceptAsync(this.listener) :
-            Task.WhenAll(this.AcceptAsync(this.listener), this.AcceptAsync(this.ipv6Listener));
+        this.accepting = this.ipv6Listener is null ? this.AcceptAsync(this.listener) : Task.WhenAll(this.AcceptAsync(this.listener), this.AcceptAsync(this.ipv6Listener));
     }
 
     public Uri BaseUri { get; }
@@ -64,6 +63,40 @@ internal sealed class LoopbackHttpsServer : IAsyncDisposable
         this.certificate.Dispose();
         this.cancellation.Dispose();
     }
+
+    private static async Task WriteResponseAsync(SslStream stream, Response response, CancellationToken token)
+    {
+        byte[] body = Encoding.UTF8.GetBytes(response.Body);
+        string headers = $"HTTP/1.1 {response.Status} Response\r\nContent-Type: {response.ContentType}\r\nContent-Length: {body.Length}\r\nConnection: close\r\n";
+        if (response.Location is not null)
+        {
+            headers += $"Location: {response.Location}\r\n";
+        }
+
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(headers + "\r\n"), token);
+        await stream.WriteAsync(body, token);
+        await stream.FlushAsync(token);
+    }
+
+    private static async Task<string> ReadBodyAsync(StreamReader reader, int length, CancellationToken token)
+    {
+        char[] body = new char[length];
+        int read = 0;
+        while (read < body.Length)
+        {
+            int count = await reader.ReadAsync(body.AsMemory(read), token);
+            if (count == 0)
+            {
+                throw new IOException("The request body ended early.");
+            }
+
+            read += count;
+        }
+
+        return new string(body);
+    }
+
+    private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private async Task AcceptAsync(TcpListener source)
     {
@@ -126,12 +159,18 @@ internal sealed class LoopbackHttpsServer : IAsyncDisposable
                         int length = Convert.ToInt32(size.Split(';')[0], 16);
                         if (length == 0)
                         {
-                            while (await reader.ReadLineAsync(token) is { Length: > 0 }) { }
+                            while (await reader.ReadLineAsync(token) is { Length: > 0 })
+                            {
+                            }
+
                             break;
                         }
 
                         chunks.Append(await ReadBodyAsync(reader, length, token));
-                        if (await reader.ReadLineAsync(token) != string.Empty) { throw new IOException("Missing chunk separator."); }
+                        if (await reader.ReadLineAsync(token) != string.Empty)
+                        {
+                            throw new IOException("Missing chunk separator.");
+                        }
                     }
 
                     body = chunks.ToString();
@@ -148,7 +187,11 @@ internal sealed class LoopbackHttpsServer : IAsyncDisposable
                 if (this.WithholdResponses)
                 {
                     int count = await stream.ReadAsync(new byte[1], token);
-                    if (count != 0) { throw new IOException("Unexpected data while waiting for client cancellation."); }
+                    if (count != 0)
+                    {
+                        throw new IOException("Unexpected data while waiting for client cancellation.");
+                    }
+
                     this.RequestConnectionClosed.TrySetResult();
                     return;
                 }
@@ -165,7 +208,11 @@ internal sealed class LoopbackHttpsServer : IAsyncDisposable
                     await stream.WriteAsync(Encoding.ASCII.GetBytes(
                         "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n: ready\n\n"), token);
                     await stream.FlushAsync(token);
-                    if (number == 2) { this.SecondEventRequest.TrySetResult(); }
+                    if (number == 2)
+                    {
+                        this.SecondEventRequest.TrySetResult();
+                    }
+
                     Task<int> closed = stream.ReadAsync(new byte[1], token).AsTask();
                     if (number == 1)
                     {
@@ -198,37 +245,13 @@ internal sealed class LoopbackHttpsServer : IAsyncDisposable
             catch (Exception error) when (error is AuthenticationException or IOException or SocketException or OperationCanceledException or ObjectDisposedException)
             {
                 this.ConnectionErrors.Enqueue(error);
+
                 // Invalid certificates and client cancellation can end a connection at any stage.
             }
         }
     }
 
-    private static async Task WriteResponseAsync(SslStream stream, Response response, CancellationToken token)
-    {
-        byte[] body = Encoding.UTF8.GetBytes(response.Body);
-        string headers = $"HTTP/1.1 {response.Status} Response\r\nContent-Type: {response.ContentType}\r\nContent-Length: {body.Length}\r\nConnection: close\r\n";
-        if (response.Location is not null) { headers += $"Location: {response.Location}\r\n"; }
-        await stream.WriteAsync(Encoding.ASCII.GetBytes(headers + "\r\n"), token);
-        await stream.WriteAsync(body, token);
-        await stream.FlushAsync(token);
-    }
-
-    private static async Task<string> ReadBodyAsync(StreamReader reader, int length, CancellationToken token)
-    {
-        char[] body = new char[length];
-        int read = 0;
-        while (read < body.Length)
-        {
-            int count = await reader.ReadAsync(body.AsMemory(read), token);
-            if (count == 0) { throw new IOException("The request body ended early."); }
-            read += count;
-        }
-
-        return new string(body);
-    }
-
-    private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
-
     internal sealed record Request(string Method, string Target, string? Authorization, string Body);
+
     internal sealed record Response(string Body, int Status = 200, string ContentType = "application/json", string? Location = null);
 }

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text.Json;
 using LLamaServerClient;
@@ -12,6 +13,12 @@ public sealed partial class SseRecoveryTests
         from sleeping in new[] { false, true }
         from eventBeforeLoad in new[] { false, true }
         select new object[] { status, sleeping, eventBeforeLoad };
+
+    public static IEnumerable<object[]> SnapshotLifecycleData =>
+        from status in new[] { "sleeping", "downloading", "incomplete" }
+        from reconnect in new[] { false, true }
+        from newModel in new[] { false, true }
+        select new object[] { status, reconnect, newModel };
 
     [TestMethod]
     [DynamicData(nameof(ResidentRefreshData))]
@@ -132,7 +139,11 @@ public sealed partial class SseRecoveryTests
 
         current.SetResult(JsonResponse("{\"is_sleeping\":true,\"total_slots\":9}"));
         await load.WaitAsync(Watchdog);
-        if (!staleCompletesFirst) { CompleteStale(); }
+        if (!staleCompletesFirst)
+        {
+            CompleteStale();
+        }
+
         await UntilAsync(() => context.Clock.ActiveTimers == 0);
         Assert.AreEqual(ModelStatus.Sleeping, model.Status);
         Assert.AreEqual(9, model.TotalSlots);
@@ -204,12 +215,6 @@ public sealed partial class SseRecoveryTests
         await model.LoadAsync().WaitAsync(Watchdog);
         Assert.AreEqual(1, context.PropertyRequests);
     }
-
-    public static IEnumerable<object[]> SnapshotLifecycleData =>
-        from status in new[] { "sleeping", "downloading", "incomplete" }
-        from reconnect in new[] { false, true }
-        from newModel in new[] { false, true }
-        select new object[] { status, reconnect, newModel };
 
     [TestMethod]
     [DataRow("loaded")]
@@ -320,7 +325,7 @@ public sealed partial class SseRecoveryTests
         context.Properties = (_, token) => properties.Task.WaitAsync(token);
         await using LLamaServer server = await context.ConnectAsync();
         Model retained = server.Models[0];
-        var changes = Subscribe(server);
+        ConcurrentQueue<ModelsChangedEventArgs> changes = Subscribe(server);
         string id = newModel ? "gamma" : "alpha";
         context.Snapshot = _ => Task.FromResult(new ModelsResponseDto
         {
@@ -341,7 +346,11 @@ public sealed partial class SseRecoveryTests
         Assert.AreSame(retained, server.Models[0]);
         Assert.AreEqual(status == "sleeping", model.IsSleeping);
         Assert.IsFalse(model.PropertiesInitialized);
-        if (newModel) { await UntilAsync(() => changes.Count == 1); }
+        if (newModel)
+        {
+            await UntilAsync(() => changes.Count == 1);
+        }
+
         if (status == "sleeping")
         {
             await UntilAsync(() => context.PropertyRequests == 1);
@@ -394,8 +403,15 @@ public sealed partial class SseRecoveryTests
         using Context context = new();
         await using LLamaServer server = await context.ConnectAsync();
         Model model = server.Models[0];
-        if (load) { model.SetModelStatus(ModelStatus.Loading); }
-        else { model.SetModelStatus(ModelStatus.Loaded); }
+        if (load)
+        {
+            model.SetModelStatus(ModelStatus.Loading);
+        }
+        else
+        {
+            model.SetModelStatus(ModelStatus.Loaded);
+        }
+
         Task operation = load ? model.LoadAsync() : model.UnloadAsync();
         if (snapshot)
         {
@@ -412,7 +428,11 @@ public sealed partial class SseRecoveryTests
             InvalidOperationException error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => operation.WaitAsync(Watchdog));
             StringAssert.Contains(error.Message, "expected Loaded, received Incomplete");
         }
-        else { await operation.WaitAsync(Watchdog); }
+        else
+        {
+            await operation.WaitAsync(Watchdog);
+        }
+
         Assert.AreEqual(ModelStatus.Incomplete, model.Status);
         Assert.AreEqual(0, context.PropertyRequests);
         Assert.IsNull(server.EventFailure);
@@ -436,8 +456,15 @@ public sealed partial class SseRecoveryTests
         Task load = model.LoadAsync();
         context.Streams[0].Lifecycle("alpha", "sleeping");
         await UntilAsync(() => context.PropertyRequests == 1);
-        if (remove) { context.Streams[0].Publish("""{"event":"model_remove","model":"alpha"}"""); }
-        else { context.Streams[0].Complete(); }
+        if (remove)
+        {
+            context.Streams[0].Publish("""{"event":"model_remove","model":"alpha"}""");
+        }
+        else
+        {
+            context.Streams[0].Complete();
+        }
+
         await UntilAsync(() => model.Status == ModelStatus.Unknown);
         await canceled.Task.WaitAsync(Watchdog);
         stale.SetResult(JsonResponse("{\"is_sleeping\":true,\"total_slots\":1}"));

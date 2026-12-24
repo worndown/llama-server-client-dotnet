@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Net;
 using System.Net.Security;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -20,8 +19,7 @@ public sealed class HttpsTransportTests
     public async Task OwnedFactoryRetainsRoutingAndRevocationAndOwnsItsResources(bool pinLeaf, bool existingChainPolicy)
     {
         using X509Certificate2 certificate = TestCertificates.CreateAuthority();
-        ServerCertificateTrust trust = pinLeaf ? ServerCertificateTrust.FromSelfSignedCertificate(certificate) :
-            ServerCertificateTrust.FromCertificateAuthority(certificate);
+        ServerCertificateTrust trust = pinLeaf ? ServerCertificateTrust.FromSelfSignedCertificate(certificate) : ServerCertificateTrust.FromCertificateAuthority(certificate);
         SocketsHttpHandler handler = new() { UseProxy = false };
         handler.ConnectCallback = (_, _) => throw new AssertFailedException("No socket should be opened.");
         if (existingChainPolicy)
@@ -55,7 +53,10 @@ public sealed class HttpsTransportTests
                 Assert.IsFalse(handler.SslOptions.RemoteCertificateValidationCallback(this, certificate, null, SslPolicyErrors.RemoteCertificateNameMismatch));
                 Assert.IsTrue(handler.SslOptions.RemoteCertificateValidationCallback(this, certificate, null, SslPolicyErrors.None));
             }
-            else { Assert.IsNull(handler.SslOptions.RemoteCertificateValidationCallback); }
+            else
+            {
+                Assert.IsNull(handler.SslOptions.RemoteCertificateValidationCallback);
+            }
         }
 
         Assert.AreEqual(IntPtr.Zero, handler.SslOptions.CertificateChainPolicy!.CustomTrustStore[0].Handle);
@@ -97,11 +98,22 @@ public sealed class HttpsTransportTests
     {
         using X509Certificate2 certificate = TestCertificates.CreateAuthority();
         SocketsHttpHandler handler = new();
-        if (stage == "configuration") { handler.Dispose(); }
+        if (stage == "configuration")
+        {
+            handler.Dispose();
+        }
+
         Uri uri = new(stage == "validation" ? "http://localhost/" : "https://localhost/");
         Func<RestClient> create = () => RestClient.CreateOwned(uri, null, ServerCertificateTrust.FromCertificateAuthority(certificate), handler);
-        if (stage == "validation") { Assert.ThrowsExactly<ArgumentException>(create); }
-        else { Assert.ThrowsExactly<ObjectDisposedException>(create); }
+        if (stage == "validation")
+        {
+            Assert.ThrowsExactly<ArgumentException>(create);
+        }
+        else
+        {
+            Assert.ThrowsExactly<ObjectDisposedException>(create);
+        }
+
         await AssertDisposedHandlerAsync(handler);
     }
 

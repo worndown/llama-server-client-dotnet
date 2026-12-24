@@ -20,13 +20,13 @@ public sealed partial class ChatStreamingLifecycleTests
             HttpResponseMessage response = request.RequestUri!.AbsolutePath switch
             {
                 "/props" => Json(request.RequestUri.Query.Length == 0 ? "{\"role\":\"router\"}" : "{}"),
-                "/models" => Json(Volatile.Read(ref invalidSnapshot) != 0 ? "{\"data\":null}" :
-                    """{"data":[{"id":"chat-model","status":{"value":"sleeping"},"architecture":{"input_modalities":["text"]}}]}"""),
+                "/models" => Json(Volatile.Read(ref invalidSnapshot) != 0 ? "{\"data\":null}" : """{"data":[{"id":"chat-model","status":{"value":"sleeping"},"architecture":{"input_modalities":["text"]}}]}"""),
                 "/models/sse" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(events) },
                 _ => OperationResponse()
             };
             return Task.FromResult(response);
         }));
+
         HttpResponseMessage OperationResponse()
         {
             Interlocked.Increment(ref operationRequests);
@@ -41,12 +41,14 @@ public sealed partial class ChatStreamingLifecycleTests
         {
             MoveNext = (_, token) => new ValueTask<bool>(NewCompletion<bool>().Task.WaitAsync(token))
         };
+
         IAsyncEnumerable<int> Stream(ControlledEnumerable inner) => model.RunStreamingRequestAsync((_, _, token) =>
         {
             inner.FactoryCount++;
             inner.FactoryToken = token;
             return inner;
         });
+
         await using IAsyncEnumerator<int> active = Stream(source).GetAsyncEnumerator();
         Task<bool> activeMove = active.MoveNextAsync().AsTask();
         await source.Started.Task.WaitAsync(Watchdog);
@@ -111,6 +113,9 @@ public sealed partial class ChatStreamingLifecycleTests
     private static async Task UntilAsync(Func<bool> predicate)
     {
         using CancellationTokenSource watchdog = new(Watchdog);
-        while (!predicate()) { await Task.Delay(1, watchdog.Token); }
+        while (!predicate())
+        {
+            await Task.Delay(1, watchdog.Token);
+        }
     }
 }

@@ -105,9 +105,11 @@ internal sealed class ModelEventJsonConverter : JsonConverter<ModelEventDto>
         if (value.Data is { } data)
         {
             writer.WritePropertyName("data");
+
             // Use the concrete type so derived payload properties are included.
             JsonSerializer.Serialize(writer, data, data.GetType(), options);
         }
+
         writer.WriteEndObject();
     }
 
@@ -150,4 +152,3 @@ internal sealed class ModelEventJsonConverter : JsonConverter<ModelEventDto>
                throw new JsonException($"Could not deserialize payload as {typeof(T).Name}.");
     }
 }
-

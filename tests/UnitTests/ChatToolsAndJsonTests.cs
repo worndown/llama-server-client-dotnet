@@ -11,19 +11,22 @@ namespace UnitTests;
 [TestCategory("ChatToolsAndJson")]
 public sealed partial class ChatToolsAndJsonTests
 {
-    private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
     private const string TextResponse = """
-        {"id":"chat-123","model":"server-model","created":1735689600,
-         "choices":[{"index":0,"message":{"role":"assistant","content":"Done"},"finish_reason":"stop"}]}
-        """;
+                                        {"id":"chat-123","model":"server-model","created":1735689600,
+                                         "choices":[{"index":0,"message":{"role":"assistant","content":"Done"},"finish_reason":"stop"}]}
+                                        """;
+
     private const string ToolCall = """
-        {"id":"call-original","type":"function","function":{"name":"GetWeather","arguments":"{\"City\":\"café 🌍\",\"days\":2}"}}
-        """;
+                                    {"id":"call-original","type":"function","function":{"name":"GetWeather","arguments":"{\"City\":\"café 🌍\",\"days\":2}"}}
+                                    """;
+
     private const string InputSchema = """
-        {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object",
-         "properties":{"City":{"type":"string","description":"A city"},"days":{"type":"integer","default":2}},
-         "required":["City"],"additionalProperties":false,"$defs":{"extra":{"enum":[null,true,5]}}}
-        """;
+                                       {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object",
+                                        "properties":{"City":{"type":"string","description":"A city"},"days":{"type":"integer","default":2}},
+                                        "required":["City"],"additionalProperties":false,"$defs":{"extra":{"enum":[null,true,5]}}}
+                                       """;
+
+    private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
 
     [TestMethod]
     [DataRow("default", "\"auto\"")]
@@ -37,17 +40,17 @@ public sealed partial class ChatToolsAndJsonTests
         AIFunctionDeclaration declaration = Declaration();
         AIFunction function = AIFunctionFactory.Create((Func<string>)(() => throw new AssertFailedException("The client must not invoke functions.")),
             "Parameterless", "  Original description\n");
-        JsonObject payload = context.Build([new(ChatRole.User, "weather")], new ChatOptions
+        JsonObject payload = context.Build([new ChatMessage(ChatRole.User, "weather")], new ChatOptions
         {
             Tools = [declaration, function], ToolMode = Mode(mode), AllowMultipleToolCalls = false
         });
 
         AssertJson($$$$"""
-            {"model":"test-model","stream":false,"messages":[{"role":"user","content":"weather"}],
-             "tools":[{"type":"function","function":{"name":"GetWeather","description":"  Original weather description\n","parameters":{{{{InputSchema}}}}}},
-                      {"type":"function","function":{"name":"Parameterless","description":"  Original description\n","parameters":{{{{function.JsonSchema.GetRawText()}}}}}}],
-             "tool_choice":{{{{expectedChoice}}}},"parallel_tool_calls":false}
-            """, payload);
+                       {"model":"test-model","stream":false,"messages":[{"role":"user","content":"weather"}],
+                        "tools":[{"type":"function","function":{"name":"GetWeather","description":"  Original weather description\n","parameters":{{{{InputSchema}}}}}},
+                                 {"type":"function","function":{"name":"Parameterless","description":"  Original description\n","parameters":{{{{function.JsonSchema.GetRawText()}}}}}}],
+                        "tool_choice":{{{{expectedChoice}}}},"parallel_tool_calls":false}
+                       """, payload);
         Assert.AreEqual(0, context.Payloads.Count);
     }
 
@@ -58,10 +61,14 @@ public sealed partial class ChatToolsAndJsonTests
     public void MultipleCallConfigurationMapsOnlyWhenSupplied(bool? multiple)
     {
         using Context context = new();
-        JsonObject payload = context.Build([new(ChatRole.User, "text")], new ChatOptions { AllowMultipleToolCalls = multiple });
+        JsonObject payload = context.Build([new ChatMessage(ChatRole.User, "text")], new ChatOptions { AllowMultipleToolCalls = multiple });
 
         Assert.AreEqual(multiple is not null, payload.ContainsKey("parallel_tool_calls"));
-        if (multiple is not null) { Assert.AreEqual(multiple.Value, payload["parallel_tool_calls"]!.GetValue<bool>()); }
+        if (multiple is not null)
+        {
+            Assert.AreEqual(multiple.Value, payload["parallel_tool_calls"]!.GetValue<bool>());
+        }
+
         Assert.IsFalse(payload.ContainsKey("tools"));
         Assert.IsFalse(payload.ContainsKey("tool_choice"));
     }
@@ -72,7 +79,7 @@ public sealed partial class ChatToolsAndJsonTests
     public void OptionalToolModesWorkWithoutTools(string mode, string expected)
     {
         using Context context = new();
-        Assert.AreEqual(expected, context.Build([new(ChatRole.User, "text")],
+        Assert.AreEqual(expected, context.Build([new ChatMessage(ChatRole.User, "text")],
             new ChatOptions { ToolMode = Mode(mode) })["tool_choice"]!.GetValue<string>());
     }
 
@@ -85,7 +92,7 @@ public sealed partial class ChatToolsAndJsonTests
         using Context context = new();
         using JsonDocument document = JsonDocument.Parse(schema);
         AIFunctionDeclaration function = AIFunctionFactory.CreateDeclaration("Original", "", document.RootElement);
-        JsonObject payload = context.Build([new(ChatRole.User, "text")], new ChatOptions { Tools = [function] });
+        JsonObject payload = context.Build([new ChatMessage(ChatRole.User, "text")], new ChatOptions { Tools = [function] });
 
         AssertJson(schema, payload["tools"]![0]!["function"]!["parameters"]!);
     }
@@ -94,7 +101,7 @@ public sealed partial class ChatToolsAndJsonTests
     public void UnspecifiedFunctionSchemaUsesAnEmptyObject()
     {
         using Context context = new();
-        AssertJson("{}", context.Build([new(ChatRole.User, "text")],
+        AssertJson("{}", context.Build([new ChatMessage(ChatRole.User, "text")],
             new ChatOptions { Tools = [new UnspecifiedSchemaFunction()] })["tools"]![0]!["function"]!["parameters"]!);
     }
 
@@ -112,7 +119,7 @@ public sealed partial class ChatToolsAndJsonTests
             _ => new UnsupportedTool()
         };
 
-        Assert.ThrowsExactly<NotSupportedException>(() => context.Build([new(ChatRole.User, "text")],
+        Assert.ThrowsExactly<NotSupportedException>(() => context.Build([new ChatMessage(ChatRole.User, "text")],
             new ChatOptions { Tools = [Declaration(), tool], ToolMode = ChatToolMode.None }));
         Assert.AreEqual(0, context.Payloads.Count);
     }
@@ -137,7 +144,7 @@ public sealed partial class ChatToolsAndJsonTests
             _ => [Declaration(), Declaration()]
         };
 
-        ArgumentException error = Assert.ThrowsExactly<ArgumentException>(() => context.Build([new(ChatRole.User, "text")],
+        ArgumentException error = Assert.ThrowsExactly<ArgumentException>(() => context.Build([new ChatMessage(ChatRole.User, "text")],
             new ChatOptions { Tools = supplied, ToolMode = Mode(mode) }));
         StringAssert.Contains(error.Message, "require");
         Assert.AreEqual(0, context.Payloads.Count);
@@ -147,7 +154,7 @@ public sealed partial class ChatToolsAndJsonTests
     public void NullToolsAreRejectedExplicitly()
     {
         using Context context = new();
-        Assert.ThrowsExactly<ArgumentException>(() => context.Build([new(ChatRole.User, "text")], new ChatOptions { Tools = [null!] }));
+        Assert.ThrowsExactly<ArgumentException>(() => context.Build([new ChatMessage(ChatRole.User, "text")], new ChatOptions { Tools = [null!] }));
     }
 
     [TestMethod]
@@ -156,7 +163,7 @@ public sealed partial class ChatToolsAndJsonTests
     public void FunctionDeclarationsRequireUsableNames(string name)
     {
         using Context context = new();
-        Assert.ThrowsExactly<ArgumentException>(() => context.Build([new(ChatRole.User, "text")],
+        Assert.ThrowsExactly<ArgumentException>(() => context.Build([new ChatMessage(ChatRole.User, "text")],
             new ChatOptions { Tools = [new UnspecifiedSchemaFunction(name)] }));
     }
 
@@ -170,9 +177,9 @@ public sealed partial class ChatToolsAndJsonTests
     public void RequiredModesRejectUnusableNativeTools(string tools)
     {
         using Context context = new();
-        Assert.ThrowsExactly<ArgumentException>(() => context.Build([new(ChatRole.User, "text")], new ChatOptions
+        Assert.ThrowsExactly<ArgumentException>(() => context.Build([new ChatMessage(ChatRole.User, "text")], new ChatOptions
         {
-            ToolMode = ChatToolMode.RequireAny, AdditionalProperties = new() { ["tools"] = JsonNode.Parse(tools) }
+            ToolMode = ChatToolMode.RequireAny, AdditionalProperties = new AdditionalPropertiesDictionary { ["tools"] = JsonNode.Parse(tools) }
         }));
     }
 
@@ -181,17 +188,17 @@ public sealed partial class ChatToolsAndJsonTests
     {
         using Context context = new();
         JsonObject raw = JsonNode.Parse("""
-            {"tools":[{"type":"hosted"}],"tool_choice":"none","parallel_tool_calls":false}
-            """)!.AsObject();
+                                        {"tools":[{"type":"hosted"}],"tool_choice":"none","parallel_tool_calls":false}
+                                        """)!.AsObject();
         string original = raw.ToJsonString();
         ChatOptions options = new()
         {
             RawRepresentationFactory = _ => raw,
-            AdditionalProperties = new() { ["tools"] = new JsonArray(), ["tool_choice"] = "required", ["parallel_tool_calls"] = false },
+            AdditionalProperties = new AdditionalPropertiesDictionary { ["tools"] = new JsonArray(), ["tool_choice"] = "required", ["parallel_tool_calls"] = false },
             Tools = [Declaration()], ToolMode = ChatToolMode.Auto, AllowMultipleToolCalls = true
         };
 
-        JsonObject payload = context.Build([new(ChatRole.User, "text")], options);
+        JsonObject payload = context.Build([new ChatMessage(ChatRole.User, "text")], options);
 
         Assert.AreEqual("GetWeather", payload["tools"]![0]!["function"]!["name"]!.GetValue<string>());
         Assert.AreEqual("auto", payload["tool_choice"]!.GetValue<string>());
@@ -206,19 +213,22 @@ public sealed partial class ChatToolsAndJsonTests
     {
         using Context context = new();
         JsonObject native = JsonNode.Parse("""
-            {"tools":[{"type":"function","function":{"name":"GetWeather","parameters":{}}}],
-             "tool_choice":"none","parallel_tool_calls":false}
-            """)!.AsObject();
+                                           {"tools":[{"type":"function","function":{"name":"GetWeather","parameters":{}}}],
+                                            "tool_choice":"none","parallel_tool_calls":false}
+                                           """)!.AsObject();
         ChatOptions options = new() { RawRepresentationFactory = _ => native };
-        JsonObject payload = context.Build([new(ChatRole.User, "text")], options);
-        foreach (var property in native) { Assert.IsTrue(JsonNode.DeepEquals(property.Value, payload[property.Key])); }
+        JsonObject payload = context.Build([new ChatMessage(ChatRole.User, "text")], options);
+        foreach (KeyValuePair<string, JsonNode?> property in native)
+        {
+            Assert.IsTrue(JsonNode.DeepEquals(property.Value, payload[property.Key]));
+        }
 
         options.Tools = [Declaration()];
-        Assert.AreEqual("none", context.Build([new(ChatRole.User, "text")], options)["tool_choice"]!.GetValue<string>());
+        Assert.AreEqual("none", context.Build([new ChatMessage(ChatRole.User, "text")], options)["tool_choice"]!.GetValue<string>());
         options.Tools = null;
         options.ToolMode = ChatToolMode.RequireSpecific("GetWeather");
         AssertJson("""{"type":"function","function":{"name":"GetWeather"}}""",
-            context.Build([new(ChatRole.User, "text")], options)["tool_choice"]!);
+            context.Build([new ChatMessage(ChatRole.User, "text")], options)["tool_choice"]!);
     }
 
     private static ChatToolMode? Mode(string mode) => mode switch
@@ -260,8 +270,8 @@ public sealed partial class ChatToolsAndJsonTests
 
     private sealed class Context : IDisposable
     {
-        private readonly HttpClient httpClient;
         private readonly RestClient client;
+        private readonly HttpClient httpClient;
 
         public Context()
         {
@@ -289,12 +299,14 @@ public sealed partial class ChatToolsAndJsonTests
         public List<JsonObject> Payloads { get; } = [];
         public Func<int, string> Respond { get; set; } = _ => TextResponse;
         public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
-        public JsonObject Build(IEnumerable<ChatMessage> messages, ChatOptions? options = null)
-            => new ChatCompletionRequestBuilder(this.Model, messages, options, false).Build(ModelModalities.Text);
+
         public void Dispose()
         {
             this.client.Dispose();
             this.httpClient.Dispose();
         }
+
+        public JsonObject Build(IEnumerable<ChatMessage> messages, ChatOptions? options = null)
+            => new ChatCompletionRequestBuilder(this.Model, messages, options, false).Build(ModelModalities.Text);
     }
 }

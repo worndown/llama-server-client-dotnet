@@ -5,6 +5,55 @@ namespace UnitTests;
 
 public sealed partial class ServerLaunchSpecTests
 {
+    public static IEnumerable<object[]> ReservedOptions()
+    {
+        (string Name, string Property)[] names =
+        [
+            ("host", "Host"), ("port", "Port"), ("api-key", "ApiKey"), ("ssl-key-file", "SslKeyFile"),
+            ("ssl-cert-file", "SslCertFile"), ("log-verbosity", "Verbosity"), ("verbosity", "Verbosity"),
+            ("ctx-size", "ContextSize"), ("temp", "Temperature"), ("temperature", "Temperature"),
+            ("top-p", "TopP"), ("top-k", "TopK"), ("min-p", "MinP"), ("presence-penalty", "PresencePenalty"),
+            ("repeat-penalty", "RepeatPenalty"), ("frequency-penalty", "FrequencyPenalty"),
+            ("model", "Model"), ("mmproj", "Projector"), ("models-preset", "ModelsPreset"), ("models-max", "ModelsMax")
+        ];
+        foreach (bool router in new[] { false, true })
+        {
+            foreach ((string Name, string Property) entry in names)
+            {
+                yield return [router, entry.Name, entry.Property];
+                if (entry.Name.Contains('-'))
+                {
+                    yield return [router, entry.Name.Replace('-', '_'), entry.Property];
+                }
+            }
+        }
+    }
+
+    public static IEnumerable<object?[]> InvalidExtraOptions()
+    {
+        (string Name, object? Value)[] options =
+        [
+            ("", true), ("-metrics", true), ("--metrics", true), ("metrics-", true), ("a--b", true),
+            ("a__b", true), ("_metrics", true), ("Metrics", true), ("métrics", true), ("a b", true),
+            ("a\tb", true), ("a\nb", true), ("a\0b", true), ("a=b", true), ("a.b", true), ("a/b", true),
+            ("value", null), ("value", "value-secret\0"), ("value", float.NaN), ("value", float.PositiveInfinity),
+            ("value", float.NegativeInfinity), ("value", double.NaN), ("value", double.PositiveInfinity),
+            ("value", double.NegativeInfinity), ("value", DateTime.UnixEpoch),
+            ("value", 'x'), ("value", new[] { 1, 2 }), ("value", new object[] { "a" }),
+            ("value", Array.Empty<string>()), ("value", new string[] { null! }), ("value", new[] { "value-secret\0" }),
+            ("value", Array.Empty<string[]>()), ("value", new[] { Array.Empty<string>() }),
+            ("value", new string[][] { null! }), ("value", new[] { new string[] { "valid", null! } }),
+            ("value", new[] { new[] { "valid" }, new[] { "value-secret\0" } })
+        ];
+        foreach (bool router in new[] { false, true })
+        {
+            foreach ((string Name, object? Value) option in options)
+            {
+                yield return [router, option.Name, option.Value];
+            }
+        }
+    }
+
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -46,8 +95,11 @@ public sealed partial class ServerLaunchSpecTests
         {
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
             ServerParameters parameters = CreateParameters(router, ("Temperature", 0.12345679f), ("ContextSize", 8192));
-            object[] numbers = [(sbyte)-128, byte.MaxValue, short.MinValue, ushort.MaxValue, int.MinValue, uint.MaxValue,
-                long.MinValue, ulong.MaxValue, nint.MinValue, nuint.MaxValue, 0.12345679f, 0.12345678901234566d, 123.45m];
+            object[] numbers =
+            [
+                (sbyte)-128, byte.MaxValue, short.MinValue, ushort.MaxValue, int.MinValue, uint.MaxValue,
+                long.MinValue, ulong.MaxValue, nint.MinValue, nuint.MaxValue, 0.12345679f, 0.12345678901234566d, 123.45m
+            ];
             List<string> expected = [];
             for (int i = 0; i < numbers.Length; i++)
             {
@@ -66,7 +118,10 @@ public sealed partial class ServerLaunchSpecTests
             int temperature = spec.Arguments.ToList().IndexOf("--temp");
             Assert.AreEqual("0.12345679", spec.Arguments[temperature + 1]);
         }
-        finally { CultureInfo.CurrentCulture = original; }
+        finally
+        {
+            CultureInfo.CurrentCulture = original;
+        }
     }
 
     [TestMethod]
@@ -83,27 +138,6 @@ public sealed partial class ServerLaunchSpecTests
         AssertSafeDiagnostic(error);
     }
 
-    public static IEnumerable<object[]> ReservedOptions()
-    {
-        (string Name, string Property)[] names =
-        [
-            ("host", "Host"), ("port", "Port"), ("api-key", "ApiKey"), ("ssl-key-file", "SslKeyFile"),
-            ("ssl-cert-file", "SslCertFile"), ("log-verbosity", "Verbosity"), ("verbosity", "Verbosity"),
-            ("ctx-size", "ContextSize"), ("temp", "Temperature"), ("temperature", "Temperature"),
-            ("top-p", "TopP"), ("top-k", "TopK"), ("min-p", "MinP"), ("presence-penalty", "PresencePenalty"),
-            ("repeat-penalty", "RepeatPenalty"), ("frequency-penalty", "FrequencyPenalty"),
-            ("model", "Model"), ("mmproj", "Projector"), ("models-preset", "ModelsPreset"), ("models-max", "ModelsMax")
-        ];
-        foreach (bool router in new[] { false, true })
-        {
-            foreach (var entry in names)
-            {
-                yield return [router, entry.Name, entry.Property];
-                if (entry.Name.Contains('-')) { yield return [router, entry.Name.Replace('-', '_'), entry.Property]; }
-            }
-        }
-    }
-
     [TestMethod]
     [DynamicData(nameof(InvalidExtraOptions))]
     public void InvalidExtraOptionsFailBeforeExecutableResolution(bool router, string name, object? value)
@@ -116,28 +150,6 @@ public sealed partial class ServerLaunchSpecTests
         Assert.AreEqual($"AdditionalProperties[{name}]", error.ParamName);
         AssertSafeDiagnostic(error);
         Assert.IsFalse(error.ToString().Contains("value-secret", StringComparison.Ordinal));
-    }
-
-    public static IEnumerable<object?[]> InvalidExtraOptions()
-    {
-        (string Name, object? Value)[] options =
-        [
-            ("", true), ("-metrics", true), ("--metrics", true), ("metrics-", true), ("a--b", true),
-            ("a__b", true), ("_metrics", true), ("Metrics", true), ("métrics", true), ("a b", true),
-            ("a\tb", true), ("a\nb", true), ("a\0b", true), ("a=b", true), ("a.b", true), ("a/b", true),
-            ("value", null), ("value", "value-secret\0"), ("value", float.NaN), ("value", float.PositiveInfinity),
-            ("value", float.NegativeInfinity), ("value", double.NaN), ("value", double.PositiveInfinity),
-            ("value", double.NegativeInfinity), ("value", DateTime.UnixEpoch),
-            ("value", 'x'), ("value", new[] { 1, 2 }), ("value", new object[] { "a" }),
-            ("value", Array.Empty<string>()), ("value", new string[] { null! }), ("value", new[] { "value-secret\0" }),
-            ("value", Array.Empty<string[]>()), ("value", new[] { Array.Empty<string>() }),
-            ("value", new string[][] { null! }), ("value", new[] { new string[] { "valid", null! } }),
-            ("value", new[] { new[] { "valid" }, new[] { "value-secret\0" } })
-        ];
-        foreach (bool router in new[] { false, true })
-        {
-            foreach (var option in options) { yield return [router, option.Name, option.Value]; }
-        }
     }
 
     [TestMethod]

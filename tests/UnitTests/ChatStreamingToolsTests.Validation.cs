@@ -21,7 +21,7 @@ public sealed partial class ChatStreamingToolsTests
     {
         using Context context = new();
         ControlledEventStream second = context.AddStream();
-        foreach (var item in new[] { (context.Stream, "tool_calls"), (second, "length") })
+        foreach ((ControlledEventStream, string) item in new[] { (context.Stream, "tool_calls"), (second, "length") })
         {
             item.Item1.Publish(Chunk(ToolDelta(Tool(arguments[..(arguments.Length / 2)], id: "invalid-id", name: "Invalid", type: true))));
             item.Item1.Publish(Chunk(ToolDelta(Tool(arguments[(arguments.Length / 2)..]))));
@@ -134,8 +134,15 @@ public sealed partial class ChatStreamingToolsTests
         JsonObject tool = Tool("{}", id: "original-id", name: "Original", type: true);
         string[] parts = field.Split('.');
         JsonObject parent = parts.Length == 1 ? tool : tool[parts[0]]!.AsObject();
-        if (value is null) { parent.Remove(parts[^1]); }
-        else { parent[parts[^1]] = JsonNode.Parse(value); }
+        if (value is null)
+        {
+            parent.Remove(parts[^1]);
+        }
+        else
+        {
+            parent[parts[^1]] = JsonNode.Parse(value);
+        }
+
         context.Stream.Publish(Chunk(ToolDelta(tool)));
 
         await Assert.ThrowsExactlyAsync<JsonException>(() => CollectAsync(context.Responses()).WaitAsync(Watchdog));
@@ -173,8 +180,15 @@ public sealed partial class ChatStreamingToolsTests
         using Context context = new();
         context.Stream.Publish(Chunk(ToolDelta(Tool("{", id: "original-id", name: "Original", type: true))));
         JsonObject continuation = Tool("}");
-        if (field == "name") { continuation["function"]!["name"] = value; }
-        else { continuation[field] = value; }
+        if (field == "name")
+        {
+            continuation["function"]!["name"] = value;
+        }
+        else
+        {
+            continuation[field] = value;
+        }
+
         context.Stream.Publish(Chunk(ToolDelta(continuation)));
         List<ChatResponseUpdate> updates = [];
 

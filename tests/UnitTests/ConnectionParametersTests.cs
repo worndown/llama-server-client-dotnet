@@ -12,14 +12,10 @@ public sealed class ConnectionParametersTests
     [TestMethod]
     public void NullRequiredInputsAreRejected()
     {
-        Assert.AreEqual("parameters", Assert.ThrowsExactly<ArgumentNullException>(
-            () => LLamaServer.ConnectAsync((ConnectionParameters)null!)).ParamName);
-        Assert.AreEqual("baseUri", Assert.ThrowsExactly<ArgumentNullException>(
-            () => LLamaServer.ConnectAsync(new ConnectionParameters { BaseUri = null! })).ParamName);
-        Assert.AreEqual("certificate", Assert.ThrowsExactly<ArgumentNullException>(
-            () => ServerCertificateTrust.FromCertificateAuthority(null!)).ParamName);
-        Assert.AreEqual("certificate", Assert.ThrowsExactly<ArgumentNullException>(
-            () => ServerCertificateTrust.FromSelfSignedCertificate(null!)).ParamName);
+        Assert.AreEqual("parameters", Assert.ThrowsExactly<ArgumentNullException>(() => LLamaServer.ConnectAsync((ConnectionParameters)null!)).ParamName);
+        Assert.AreEqual("baseUri", Assert.ThrowsExactly<ArgumentNullException>(() => LLamaServer.ConnectAsync(new ConnectionParameters { BaseUri = null! })).ParamName);
+        Assert.AreEqual("certificate", Assert.ThrowsExactly<ArgumentNullException>(() => ServerCertificateTrust.FromCertificateAuthority(null!)).ParamName);
+        Assert.AreEqual("certificate", Assert.ThrowsExactly<ArgumentNullException>(() => ServerCertificateTrust.FromSelfSignedCertificate(null!)).ParamName);
     }
 
     [TestMethod]
@@ -72,7 +68,11 @@ public sealed class ConnectionParametersTests
         {
             Assert.AreEqual(!initializing || key is null ? null : $"Bearer {key}", request.Headers.Authorization?.ToString());
             Assert.AreEqual("caller-value", request.Headers.GetValues("X-Caller").Single());
-            if (initializing && scenario == "failure") { throw new IOException("Initialization failed."); }
+            if (initializing && scenario == "failure")
+            {
+                throw new IOException("Initialization failed.");
+            }
+
             if (initializing && scenario == "cancellation")
             {
                 requested.TrySetResult();
@@ -96,7 +96,10 @@ public sealed class ConnectionParametersTests
             ApiKey = key,
             HttpClient = httpClient
         }, cancellation.Token);
-        if (scenario == "failure") { await Assert.ThrowsExactlyAsync<IOException>(() => connecting.WaitAsync(Watchdog)); }
+        if (scenario == "failure")
+        {
+            await Assert.ThrowsExactlyAsync<IOException>(() => connecting.WaitAsync(Watchdog));
+        }
         else if (scenario == "cancellation")
         {
             await requested.Task.WaitAsync(Watchdog);
