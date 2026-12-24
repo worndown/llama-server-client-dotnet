@@ -9,7 +9,15 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/LLamaServerClient/LLamaServerClient.csproj" />
+    <ProjectReference Include="../ServerProcessFixture/ServerProcessFixture.csproj" ReferenceOutputAssembly="false" />
     <PackageReference Include="Microsoft.Extensions.AI" Version="11.1.0" />
   </ItemGroup>
+
+  <Target Name="StageServerProcessFixture" AfterTargets="Build">
+    <ItemGroup>
+      <ServerProcessFixtureFiles Include="../ServerProcessFixture/bin/$(Configuration)/net10.0/ServerProcessFixture*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(ServerProcessFixtureFiles)" DestinationFolder="$(OutDir)ServerProcessFixture" />
+  </Target>
 
 </Project>
