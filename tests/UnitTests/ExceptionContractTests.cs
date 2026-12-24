@@ -162,28 +162,6 @@ public sealed class ExceptionContractTests
         Assert.AreEqual(endpoint is null ? typeof(ArgumentNullException) : typeof(ArgumentException), error.GetType());
     }
 
-    [TestMethod]
-    [DoNotParallelize]
-    [DataRow(null)]
-    [DataRow("")]
-    [DataRow("relative")]
-    [DataRow("ftp://localhost/")]
-    [DataRow("http://user@localhost/")]
-    public void InvalidEnvironmentConfigurationNamesSetting(string? endpoint)
-    {
-        string? original = Environment.GetEnvironmentVariable("LLAMA_SERVER_ENDPOINT");
-        try
-        {
-            Environment.SetEnvironmentVariable("LLAMA_SERVER_ENDPOINT", endpoint);
-            InvalidOperationException error = Assert.ThrowsExactly<InvalidOperationException>(() => LLamaServer.ConnectAsync());
-            StringAssert.Contains(error.Message, "LLAMA_SERVER_ENDPOINT");
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("LLAMA_SERVER_ENDPOINT", original);
-        }
-    }
-
     private static HttpClient ConnectionClient(string models, string properties = "{}", string serverProperties = "{\"role\":\"router\"}", ControlledEventStream? events = null)
         => new(new TestHttpMessageHandler((request, _) => Task.FromResult(request.RequestUri!.AbsolutePath switch
         {

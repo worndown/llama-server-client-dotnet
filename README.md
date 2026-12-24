@@ -27,7 +27,31 @@ CheckHealthResult health = await server.CheckHealthAsync();
 Console.WriteLine(health.Success ? "Healthy" : health.Message);
 ```
 
-The parameterless `ConnectAsync()` reads `LLAMA_SERVER_ENDPOINT` and the optional `LLAMA_SERVER_API_KEY`. Explicit connections accept an API key, a caller-owned `HttpClient`, and cancellation. Connection initializes loaded and sleeping model properties and opens `/models/sse` before returning; a single-model server must list exactly one model.
+**Breaking change:** The environment-based `ConnectAsync()` overload has been removed. Pass a URI as above or a `ConnectionParameters` object. Applications using `LLAMA_SERVER_ENDPOINT` and `LLAMA_SERVER_API_KEY` must read those settings themselves and pass them explicitly. The URI overload retains its `baseUri`, `apiKey`, `httClient`, and `cancellationToken` named arguments. A null API key adds no SDK bearer credential.
+
+Connection initializes loaded and sleeping model properties and opens `/models/sse` before returning; a single-model server must list exactly one model. Disposal cancels SDK work and releases SDK-owned transport resources without stopping the external server. A supplied `HttpClient` retains its settings and remains caller-owned. Use `await using` to wait for cleanup.
+
+HTTPS uses system certificate trust by default. To connect to a self-signed endpoint, load its public PEM or DER certificate and supply an explicit trust policy. This example assumes application-supplied `apiKey` and `cancellationToken` values:
+
+```csharp
+using System.Security.Cryptography.X509Certificates;
+
+using X509Certificate2 certificate =
+    X509CertificateLoader.LoadCertificateFromFile("server.pem");
+
+await using LLamaServer server = await LLamaServer.ConnectAsync(
+    new ConnectionParameters
+    {
+        BaseUri = new Uri("https://localhost:62888/"),
+        ServerTrust = ServerCertificateTrust.FromSelfSignedCertificate(certificate),
+        ApiKey = apiKey
+    },
+    cancellationToken);
+```
+
+For a private CA, load its public root certificate and use `ServerCertificateTrust.FromCertificateAuthority`. Trust factories copy only the public certificate, so the original can be disposed immediately. Both policies retain certificate validity, server authentication usage, and hostname or IP validation; self-signed trust also requires an exact certificate match. Trust is scoped to the connection and does not change system trust stores. TLS and API-key authentication are independent; certificate failures preserve the transport exception and HTTP 401 retains its status code.
+
+`ServerTrust` requires HTTPS and cannot be combined with a supplied `HttpClient`. For a proxy requiring mutual TLS, supply a client with the required certificate and validation settings. SDK-created HTTPS transports disable redirects, and all discovery, health, inference, and event requests share the same transport and trust policy.
 
 In router mode, select a discovered model and manage its lifetime:
 

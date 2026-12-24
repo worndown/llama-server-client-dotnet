@@ -29,20 +29,11 @@ public partial class LLamaServer
     /// <summary>
     /// Connects with a supplied HTTP client and recovery timing configuration.
     /// </summary>
-    internal static async Task<LLamaServer> ConnectAsync(
+    internal static Task<LLamaServer> ConnectAsync(
         Uri baseUri, HttpClient httpClient, SseTiming timing, CancellationToken cancellationToken = default)
     {
         LLamaServer server = new(baseUri, httClient: httpClient) { timing = timing };
-        try
-        {
-            await server.InitializeAsync(cancellationToken).ConfigureAwait(false);
-            return server;
-        }
-        catch
-        {
-            await server.CleanupFailedInitializationAsync().ConfigureAwait(false);
-            throw;
-        }
+        return ConnectInitializedAsync(server, cancellationToken);
     }
 
     /// <summary>

@@ -25,9 +25,17 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     /// <param name="apiKey">API key or null.</param>
     /// <param name="httClient">HTTP client or null.</param>
     private LLamaServer(Uri baseUri, string? apiKey = null, HttpClient? httClient = null)
+        : this(new ConnectionParameters { BaseUri = baseUri, ApiKey = apiKey, HttpClient = httClient })
     {
-        this.BaseUri = NormalizeEndpoint(baseUri);
-        this.client = new RestClient(this.BaseUri, apiKey, httClient);
+    }
+
+    /// <summary>
+    /// Creates an uninitialized server client with explicit connection and trust settings.
+    /// </summary>
+    private LLamaServer(ConnectionParameters parameters)
+    {
+        this.BaseUri = NormalizeEndpoint(parameters.BaseUri);
+        this.client = new RestClient(this.BaseUri, parameters.ApiKey, parameters.HttpClient, parameters.ServerTrust);
         this.lifetimeToken = this.cts.Token;
     }
 
@@ -80,33 +88,28 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     public event EventHandler<ModelLoadingProgressEventArgs>? ModelLoadingProgress;
 
     /// <summary>
-    /// Connects using LLAMA_SERVER_ENDPOINT and the optional LLAMA_SERVER_API_KEY.
+    /// Connects with explicit endpoint, authentication, and certificate trust settings.
     /// </summary>
+    /// <param name="parameters">Connection settings for an externally hosted server.</param>
     /// <param name="cancellationToken">The token to monitor for cancellation events.</param>
     /// <returns>llama-server client instance.</returns>
     /// <remarks>
     /// Initializes loaded and sleeping model properties and establishes the event stream before returning.
+    /// The SDK does not read connection settings from the environment; applications supply them explicitly.
+    /// Disposal releases SDK-owned transport resources but does not stop the external server.
+    /// A supplied HTTP client retains its transport settings and remains owned by the caller.
     /// </remarks>
-    /// <exception cref="InvalidOperationException">LLAMA_SERVER_ENDPOINT is missing or invalid, or the single-model server lists an invalid number of models.</exception>
+    /// <exception cref="ArgumentNullException">parameters or its BaseUri is null.</exception>
+    /// <exception cref="ArgumentException">The endpoint is invalid, or ServerTrust is combined with HTTP or a supplied HttpClient.</exception>
+    /// <exception cref="InvalidOperationException">The single-model server lists an invalid number of models.</exception>
     /// <exception cref="HttpRequestException">A request fails; unsuccessful HTTP responses retain their status code.</exception>
     /// <exception cref="IOException">A response stream fails.</exception>
     /// <exception cref="JsonException">A required server response is malformed or unusable.</exception>
     /// <exception cref="OperationCanceledException">The caller cancels or HttpClient reaches its native timeout.</exception>
-    public static Task<LLamaServer> ConnectAsync(CancellationToken cancellationToken = default)
+    public static Task<LLamaServer> ConnectAsync(ConnectionParameters parameters, CancellationToken cancellationToken = default)
     {
-        string? setting = Environment.GetEnvironmentVariable("LLAMA_SERVER_ENDPOINT");
-        if (!Uri.TryCreate(setting, UriKind.Absolute, out Uri? endpoint) ||
-            (endpoint.Scheme != Uri.UriSchemeHttp && endpoint.Scheme != Uri.UriSchemeHttps) ||
-            endpoint.UserInfo.Length != 0)
-        {
-            throw new InvalidOperationException("LLAMA_SERVER_ENDPOINT must be set to an absolute HTTP or HTTPS URI without user information.");
-        }
-
-        return ConnectAsync(
-            endpoint,
-            Environment.GetEnvironmentVariable("LLAMA_SERVER_API_KEY"),
-            httClient: null,
-            cancellationToken);
+        ArgumentNullException.ThrowIfNull(parameters);
+        return ConnectInitializedAsync(new LLamaServer(parameters), cancellationToken);
     }
 
     /// <summary>
@@ -119,6 +122,9 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     /// <returns>llama-server client instance.</returns>
     /// <remarks>
     /// Initializes loaded and sleeping model properties before returning. A supplied HTTP client remains owned by the caller.
+    /// HTTPS uses system trust unless the caller supplies a configured HTTP client.
+    /// Applications migrating from the removed environment-based overload must pass their endpoint and optional API key explicitly.
+    /// Disposal releases SDK-owned transport resources but does not stop the external server.
     /// </remarks>
     /// <exception cref="ArgumentNullException">baseUri is null.</exception>
     /// <exception cref="ArgumentException">baseUri is not an absolute HTTP or HTTPS URI without user information.</exception>
@@ -127,13 +133,20 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     /// <exception cref="IOException">A response stream fails.</exception>
     /// <exception cref="JsonException">A required server response is malformed or unusable.</exception>
     /// <exception cref="OperationCanceledException">The caller cancels or HttpClient reaches its native timeout.</exception>
-    public static async Task<LLamaServer> ConnectAsync(
+    public static Task<LLamaServer> ConnectAsync(
         Uri baseUri,
         string? apiKey = null,
         HttpClient? httClient = null,
         CancellationToken cancellationToken = default)
     {
-        LLamaServer server = new LLamaServer(baseUri, apiKey, httClient);
+        return ConnectInitializedAsync(new LLamaServer(baseUri, apiKey, httClient), cancellationToken);
+    }
+
+    /// <summary>
+    /// Initializes a connection and completes shared cleanup before reporting failure.
+    /// </summary>
+    private static async Task<LLamaServer> ConnectInitializedAsync(LLamaServer server, CancellationToken cancellationToken)
+    {
         try
         {
             await server.InitializeAsync(cancellationToken).ConfigureAwait(false);

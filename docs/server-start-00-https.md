@@ -158,6 +158,10 @@ In phases 1–5, cover incomplete and missing PEM files, extra-option collisions
 
 ## Success criteria
 
-- [ ] Both explicit connection overloads compile. The SDK no longer reads connection settings from the environment. The README and XML documentation explain migration and client ownership.
-- [ ] The offline HTTPS matrix and existing connection, health, streaming, SSE recovery and disposal tests pass. No credentials, private keys or certificate contents appear in SDK diagnostics.
-- [ ] The transport can be reused by the startup phases without depending on a running child. Live acceptance remains part of phase 6.
+- [x] Both explicit connection overloads compile. The SDK no longer reads connection settings from the environment. The README and XML documentation explain migration and client ownership.
+- [x] The offline HTTPS matrix and existing connection, health, streaming, SSE recovery and disposal tests pass. No credentials, private keys or certificate contents appear in SDK diagnostics.
+- [x] The transport can be reused by the startup phases without depending on a running child. Live acceptance remains part of phase 6.
+
+Verification uses [HttpsConnectionTests](../tests/UnitTests/HttpsConnectionTests.cs), [HttpsTransportTests](../tests/UnitTests/HttpsTransportTests.cs) and [ConnectionParametersTests](../tests/UnitTests/ConnectionParametersTests.cs). The loopback fixture creates temporary certificates, performs real TLS handshakes and serves discovery, health, streaming inference and SSE reconnects. It requires no llama-server, model, external service or trust-store changes. `RestClient.CreateOwned` applies the same trust policy to a preconfigured SDK-owned handler for later startup routing and retains ownership through cleanup.
+
+Run the phase 0 matrix with `dotnet test tests/UnitTests/UnitTests.csproj --filter "FullyQualifiedName~HttpsConnectionTests|FullyQualifiedName~HttpsTransportTests|FullyQualifiedName~ConnectionParametersTests"`. The full unit suite and offline integration harness are verified with `dotnet test tests/UnitTests/UnitTests.csproj` and `dotnet test tests/IntegrationTests/IntegrationTests.csproj --filter "TestCategory=ChatHarness"`.

@@ -1,6 +1,9 @@
 ﻿using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Net.Security;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 
 namespace LLamaServerClient;
@@ -30,19 +33,95 @@ internal sealed class RestClient : IDisposable
     private readonly Uri baseUri;
     private readonly HttpClient httpClient;
     private readonly bool ownsHttpClient;
+    private readonly X509Certificate2? trustCertificate;
     private bool disposed;
 
     /// <summary>
     /// Initializes an authenticated REST client, using the supplied HTTP client or creating an owned client.
     /// </summary>
-    public RestClient(Uri baseUri, string? apiKey, HttpClient? httpClient = null)
+    public RestClient(Uri baseUri, string? apiKey, HttpClient? httpClient = null, ServerCertificateTrust? serverTrust = null)
+        : this(baseUri, apiKey, httpClient, serverTrust, handler: null)
+    {
+    }
+
+    /// <summary>
+    /// Creates an SDK-owned transport with connection routing configured before the first request.
+    /// </summary>
+    /// <remarks>The returned REST client owns the handler, HTTP client, and trust certificate.</remarks>
+    internal static RestClient CreateOwned(Uri baseUri, string? apiKey, ServerCertificateTrust? serverTrust, SocketsHttpHandler handler)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        try
+        {
+            return new RestClient(baseUri, apiKey, httpClient: null, serverTrust, handler);
+        }
+        catch
+        {
+            handler.Dispose();
+            throw;
+        }
+    }
+
+    private RestClient(Uri baseUri, string? apiKey, HttpClient? httpClient, ServerCertificateTrust? serverTrust, SocketsHttpHandler? handler)
     {
         ValidateBaseUri(baseUri);
+        if (serverTrust is not null && baseUri.Scheme != Uri.UriSchemeHttps)
+        {
+            throw new ArgumentException("Server certificate trust requires an HTTPS endpoint.", nameof(serverTrust));
+        }
+
+        if (serverTrust is not null && httpClient is not null)
+        {
+            throw new ArgumentException("Server certificate trust cannot be combined with a supplied HTTP client.", nameof(serverTrust));
+        }
 
         this.baseUri = baseUri;
         this.apiKey = apiKey;
-        this.httpClient = httpClient ?? new HttpClient();
         this.ownsHttpClient = httpClient is null;
+        if (httpClient is not null)
+        {
+            this.httpClient = httpClient;
+            return;
+        }
+
+        handler ??= new SocketsHttpHandler();
+        try
+        {
+            if (baseUri.Scheme == Uri.UriSchemeHttps)
+            {
+                handler.AllowAutoRedirect = false;
+            }
+
+            X509RevocationMode revocationMode = handler.SslOptions.CertificateChainPolicy?.RevocationMode ??
+                handler.SslOptions.CertificateRevocationCheckMode;
+            handler.SslOptions.CertificateChainPolicy = null;
+            handler.SslOptions.RemoteCertificateValidationCallback = null;
+            handler.SslOptions.CertificateRevocationCheckMode = revocationMode;
+            if (serverTrust is not null)
+            {
+                this.trustCertificate = serverTrust.CreateCertificate();
+                X509ChainPolicy policy = new()
+                {
+                    TrustMode = X509ChainTrustMode.CustomRootTrust,
+                    RevocationMode = revocationMode,
+                    VerificationFlags = X509VerificationFlags.NoFlag
+                };
+                policy.CustomTrustStore.Add(this.trustCertificate);
+                policy.ApplicationPolicy.Add(new Oid("1.3.6.1.5.5.7.3.1"));
+                handler.SslOptions.CertificateChainPolicy = policy;
+                handler.SslOptions.RemoteCertificateValidationCallback = serverTrust.MatchLeaf
+                    ? (_, certificate, _, errors) => errors == SslPolicyErrors.None && certificate is not null && serverTrust.Matches(certificate)
+                    : null;
+            }
+
+            this.httpClient = new HttpClient(handler, disposeHandler: true);
+        }
+        catch
+        {
+            handler.Dispose();
+            this.trustCertificate?.Dispose();
+            throw;
+        }
     }
 
     /// <summary>
@@ -77,7 +156,14 @@ internal sealed class RestClient : IDisposable
         this.disposed = true;
         if (this.ownsHttpClient)
         {
-            this.httpClient.Dispose();
+            try
+            {
+                this.httpClient.Dispose();
+            }
+            finally
+            {
+                this.trustCertificate?.Dispose();
+            }
         }
     }
 
