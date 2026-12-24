@@ -8,6 +8,10 @@ public sealed class RouterParameters : ServerParameters
     /// <summary>
     /// Gets the required local INI preset path sent as --models-preset.
     /// </summary>
+    /// <remarks>
+    /// Relative paths resolve against the captured application working directory, also used for the child.
+    /// llama-server interprets paths inside the unchanged INI against that directory and validates preset syntax.
+    /// </remarks>
     public required string ModelsPreset { get; init; }
 
     /// <summary>

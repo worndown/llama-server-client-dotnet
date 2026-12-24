@@ -5,8 +5,12 @@ namespace LLamaServerClient;
 /// </summary>
 /// <remarks>
 /// Finish editing settings and additional properties before requesting a launch.
+/// Startup takes a synchronous snapshot; later edits cannot affect a launch in progress.
 /// Unspecified sampling settings retain the server defaults or each router preset's values.
 /// Startup validates these settings before launching a child process.
+/// Launches remove inherited LLAMA_, LLAMACPP_, GGML_ and MTMD_ variables, HF_TOKEN and the
+/// AIP_MODE, AIP_HTTP_PORT, AIP_HEALTH_ROUTE and AIP_PREDICT_ROUTE overrides from the child only.
+/// Supply desired native options explicitly. Unrelated variables and the application environment are preserved.
 /// </remarks>
 public abstract class ServerParameters
 {
@@ -15,6 +19,11 @@ public abstract class ServerParameters
     /// <summary>
     /// Gets the executable directory, or null to search the platform's PATH for llama-server.
     /// </summary>
+    /// <remarks>
+    /// Relative directories resolve against the application working directory captured at startup.
+    /// An explicit directory never falls back to PATH. Search uses llama-server.exe on Windows and
+    /// llama-server on Unix, without an implicit current-directory search or shell-script fallback.
+    /// </remarks>
     public string? Path { get; init; }
 
     /// <summary>
@@ -140,6 +149,14 @@ public abstract class ServerParameters
     /// <remarks>
     /// Extra options remain separate from typed settings so conflicts can be rejected before launch.
     /// Finish editing this dictionary and any array values before requesting a launch.
+    /// Names use lowercase ASCII letters, digits and internal hyphens; underscores become hyphens.
+    /// Values may be strings, integral primitives, finite floating-point numbers, decimals or booleans.
+    /// True emits a switch and false omits it. A string array supplies one nonempty group of tokens;
+    /// a jagged string array repeats the option for each nonempty group. Strings are never split or quoted.
+    /// Nulls, NUL characters, conflicting typed options and incompatible launch modes are rejected.
+    /// Unknown options are trusted application configuration; the caller supplies their arity and semantics.
+    /// api-prefix accepts one absolute path without authority, query, fragment or traversal components.
+    /// api-key-file requires an explicit <see cref="ApiKey"/>; the SDK never reads that secret file.
     /// </remarks>
     public Dictionary<string, object> AdditionalProperties { get; } = [];
 
