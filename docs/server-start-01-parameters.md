@@ -131,6 +131,33 @@ In llama.cpp `common/arg.cpp`, an explicit `--ctx-size 0` disables automatic con
 
 Document this distinction on the property and in the examples. Other non-nullable CLI defaults, including `ModelsMax`, are always sent.
 
+These parameter objects demonstrate context precedence. The first router keeps each preset's context size while overriding its temperature. The second explicitly requests full model context for every worker. A single-model launch requests full context when `ContextSize` is omitted.
+
+```csharp
+using LLamaServerClient;
+
+ModelParameters model = new()
+{
+    Model = "./models/chat.gguf",
+    Temperature = 0.7f
+};
+
+RouterParameters presetContext = new()
+{
+    ModelsPreset = "./models/presets.ini",
+    Temperature = 0.7f
+};
+
+RouterParameters fullContext = new()
+{
+    ModelsPreset = "./models/presets.ini",
+    ContextSize = 0,
+    Temperature = 0.7f
+};
+```
+
+Phase 1 implements the parameter and output types. The `StartAsync` signatures above remain the contract for phase 5; no factory placeholders are exposed.
+
 ## 3. Define output and validation behavior
 
 Add a public `ServerOutputStream` enum with `StandardOutput` and `StandardError`, plus an immutable `ServerOutputLine` carrying `ServerOutputStream Stream`, `string Text` and `bool IsPartial`. The latter marks fragments of exceptionally long lines. A consumer can route the two streams to different loggers. [Phase 3](server-start-03-process.md) specifies delivery, ordering and slow consumers. Do not expose a mutable `Process` or use the SDK model progress event for console text.
@@ -145,8 +172,12 @@ During snapshot creation, run one common validator accepting `ServerParameters`.
 
 ## Success criteria
 
-- [ ] New `ServerParametersTests` in [UnitTests](../tests/UnitTests/UnitTests.csproj) instantiate both modes, check every default in the tables, require the correct path for each type and demonstrate that dictionaries are independent.
-- [ ] Both concrete initializers accept all eight inherited context and sampling properties. Tests read the assigned values through a `ServerParameters` reference, verify each property's `DeclaringType` is `ServerParameters` and run the same boundary cases for both modes.
-- [ ] Tests distinguish an omitted router context from explicitly assigned zero. They exercise null versus zero sampling, valid negative penalties, unlimited models, IPv6 and all inclusive boundaries.
-- [ ] Table-driven invalid inputs include null or blank required strings, multiple keys, nonfinite floats, invalid ports and timeouts, nonpositive buffer capacity and invalid verbosity. Each fails with the documented exception and safe parameter identification.
-- [ ] Both modes cover default HTTP, paired HTTPS paths, optional trust and DNS identity, incomplete pairs, invalid names and TLS options on HTTP. The library builds with its existing nullable and XML documentation settings. Phase 0 connection tests pass without a native process.
+- [x] New `ServerParametersTests` in [UnitTests](../tests/UnitTests/UnitTests.csproj) instantiate both modes, check every default in the tables, require the correct path for each type and demonstrate that dictionaries are independent.
+- [x] Both concrete initializers accept all eight inherited context and sampling properties. Tests read the assigned values through a `ServerParameters` reference, verify each property's `DeclaringType` is `ServerParameters` and run the same boundary cases for both modes.
+- [x] Tests distinguish an omitted router context from explicitly assigned zero. They exercise null versus zero sampling, valid negative penalties, unlimited models, IPv6 and all inclusive boundaries.
+- [x] Table-driven invalid inputs include null or blank required strings, multiple keys, nonfinite floats, invalid ports and timeouts, nonpositive buffer capacity and invalid verbosity. Each fails with the documented exception and safe parameter identification.
+- [x] Both modes cover default HTTP, paired HTTPS paths, optional trust and DNS identity, incomplete pairs, invalid names and TLS options on HTTP. The library builds with its existing nullable and XML documentation settings. Phase 0 connection tests pass without a native process.
+
+Verification uses [ServerParametersTests](../tests/UnitTests/ServerParametersTests.cs), its [validation matrix](../tests/UnitTests/ServerParametersTests.Validation.cs) and its [HTTPS cases](../tests/UnitTests/ServerParametersTests.Https.cs). The internal `ServerParametersValidator` checks common settings once before checking mode-specific inputs. Filesystem resolution, extra-option validation and argument generation remain in phase 2; no executable, model file or native process is needed for this phase.
+
+Run the phase 1 matrix with `dotnet test tests/UnitTests/UnitTests.csproj --filter "FullyQualifiedName~ServerParametersTests"`. Acceptance also uses `dotnet build src/LLamaServerClient/LLamaServerClient.csproj`, the full unit suite with `dotnet test tests/UnitTests/UnitTests.csproj` (including phase 0 connection and real TLS handshake tests), and the offline integration harness with `dotnet test tests/IntegrationTests/IntegrationTests.csproj --filter "TestCategory=ChatHarness"`.
