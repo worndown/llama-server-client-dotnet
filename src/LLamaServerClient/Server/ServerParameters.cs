@@ -1,4 +1,4 @@
-namespace LLamaServerClient;
+namespace LLamaServerClient.Server;
 
 /// <summary>
 /// Contains the settings shared by single-model and router launches of a local llama-server.

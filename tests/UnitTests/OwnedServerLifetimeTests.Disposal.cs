@@ -1,4 +1,5 @@
-using LLamaServerClient;
+using LLamaServerClient.Server;
+using LLamaServerClient.Server.Output;
 
 namespace UnitTests;
 

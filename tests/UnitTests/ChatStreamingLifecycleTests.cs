@@ -1,6 +1,8 @@
 using System.Net;
 using LLamaServerClient;
+using LLamaServerClient.Chat;
 using LLamaServerClient.DTO;
+using LLamaServerClient.Transport;
 
 namespace UnitTests;
 

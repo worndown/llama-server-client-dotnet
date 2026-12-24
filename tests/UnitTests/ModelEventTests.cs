@@ -5,7 +5,10 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using LLamaServerClient;
+using LLamaServerClient.Chat;
 using LLamaServerClient.DTO;
+using LLamaServerClient.Server;
+using LLamaServerClient.Transport;
 
 namespace UnitTests;
 

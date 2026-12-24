@@ -1,4 +1,4 @@
-namespace LLamaServerClient;
+namespace LLamaServerClient.Server;
 
 /// <summary>
 /// Identifies the child process stream that produced a console output notification.

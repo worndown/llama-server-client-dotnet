@@ -4,7 +4,11 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using LLamaServerClient;
+using LLamaServerClient.Chat;
 using LLamaServerClient.DTO;
+using LLamaServerClient.Embeddings;
+using LLamaServerClient.Reranking;
+using LLamaServerClient.Server;
 
 namespace UnitTests;
 

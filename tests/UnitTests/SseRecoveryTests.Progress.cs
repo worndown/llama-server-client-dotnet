@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using LLamaServerClient;
 using LLamaServerClient.DTO;
+using LLamaServerClient.Server;
 
 namespace UnitTests;
 

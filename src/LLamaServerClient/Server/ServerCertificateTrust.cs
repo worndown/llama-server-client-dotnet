@@ -1,6 +1,6 @@
 using System.Security.Cryptography.X509Certificates;
 
-namespace LLamaServerClient;
+namespace LLamaServerClient.Server;
 
 /// <summary>
 /// Defines immutable certificate trust scoped to one SDK-owned HTTPS transport.

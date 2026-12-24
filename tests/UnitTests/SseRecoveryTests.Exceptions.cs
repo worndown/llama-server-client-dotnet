@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using LLamaServerClient;
 using LLamaServerClient.DTO;
+using LLamaServerClient.Server;
 
 namespace UnitTests;
 

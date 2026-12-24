@@ -2,6 +2,11 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
 using LLamaServerClient;
+using LLamaServerClient.Chat;
+using LLamaServerClient.Embeddings;
+using LLamaServerClient.Reranking;
+using LLamaServerClient.Server;
+using LLamaServerClient.Server.Launch;
 using Microsoft.Extensions.AI;
 
 namespace UnitTests;

@@ -1,5 +1,7 @@
 using LLamaServerClient;
+using LLamaServerClient.Embeddings;
 using LLamaServerClient.Extensions;
+using LLamaServerClient.Server;
 using Microsoft.Extensions.AI;
 
 namespace IntegrationTests;

@@ -1,6 +1,10 @@
 using System.Net;
 using System.Text.Json;
 using LLamaServerClient;
+using LLamaServerClient.Chat;
+using LLamaServerClient.Embeddings;
+using LLamaServerClient.Reranking;
+using LLamaServerClient.Server;
 
 namespace UnitTests;
 

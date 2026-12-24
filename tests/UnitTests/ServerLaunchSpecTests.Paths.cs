@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Diagnostics;
-using LLamaServerClient;
+using LLamaServerClient.Server;
+using LLamaServerClient.Server.Launch;
 
 namespace UnitTests;
 

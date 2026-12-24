@@ -2,6 +2,11 @@ using System.Diagnostics;
 using System.Net;
 using System.Reflection;
 using LLamaServerClient;
+using LLamaServerClient.Chat;
+using LLamaServerClient.Embeddings;
+using LLamaServerClient.Reranking;
+using LLamaServerClient.Server;
+using LLamaServerClient.Transport;
 
 namespace UnitTests;
 

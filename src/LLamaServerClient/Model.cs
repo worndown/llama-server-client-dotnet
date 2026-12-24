@@ -2,6 +2,7 @@
 using System.Text.Json;
 using LLamaServerClient.DTO;
 using LLamaServerClient.Extensions;
+using LLamaServerClient.Transport;
 
 namespace LLamaServerClient;
 

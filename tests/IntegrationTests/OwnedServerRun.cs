@@ -5,6 +5,10 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using LLamaServerClient;
+using LLamaServerClient.Chat;
+using LLamaServerClient.Server;
+using LLamaServerClient.Server.Launch;
+using LLamaServerClient.Server.Process;
 using Microsoft.Extensions.AI;
 using UnitTests;
 

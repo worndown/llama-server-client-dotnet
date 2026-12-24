@@ -1,6 +1,8 @@
 using System.Runtime.Serialization;
 using System.Text.Json;
 using LLamaServerClient;
+using LLamaServerClient.Chat;
+using LLamaServerClient.Server;
 using Microsoft.Extensions.AI;
 
 namespace IntegrationTests;

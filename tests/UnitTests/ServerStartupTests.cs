@@ -1,5 +1,8 @@
 using System.Net;
-using LLamaServerClient;
+using LLamaServerClient.Server;
+using LLamaServerClient.Server.Launch;
+using LLamaServerClient.Server.Process;
+using LLamaServerClient.Transport;
 
 namespace UnitTests;
 

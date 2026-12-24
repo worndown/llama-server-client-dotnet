@@ -1,4 +1,4 @@
-namespace LLamaServerClient;
+namespace LLamaServerClient.Server;
 
 /// <summary>
 /// Configures a local llama-server routing requests to models described by a preset.

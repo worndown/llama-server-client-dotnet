@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using System.Text.Json;
-using LLamaServerClient;
+using LLamaServerClient.Server;
+using LLamaServerClient.Server.Launch;
+using LLamaServerClient.Server.Output;
+using LLamaServerClient.Server.Process;
 
 namespace UnitTests;
 

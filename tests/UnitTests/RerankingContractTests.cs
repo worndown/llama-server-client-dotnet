@@ -1,5 +1,6 @@
 using System.Reflection;
-using LLamaServerClient;
+using LLamaServerClient.Reranking;
+using LLamaServerClient.Transport;
 
 namespace UnitTests;
 

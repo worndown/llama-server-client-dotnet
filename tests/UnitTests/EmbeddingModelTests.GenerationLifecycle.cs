@@ -2,6 +2,8 @@ using System.Net;
 using System.Text.Json;
 using LLamaServerClient;
 using LLamaServerClient.DTO;
+using LLamaServerClient.Embeddings;
+using LLamaServerClient.Server;
 using Microsoft.Extensions.AI;
 
 namespace UnitTests;

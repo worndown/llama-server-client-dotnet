@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using LLamaServerClient;
 using LLamaServerClient.DTO;
+using LLamaServerClient.Embeddings;
 using LLamaServerClient.Extensions;
 using Microsoft.Extensions.AI;
 

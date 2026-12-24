@@ -2,6 +2,9 @@ using System.Collections.Concurrent;
 using System.Net;
 using LLamaServerClient;
 using LLamaServerClient.DTO;
+using LLamaServerClient.Embeddings;
+using LLamaServerClient.Reranking;
+using LLamaServerClient.Server;
 
 namespace UnitTests;
 

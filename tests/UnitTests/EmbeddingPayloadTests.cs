@@ -1,6 +1,8 @@
 using System.Text.Json;
 using LLamaServerClient;
 using LLamaServerClient.DTO;
+using LLamaServerClient.Embeddings;
+using LLamaServerClient.Transport;
 
 namespace UnitTests;
 

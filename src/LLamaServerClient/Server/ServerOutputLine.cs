@@ -1,4 +1,4 @@
-namespace LLamaServerClient;
+namespace LLamaServerClient.Server;
 
 /// <summary>
 /// Contains one immutable console line or fragment from an owned llama-server process.

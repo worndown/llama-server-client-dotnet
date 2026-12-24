@@ -1,5 +1,7 @@
 using System.Security.Cryptography.X509Certificates;
 using LLamaServerClient;
+using LLamaServerClient.Server;
+using LLamaServerClient.Server.Launch;
 
 namespace UnitTests;
 

@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using LLamaServerClient;
+using LLamaServerClient.Server;
+using LLamaServerClient.Server.Launch;
 
 namespace UnitTests;
 

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
-using LLamaServerClient;
+using LLamaServerClient.Server.Launch;
+using LLamaServerClient.Server.Process;
 
 namespace UnitTests;
 

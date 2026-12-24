@@ -1,4 +1,6 @@
 using LLamaServerClient;
+using LLamaServerClient.Reranking;
+using LLamaServerClient.Server;
 
 namespace IntegrationTests;
 

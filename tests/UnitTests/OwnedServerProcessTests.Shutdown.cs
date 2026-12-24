@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using LLamaServerClient;
+using LLamaServerClient.Server.Process;
 
 namespace UnitTests;
 

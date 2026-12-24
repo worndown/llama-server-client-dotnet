@@ -1,4 +1,4 @@
-namespace LLamaServerClient;
+namespace LLamaServerClient.Server;
 
 /// <summary>
 /// Configures a connection to an externally hosted llama-server.

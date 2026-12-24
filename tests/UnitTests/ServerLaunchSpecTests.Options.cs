@@ -1,5 +1,6 @@
 using System.Globalization;
-using LLamaServerClient;
+using LLamaServerClient.Server;
+using LLamaServerClient.Server.Launch;
 
 namespace UnitTests;
 

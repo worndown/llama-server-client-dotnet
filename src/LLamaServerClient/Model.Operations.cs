@@ -2,6 +2,7 @@ using System.Net;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Text.Json;
+using LLamaServerClient.Transport;
 
 namespace LLamaServerClient;
 
@@ -194,7 +195,7 @@ public abstract partial class Model
         callerToken.ThrowIfCancellationRequested();
         if (this.lifetimeToken.IsCancellationRequested)
         {
-            throw new ObjectDisposedException(nameof(LLamaServer));
+            throw new ObjectDisposedException(nameof(Server.LLamaServer));
         }
 
         lock (this.statusLock)

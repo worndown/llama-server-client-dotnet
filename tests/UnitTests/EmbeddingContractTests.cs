@@ -1,4 +1,5 @@
 using LLamaServerClient;
+using LLamaServerClient.Embeddings;
 
 namespace UnitTests;
 

@@ -6,6 +6,9 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using LLamaServerClient;
+using LLamaServerClient.Chat;
+using LLamaServerClient.Server;
+using LLamaServerClient.Transport;
 using Microsoft.Extensions.AI;
 
 namespace UnitTests;

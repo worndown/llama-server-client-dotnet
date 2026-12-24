@@ -1,6 +1,9 @@
 using System.Net;
 using System.Text.Json;
 using LLamaServerClient;
+using LLamaServerClient.Chat;
+using LLamaServerClient.Server;
+using LLamaServerClient.Transport;
 using UnitTests;
 
 namespace IntegrationTests;
