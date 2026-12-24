@@ -35,7 +35,7 @@ internal sealed class OwnedServerProcess : IServerProcess
         this.output = new ServerOutputDispatcher(spec.Output, spec.OutputBufferCapacity);
     }
 
-    internal int ChildId { get; private set; }
+    public int ChildId { get; private set; }
     internal long DroppedOutputCount => this.output.DroppedCount;
     internal long CallbackFailureCount => this.output.CallbackFailureCount;
     internal int PendingOutputCount => this.output.PendingCount;

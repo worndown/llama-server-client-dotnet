@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using System.Net;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using LLamaServerClient.DTO;
 
@@ -33,10 +34,29 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     /// Creates an uninitialized server client with explicit connection and trust settings.
     /// </summary>
     private LLamaServer(ConnectionParameters parameters)
+        : this(parameters, processOwner: null)
     {
-        this.BaseUri = NormalizeEndpoint(parameters.BaseUri);
-        this.client = new RestClient(this.BaseUri, parameters.ApiKey, parameters.HttpClient, parameters.ServerTrust);
-        this.lifetimeToken = this.cts.Token;
+    }
+
+    /// <summary>
+    /// Creates a private client with optional process ownership and an injectable transport.
+    /// </summary>
+    private LLamaServer(ConnectionParameters parameters, IServerProcess? processOwner, Func<Uri, RestClient>? createClient = null)
+    {
+        try
+        {
+            this.BaseUri = NormalizeEndpoint(parameters.BaseUri);
+            this.client = createClient is null
+                ? new RestClient(this.BaseUri, parameters.ApiKey, parameters.HttpClient, parameters.ServerTrust)
+                : createClient(this.BaseUri);
+            this.lifetimeToken = this.cts.Token;
+            this.processOwner = processOwner;
+        }
+        catch
+        {
+            this.cts.Dispose();
+            throw;
+        }
     }
 
     /// <summary>
@@ -190,8 +210,11 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     {
         try
         {
+            this.lifetimeToken.ThrowIfCancellationRequested();
+            using CancellationTokenSource cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, this.lifetimeToken);
             Response<StatusResponseDto> response = await this.client.SendWithResponseAsync<StatusResponseDto>(
-                HttpMethod.Get, "health", null, false, cancellationToken).ConfigureAwait(false);
+                HttpMethod.Get, "health", null, false, cancellation.Token).ConfigureAwait(false);
+            this.lifetimeToken.ThrowIfCancellationRequested();
 
             if (response is { Status: HttpStatusCode.OK, Value: { Status: "ok", Error: null } })
             {
@@ -332,7 +355,7 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     /// <summary>
     /// Cancels the server lifetime and starts or returns the shared shutdown task.
     /// </summary>
-    private Task BeginShutdown()
+    private Task BeginShutdown(ShutdownReason reason = ShutdownReason.Disposal)
     {
         TaskCompletionSource completion;
         Task cancellation;
@@ -345,6 +368,7 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
 
             completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             this.shutdownTask = completion.Task;
+            this.shutdownReason = reason;
 
             // CancelAsync marks the token canceled immediately, without running callbacks here.
             cancellation = this.cts.CancelAsync();
@@ -367,36 +391,52 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
-    /// Cancels pending operations, awaits event processing, and disposes owned resources.
+    /// Joins independent cleanup work and releases resources even when cleanup fails.
     /// </summary>
     private async Task ShutdownAsync(Task cancellation)
     {
-        try
+        List<Exception> errors = [];
+        foreach (Model model in this.Models)
         {
-            foreach (Model model in this.Models)
-            {
-                model.CancelPendingOperation();
-            }
-
-            await Task.WhenAll(cancellation, this.EventProcessingTask).ConfigureAwait(false);
+            try { model.CancelPendingOperation(); }
+            catch (Exception error) { errors.Add(error); }
         }
+
+        // Start process cleanup before joining callbacks or a potentially stalled SSE reader.
+        Task processStop;
+        try { processStop = this.processOwner?.StopAsync(rollback: this.shutdownReason == ShutdownReason.FailedInitialization) ?? Task.CompletedTask; }
+        catch (Exception error) { processStop = Task.FromException(error); }
+        Task[] cleanup = [cancellation, this.EventProcessingTask, processStop, this.processObservationTask];
+        try { await Task.WhenAll(cleanup).ConfigureAwait(false); }
+        catch
+        {
+            foreach (Task task in cleanup)
+            {
+                if (task.Exception is { } failure) { errors.AddRange(failure.InnerExceptions); }
+                else if (task.IsCanceled)
+                {
+                    try { await task.ConfigureAwait(false); }
+                    catch (Exception error) { errors.Add(error); }
+                }
+            }
+        }
+
+        try { this.client.Dispose(); }
+        catch (Exception error) { errors.Add(error); }
         finally
         {
-            try
-            {
-                this.client.Dispose();
-            }
-            finally
-            {
-                this.cts.Dispose();
-            }
+            try { this.cts.Dispose(); }
+            catch (Exception error) { errors.Add(error); }
         }
+
+        if (errors.Count == 1) { ExceptionDispatchInfo.Capture(errors[0]).Throw(); }
+        if (errors.Count > 1) { throw new AggregateException("Server shutdown failed.", errors); }
     }
 
     /// <summary>
     /// Observes asynchronous shutdown and traces any failure.
     /// </summary>
-    private static async Task ObserveShutdownAsync(Task shutdown)
+    private async Task ObserveShutdownAsync(Task shutdown)
     {
         try
         {
@@ -404,7 +444,11 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
         }
         catch (Exception error)
         {
-            Trace.TraceError("Server shutdown failed: {0}", error);
+            if (this.processOwner is { } owner)
+            {
+                Trace.TraceError("Server shutdown failed: child: {0}, error type: {1}.", owner.ChildId, error.GetType().Name);
+            }
+            else { Trace.TraceError("Server shutdown failed: {0}", error); }
         }
     }
 
@@ -415,11 +459,15 @@ public partial class LLamaServer : IDisposable, IAsyncDisposable
     {
         try
         {
-            await this.DisposeAsync().ConfigureAwait(false);
+            await this.BeginShutdown(ShutdownReason.FailedInitialization).ConfigureAwait(false);
         }
         catch (Exception error)
         {
-            Trace.TraceError("Server initialization cleanup failed: {0}", error);
+            if (this.processOwner is { } owner)
+            {
+                Trace.TraceError("Server initialization cleanup failed; child: {0}, error type: {1}.", owner.ChildId, error.GetType().Name);
+            }
+            else { Trace.TraceError("Server initialization cleanup failed: {0}", error); }
         }
     }
 

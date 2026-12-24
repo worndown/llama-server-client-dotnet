@@ -45,6 +45,15 @@ internal sealed class RestClient : IDisposable
     }
 
     /// <summary>
+    /// Injects a controlled transport with explicit ownership for lifetime tests.
+    /// </summary>
+    internal RestClient(Uri baseUri, string? apiKey, HttpClient httpClient, bool ownsHttpClient)
+        : this(baseUri, apiKey, httpClient)
+    {
+        this.ownsHttpClient = ownsHttpClient;
+    }
+
+    /// <summary>
     /// Creates an SDK-owned transport with connection routing configured before the first request.
     /// </summary>
     /// <remarks>The returned REST client owns the handler, HTTP client, and trust certificate.</remarks>

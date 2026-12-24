@@ -5,6 +5,7 @@ namespace LLamaServerClient;
 /// </summary>
 internal interface IServerProcess
 {
+    int ChildId { get; }
     Task<int> Exit { get; }
     Task<Exception> Failure { get; }
     bool IsAlive { get; }
