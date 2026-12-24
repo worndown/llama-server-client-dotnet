@@ -1,6 +1,6 @@
-﻿namespace LLamaServerClient.DTO;
+﻿using System.Text.Json.Serialization;
 
-using System.Text.Json.Serialization;
+namespace LLamaServerClient.DTO;
 
 /// <summary>
 /// Contains a status response and optional server error details.

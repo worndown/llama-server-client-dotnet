@@ -46,7 +46,7 @@ public static class EmbeddingGenerationOptionsExtensions
                 ValidateNormalization(value);
                 if (value is { } number)
                 {
-                    (options.AdditionalProperties ??= new())[NormalizationKey] = number;
+                    (options.AdditionalProperties ??= new AdditionalPropertiesDictionary())[NormalizationKey] = number;
                 }
                 else
                 {

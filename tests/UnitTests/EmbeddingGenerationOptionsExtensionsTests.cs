@@ -104,7 +104,7 @@ public sealed class EmbeddingGenerationOptionsExtensionsTests
     {
         foreach (object invalid in new object[] { "2", 2L, 2f, true, JsonSerializer.Deserialize<JsonElement>("2") })
         {
-            EmbeddingGenerationOptions options = new() { AdditionalProperties = new() { ["embd_normalize"] = invalid } };
+            EmbeddingGenerationOptions options = new() { AdditionalProperties = new AdditionalPropertiesDictionary { ["embd_normalize"] = invalid } };
 
             ArgumentException exception = Assert.ThrowsExactly<ArgumentException>(() => _ = options.Normalization);
 
@@ -118,7 +118,7 @@ public sealed class EmbeddingGenerationOptionsExtensionsTests
     [DataRow(int.MinValue)]
     public void NormalizationGetterRejectsInvalidNativeRange(int normalization)
     {
-        EmbeddingGenerationOptions options = new() { AdditionalProperties = new() { ["embd_normalize"] = normalization } };
+        EmbeddingGenerationOptions options = new() { AdditionalProperties = new AdditionalPropertiesDictionary { ["embd_normalize"] = normalization } };
 
         ArgumentOutOfRangeException exception = Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => _ = options.Normalization);
 

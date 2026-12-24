@@ -2,14 +2,16 @@ using System.Net;
 using System.Text.Json;
 using LLamaServerClient;
 using LLamaServerClient.DTO;
+using LLamaServerClient.Embeddings;
+using LLamaServerClient.Transport;
 
 namespace UnitTests;
 
 [TestClass]
 public sealed partial class EmbeddingModelTests
 {
-    private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
     private const string SingleResponse = """[{"index":0,"embedding":[[1.25,-2.5,0]]}]""";
+    private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
 
     [TestMethod]
     [DataRow(false)]
@@ -34,8 +36,8 @@ public sealed partial class EmbeddingModelTests
     {
         using Context context = new();
         context.Respond = (_, _) => Task.FromResult(Json("""
-            [{"index":1,"embedding":[[3,4],[5,6]]},{"index":0,"embedding":[[1,2]]}]
-            """));
+                                                         [{"index":1,"embedding":[[3,4],[5,6]]},{"index":0,"embedding":[[1,2]]}]
+                                                         """));
 
         EmbeddingResponse response = await context.Model.EmbedAsync(new[] { "first", "second" }).WaitAsync(Watchdog);
 
@@ -54,8 +56,8 @@ public sealed partial class EmbeddingModelTests
     {
         using Context context = new();
         context.Respond = (_, _) => Task.FromResult(Json("""
-            [{"index":0,"embedding":[[3.4028235e38,-3.4028235e38,1e-45,-0],[0,0,0,0]]}]
-            """));
+                                                         [{"index":0,"embedding":[[3.4028235e38,-3.4028235e38,1e-45,-0],[0,0,0,0]]}]
+                                                         """));
 
         EmbeddingResponse response = await context.Model.EmbedAsync("text").WaitAsync(Watchdog);
 
@@ -100,8 +102,7 @@ public sealed partial class EmbeddingModelTests
         context.Model.SetModelStatus(ModelStatus.Unloaded);
         context.Model.SetModelStatus(status);
 
-        InvalidOperationException error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
-            () => context.Model.EmbedAsync("text").WaitAsync(Watchdog));
+        InvalidOperationException error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => context.Model.EmbedAsync("text").WaitAsync(Watchdog));
 
         StringAssert.Contains(error.Message, context.Model.Id);
         Assert.AreEqual(0, context.RequestCount);
@@ -186,8 +187,7 @@ public sealed partial class EmbeddingModelTests
         using Context context = new();
         context.Respond = (_, _) => Task.FromResult(Json(body));
 
-        await Assert.ThrowsExactlyAsync<JsonException>(
-            () => context.Model.EmbedAsync(Enumerable.Repeat("text", count)).WaitAsync(Watchdog));
+        await Assert.ThrowsExactlyAsync<JsonException>(() => context.Model.EmbedAsync(Enumerable.Repeat("text", count)).WaitAsync(Watchdog));
 
         context.Respond = (_, _) => Task.FromResult(Json(SingleResponse));
         await context.Model.EmbedAsync("text").WaitAsync(Watchdog);
@@ -203,8 +203,7 @@ public sealed partial class EmbeddingModelTests
         using Context context = new();
         context.Respond = (_, _) => Task.FromResult(Json(body, HttpStatusCode.ServiceUnavailable));
 
-        HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(
-            () => context.Model.EmbedAsync("text").WaitAsync(Watchdog));
+        HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => context.Model.EmbedAsync("text").WaitAsync(Watchdog));
 
         Assert.AreEqual(HttpStatusCode.ServiceUnavailable, error.StatusCode);
         if (body.Contains("server detail"))
@@ -222,8 +221,8 @@ public sealed partial class EmbeddingModelTests
 
     private sealed class Context : IDisposable
     {
-        private readonly CancellationTokenSource lifetime = new(Watchdog);
         private readonly RestClient client;
+        private readonly CancellationTokenSource lifetime = new(Watchdog);
         private int requestCount;
 
         public Context(string id = "test-model")
@@ -253,9 +252,10 @@ public sealed partial class EmbeddingModelTests
         public JsonElement Payload { get; private set; }
         public int RequestCount => Volatile.Read(ref this.requestCount);
         public CancellationToken LifetimeToken => this.lifetime.Token;
+
         public Func<string, CancellationToken, Task<HttpResponseMessage>> Respond { get; set; }
             = (path, _) => Task.FromResult(Json(path == "/api/embedding" ? SingleResponse : "{\"success\":true}"));
-        public void CancelLifetime() => this.lifetime.Cancel();
+
         public void Dispose()
         {
             this.lifetime.Cancel();
@@ -263,5 +263,7 @@ public sealed partial class EmbeddingModelTests
             this.client.Dispose();
             this.HttpClient.Dispose();
         }
+
+        public void CancelLifetime() => this.lifetime.Cancel();
     }
 }

@@ -1,0 +1,11 @@
+[
+  {
+    "modelId": "Qwen4-35B-A3B",
+    "requiredFeatures": ["System", "Tools", "ParallelCalls", "Reasoning", "ReasoningHistory", "Image", "Video"],
+    "nativeOptions": {
+      "top_k": 20,
+      "top_p": 0.95,
+      "min_p": 0
+    }
+  }
+]

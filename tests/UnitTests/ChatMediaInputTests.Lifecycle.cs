@@ -19,7 +19,7 @@ public sealed partial class ChatMediaInputTests
         using Context context = new();
         context.Model.InitializeModelProperties(new ModelPropsDto
         {
-            Modalities = new() { Vision = !supported, Audio = !supported, Video = !supported }
+            Modalities = new ModalitiesDto { Vision = !supported, Audio = !supported, Video = !supported }
         });
         context.Model.SetModelStatus(ModelStatus.Unloaded);
         TaskCompletionSource<HttpResponseMessage> response = NewCompletion<HttpResponseMessage>();
@@ -32,11 +32,12 @@ public sealed partial class ChatMediaInputTests
         Task load = context.Model.LoadAsync();
         await started.Task.WaitAsync(Watchdog);
         byte[] bytes = [1, 2, 3];
-        DataContent embedded = new(bytes, mime) { AdditionalProperties = new() { ["detail"] = "high" } };
+        DataContent embedded = new(bytes, mime) { AdditionalProperties = new AdditionalPropertiesDictionary { ["detail"] = "high" } };
         UriContent reference = new("https://media.invalid/original", mime);
         List<AIContent> contents = [embedded, reference];
         ChatMessage message = new(ChatRole.User, contents);
         int enumerations = 0;
+
         IEnumerable<ChatMessage> Messages()
         {
             Assert.AreEqual(1, ++enumerations);
@@ -53,7 +54,7 @@ public sealed partial class ChatMediaInputTests
         contents.Clear();
         context.Model.InitializeModelProperties(new ModelPropsDto
         {
-            Modalities = new()
+            Modalities = new ModalitiesDto
             {
                 Vision = supported && modality == ModelModalities.Image,
                 Audio = supported && modality == ModelModalities.Audio,
@@ -70,9 +71,9 @@ public sealed partial class ChatMediaInputTests
             string value = modality == ModelModalities.Image ? $"data:{mime};base64,AQID" : "AQID";
             string detail = modality == ModelModalities.Image ? ",\"detail\":\"high\"" : "";
             AssertJson($$$"""
-                [{"role":"user","content":[{"type":"{{{type}}}","{{{type}}}":{"{{{field}}}":"{{{value}}}"{{{detail}}}}},
-                  {"type":"{{{type}}}","{{{type}}}":{"url":"https://media.invalid/original"}}]}]
-                """, context.Payload["messages"]!);
+                          [{"role":"user","content":[{"type":"{{{type}}}","{{{type}}}":{"{{{field}}}":"{{{value}}}"{{{detail}}}}},
+                            {"type":"{{{type}}}","{{{type}}}":{"url":"https://media.invalid/original"}}]}]
+                          """, context.Payload["messages"]!);
             Assert.AreEqual(2, context.RequestCount);
         }
         else
@@ -80,7 +81,7 @@ public sealed partial class ChatMediaInputTests
             NotSupportedException error = await Assert.ThrowsExactlyAsync<NotSupportedException>(() => queued.WaitAsync(Watchdog));
             StringAssert.Contains(error.Message, modality.ToString());
             Assert.AreEqual(1, context.RequestCount);
-            await context.Model.GetResponseAsync([new(ChatRole.User, "next")]).WaitAsync(Watchdog);
+            await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "next")]).WaitAsync(Watchdog);
             Assert.AreEqual(2, context.RequestCount);
         }
 

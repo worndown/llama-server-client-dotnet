@@ -1,5 +1,3 @@
-using LLamaServerClient;
-
 namespace UnitTests;
 
 public sealed partial class ChatStreamingLifecycleTests
@@ -30,26 +28,49 @@ public sealed partial class ChatStreamingLifecycleTests
         CancellationTokenSource caller = kind is "enumeration" or "distinct-enumeration" ? enumeration : method;
         ControlledEnumerable holder = new();
         await using IAsyncEnumerator<int> active = context.Stream(holder).GetAsyncEnumerator();
-        if (queued) { Assert.IsTrue(await active.MoveNextAsync().AsTask().WaitAsync(Watchdog)); }
+        if (queued)
+        {
+            Assert.IsTrue(await active.MoveNextAsync().AsTask().WaitAsync(Watchdog));
+        }
+
         TaskCompletionSource blocked = NewSignal();
         ControlledEnumerable source = new()
         {
             MoveNext = (index, token) =>
             {
-                if (reading && index == 1) { return ValueTask.FromResult(true); }
+                if (reading && index == 1)
+                {
+                    return ValueTask.FromResult(true);
+                }
+
                 blocked.TrySetResult();
                 return new ValueTask<bool>(NewCompletion<bool>().Task.WaitAsync(token));
             }
         };
         await using IAsyncEnumerator<int> enumerator = context.Stream(source, methodToken).GetAsyncEnumerator(enumerationToken);
-        if (reading) { Assert.IsTrue(await enumerator.MoveNextAsync().AsTask().WaitAsync(Watchdog)); }
+        if (reading)
+        {
+            Assert.IsTrue(await enumerator.MoveNextAsync().AsTask().WaitAsync(Watchdog));
+        }
+
         Task<bool> canceled = enumerator.MoveNextAsync().AsTask();
-        if (!queued) { await blocked.Task.WaitAsync(Watchdog); }
-        else { Assert.AreEqual(0, source.FactoryCount); }
+        if (!queued)
+        {
+            await blocked.Task.WaitAsync(Watchdog);
+        }
+        else
+        {
+            Assert.AreEqual(0, source.FactoryCount);
+        }
+
         caller.Cancel();
         OperationCanceledException error = await Assert.ThrowsAsync<OperationCanceledException>(() => canceled.WaitAsync(Watchdog));
         Assert.IsTrue(error.CancellationToken.IsCancellationRequested);
-        if (!kind.StartsWith("distinct", StringComparison.Ordinal)) { Assert.AreEqual(caller.Token, error.CancellationToken); }
+        if (!kind.StartsWith("distinct", StringComparison.Ordinal))
+        {
+            Assert.AreEqual(caller.Token, error.CancellationToken);
+        }
+
         if (queued)
         {
             Assert.AreEqual(0, source.FactoryCount);
@@ -115,8 +136,7 @@ public sealed partial class ChatStreamingLifecycleTests
         context.Model.FailOperations(new IOException("terminal failure"));
         context.CancelLifetime();
         await using IAsyncEnumerator<int> enumerator = stream.GetAsyncEnumerator(kind == "enumeration" ? caller.Token : default);
-        OperationCanceledException error = await Assert.ThrowsAsync<OperationCanceledException>(
-            () => enumerator.MoveNextAsync().AsTask().WaitAsync(Watchdog));
+        OperationCanceledException error = await Assert.ThrowsAsync<OperationCanceledException>(() => enumerator.MoveNextAsync().AsTask().WaitAsync(Watchdog));
         Assert.AreEqual(caller.Token, error.CancellationToken);
         Assert.AreEqual(0, source.FactoryCount);
         Assert.AreEqual(0, source.DisposeCount);
@@ -176,7 +196,11 @@ public sealed partial class ChatStreamingLifecycleTests
             {
                 // Observe the result only after both cancellation sources have fired.
                 await release.Task;
-                if (transport == "io") { throw new IOException("read interrupted"); }
+                if (transport == "io")
+                {
+                    throw new IOException("read interrupted");
+                }
+
                 token.ThrowIfCancellationRequested();
                 return true;
             }

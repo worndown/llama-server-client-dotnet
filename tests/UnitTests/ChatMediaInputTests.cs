@@ -4,7 +4,9 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using LLamaServerClient;
+using LLamaServerClient.Chat;
 using LLamaServerClient.DTO;
+using LLamaServerClient.Transport;
 using Microsoft.Extensions.AI;
 
 namespace UnitTests;
@@ -14,10 +16,12 @@ namespace UnitTests;
 public sealed partial class ChatMediaInputTests
 {
     private const ModelModalities AllInputs = ModelModalities.Text | ModelModalities.Image | ModelModalities.Audio | ModelModalities.Video;
+
     private const string TextResponse = """
-        {"id":"chat-id","model":"test-model","created":1735689600,"choices":[
-          {"index":0,"message":{"role":"assistant","content":"answer"},"finish_reason":"stop"}]}
-        """;
+                                        {"id":"chat-id","model":"test-model","created":1735689600,"choices":[
+                                          {"index":0,"message":{"role":"assistant","content":"answer"},"finish_reason":"stop"}]}
+                                        """;
+
     private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(10);
 
     [TestMethod]
@@ -33,14 +37,14 @@ public sealed partial class ChatMediaInputTests
         byte[] bytes = [0, 1, 2, 253, 254, 255];
         DataContent media = new(bytes, mime) { Name = "ignored-name.bin" };
 
-        JsonObject payload = context.Build([new(ChatRole.User, [media])], modalities: modality);
+        JsonObject payload = context.Build([new ChatMessage(ChatRole.User, [media])], modalities: modality);
 
         string field = modality == ModelModalities.Image ? "url" : "data";
         string value = modality == ModelModalities.Image ? $"data:{mime};base64,AAEC/f7/" : "AAEC/f7/";
         AssertJson($$$"""
-            {"model":"test-model","stream":false,"messages":[{"role":"user","content":[
-              {"type":"{{{type}}}","{{{type}}}":{"{{{field}}}":"{{{value}}}"}}]}]}
-            """, payload);
+                      {"model":"test-model","stream":false,"messages":[{"role":"user","content":[
+                        {"type":"{{{type}}}","{{{type}}}":{"{{{field}}}":"{{{value}}}"}}]}]}
+                      """, payload);
         CollectionAssert.AreEqual(new byte[] { 0, 1, 2, 253, 254, 255 }, bytes);
         Assert.AreEqual("ignored-name.bin", media.Name);
         Assert.AreEqual(0, context.RequestCount);
@@ -60,12 +64,12 @@ public sealed partial class ChatMediaInputTests
         DataContent content = new(uri, mime);
         byte[] original = content.Data.ToArray();
 
-        JsonObject payload = context.Build([new(ChatRole.User, [content])]);
+        JsonObject payload = context.Build([new ChatMessage(ChatRole.User, [content])]);
 
         string field = type == "image_url" ? "url" : "data";
         AssertJson($$$"""
-            [{"role":"user","content":[{"type":"{{{type}}}","{{{type}}}":{"{{{field}}}":"{{{expected}}}"}}]}]
-            """, payload["messages"]!);
+                      [{"role":"user","content":[{"type":"{{{type}}}","{{{type}}}":{"{{{field}}}":"{{{expected}}}"}}]}]
+                      """, payload["messages"]!);
         string base64 = type == "image_url" ? expected[(expected.IndexOf(',') + 1)..] : expected;
         CollectionAssert.AreEqual(original, Convert.FromBase64String(base64));
     }
@@ -80,7 +84,7 @@ public sealed partial class ChatMediaInputTests
         byte[] bytes = Enumerable.Range(0, 258).Select(value => (byte)(value - 1)).ToArray();
         DataContent content = new(bytes.AsMemory(1, 256), mime);
 
-        JsonObject payload = context.Build([new(ChatRole.User, [content])]);
+        JsonObject payload = context.Build([new ChatMessage(ChatRole.User, [content])]);
 
         JsonNode media = payload["messages"]![0]!["content"]![0]![type]!;
         string value = media[type == "image_url" ? "url" : "data"]!.GetValue<string>();
@@ -96,7 +100,8 @@ public sealed partial class ChatMediaInputTests
     public async Task UriVariantsAreSentUnchangedWithoutDownloadingOrLoadingFiles(string mime, string type)
     {
         using Context context = new();
-        string[] uris = [
+        string[] uris =
+        [
             "http://media.invalid:80/folder/../clip%2fpart?token=A%2bB#fragment",
             "HTTPS://MEDIA.invalid:443/media%20item?X=%2F&Y=+",
             $"data:{mime};base64,AAEC/f7/",
@@ -106,13 +111,13 @@ public sealed partial class ChatMediaInputTests
         foreach (string uri in uris)
         {
             ChatResponse response = await context.Model.GetResponseAsync(
-                [new(ChatRole.User, [new UriContent(uri, mime)])]).WaitAsync(Watchdog);
+                [new ChatMessage(ChatRole.User, [new UriContent(uri, mime)])]).WaitAsync(Watchdog);
 
             Assert.AreEqual("answer", response.Text);
             AssertJson($$$"""
-                {"model":"test-model","stream":false,"messages":[{"role":"user","content":[
-                  {"type":"{{{type}}}","{{{type}}}":{"url":"{{{uri}}}"}}]}]}
-                """, context.Payload);
+                          {"model":"test-model","stream":false,"messages":[{"role":"user","content":[
+                            {"type":"{{{type}}}","{{{type}}}":{"url":"{{{uri}}}"}}]}]}
+                          """, context.Payload);
         }
 
         Assert.AreEqual(uris.Length, context.RequestCount);
@@ -129,7 +134,7 @@ public sealed partial class ChatMediaInputTests
             locked.Write(new byte[] { 1, 2, 3 });
             string uri = new Uri(path).AbsoluteUri;
 
-            await context.Model.GetResponseAsync([new(ChatRole.User, [new UriContent(uri, "image/png")])]).WaitAsync(Watchdog);
+            await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, [new UriContent(uri, "image/png")])]).WaitAsync(Watchdog);
 
             Assert.AreEqual(uri, context.Payload["messages"]![0]!["content"]![0]!["image_url"]!["url"]!.GetValue<string>());
             Assert.AreEqual(1, context.RequestCount);
@@ -154,8 +159,11 @@ public sealed partial class ChatMediaInputTests
         {
             string uri = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/media";
 
-            await context.Model.GetResponseAsync([new(ChatRole.User, [
-                new UriContent(uri, "image/png"), new UriContent(uri, "audio/wav"), new UriContent(uri, "video/mp4")])]).WaitAsync(Watchdog);
+            await context.Model.GetResponseAsync([
+                new ChatMessage(ChatRole.User, [
+                    new UriContent(uri, "image/png"), new UriContent(uri, "audio/wav"), new UriContent(uri, "video/mp4")
+                ])
+            ]).WaitAsync(Watchdog);
 
             Assert.AreEqual(0, Volatile.Read(ref connections));
             Assert.IsFalse(listener.Pending());
@@ -197,24 +205,27 @@ public sealed partial class ChatMediaInputTests
             new DataContent(new byte[] { 2 }, "video/mp4"),
             new TextContent(""),
             new DataContent(new byte[] { 3 }, "image/jpeg"),
-            new TextContent(" tail\0"), new TextContent("end")]) { AuthorName = "café 🌍" };
+            new TextContent(" tail\0"), new TextContent("end")
+        ]) { AuthorName = "café 🌍" };
 
-        JsonObject payload = context.Build([new(ChatRole.System, "instructions"), message,
-            new(ChatRole.Assistant, [new TextContent("scalar"), new TextContent(" text")])]);
+        JsonObject payload = context.Build([
+            new ChatMessage(ChatRole.System, "instructions"), message,
+            new ChatMessage(ChatRole.Assistant, [new TextContent("scalar"), new TextContent(" text")])
+        ]);
 
         AssertJson("""
-            [{"role":"system","content":"instructions"},
-             {"role":"user","name":"café 🌍","content":[
-               {"type":"text","text":" before \n"},
-               {"type":"image_url","image_url":{"url":"data:image/png;base64,AQ=="}},
-               {"type":"input_audio","input_audio":{"url":"https://media.invalid/audio"}},
-               {"type":"text","text":"between\tmore"},
-               {"type":"input_video","input_video":{"data":"Ag=="}},
-               {"type":"text","text":""},
-               {"type":"image_url","image_url":{"url":"data:image/jpeg;base64,Aw=="}},
-               {"type":"text","text":" tail\u0000end"}]},
-             {"role":"assistant","content":"scalar text"}]
-            """, payload["messages"]!);
+                   [{"role":"system","content":"instructions"},
+                    {"role":"user","name":"café 🌍","content":[
+                      {"type":"text","text":" before \n"},
+                      {"type":"image_url","image_url":{"url":"data:image/png;base64,AQ=="}},
+                      {"type":"input_audio","input_audio":{"url":"https://media.invalid/audio"}},
+                      {"type":"text","text":"between\tmore"},
+                      {"type":"input_video","input_video":{"data":"Ag=="}},
+                      {"type":"text","text":""},
+                      {"type":"image_url","image_url":{"url":"data:image/jpeg;base64,Aw=="}},
+                      {"type":"text","text":" tail\u0000end"}]},
+                    {"role":"assistant","content":"scalar text"}]
+                   """, payload["messages"]!);
         Assert.HasCount(12, message.Contents);
     }
 
@@ -230,25 +241,30 @@ public sealed partial class ChatMediaInputTests
     public void ImageDetailIsPreservedOnlyWhenSupplied(bool reference, string? detail)
     {
         using Context context = new();
-        AIContent content = reference ? new UriContent("https://media.invalid/image", "image/png")
+        AIContent content = reference
+            ? new UriContent("https://media.invalid/image", "image/png")
             : new DataContent(new byte[] { 1 }, "image/png");
-        content.AdditionalProperties = new() { ["detail"] = detail, ["unrelated"] = "ignored" };
+        content.AdditionalProperties = new AdditionalPropertiesDictionary { ["detail"] = detail, ["unrelated"] = "ignored" };
 
-        JsonObject payload = context.Build([new(ChatRole.User, [content])]);
+        JsonObject payload = context.Build([new ChatMessage(ChatRole.User, [content])]);
 
         string url = reference ? "https://media.invalid/image" : "data:image/png;base64,AQ==";
         AssertJson($$$"""
-            [{"role":"user","content":[{"type":"image_url","image_url":{"url":"{{{url}}}","detail":{{{JsonSerializer.Serialize(detail)}}}}}]}]
-            """, payload["messages"]!);
+                      [{"role":"user","content":[{"type":"image_url","image_url":{"url":"{{{url}}}","detail":{{{JsonSerializer.Serialize(detail)}}}}}]}]
+                      """, payload["messages"]!);
     }
 
     private static void AssertJson(string expected, JsonNode actual)
         => Assert.IsTrue(JsonNode.DeepEquals(JsonNode.Parse(expected), actual), $"Unexpected payload: {actual.ToJsonString()}");
 
+    private static HttpResponseMessage Json(string body) => new(HttpStatusCode.OK) { Content = new StringContent(body) };
+    private static TaskCompletionSource<T> NewCompletion<T>() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     private sealed class Context : IDisposable
     {
-        private readonly HttpClient httpClient;
         private readonly RestClient client;
+        private readonly HttpClient httpClient;
         private readonly CancellationTokenSource lifetime = new(Watchdog);
         private int requestCount;
 
@@ -265,19 +281,17 @@ public sealed partial class ChatMediaInputTests
             }));
             this.client = new RestClient(new Uri("http://localhost/"), null, this.httpClient);
             this.Model = new ChatCompletionModel("test-model", this.client, this.lifetime.Token);
-            this.Model.InitializeModelProperties(new ModelPropsDto { Modalities = new() { Vision = true, Audio = true, Video = true } });
+            this.Model.InitializeModelProperties(new ModelPropsDto { Modalities = new ModalitiesDto { Vision = true, Audio = true, Video = true } });
         }
 
         public ChatCompletionModel Model { get; }
         public JsonObject Payload { get; private set; } = new();
         public int RequestCount => Volatile.Read(ref this.requestCount);
+
         public Func<string, CancellationToken, Task<HttpResponseMessage>> Respond { get; set; }
             = (path, _) => Task.FromResult(Json(path == "/v1/chat/completions"
                 ? TextResponse
                 : "{\"success\":true}"));
-
-        public JsonObject Build(IEnumerable<ChatMessage> messages, ChatOptions? options = null, bool streaming = false, ModelModalities modalities = AllInputs)
-            => new ChatCompletionRequestBuilder(this.Model, messages, options, streaming).Build(modalities);
 
         public void Dispose()
         {
@@ -286,9 +300,8 @@ public sealed partial class ChatMediaInputTests
             this.client.Dispose();
             this.httpClient.Dispose();
         }
-    }
 
-    private static HttpResponseMessage Json(string body) => new(HttpStatusCode.OK) { Content = new StringContent(body) };
-    private static TaskCompletionSource<T> NewCompletion<T>() => new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public JsonObject Build(IEnumerable<ChatMessage> messages, ChatOptions? options = null, bool streaming = false, ModelModalities modalities = AllInputs)
+            => new ChatCompletionRequestBuilder(this.Model, messages, options, streaming).Build(modalities);
+    }
 }

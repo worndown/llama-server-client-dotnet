@@ -14,15 +14,16 @@ public sealed partial class ChatToolsAndJsonTests
     public async Task SameFunctionCallsAndResultAssociation(bool streaming, string variant)
     {
         const string firstCall = """
-            {"id":"first-call/Original","type":"function","function":{"name":"calculate","arguments":"{\"a\":17,\"b\":25}"}}
-            """;
+                                 {"id":"first-call/Original","type":"function","function":{"name":"calculate","arguments":"{\"a\":17,\"b\":25}"}}
+                                 """;
         const string secondCall = """
-            {"id":"second-call/Original","type":"function","function":{"name":"calculate","arguments":"{\"a\":8,\"b\":9}"}}
-            """;
+                                  {"id":"second-call/Original","type":"function","function":{"name":"calculate","arguments":"{\"a\":8,\"b\":9}"}}
+                                  """;
+
         // The SDK must preserve server text, even when it assigns the sums incorrectly.
         const string finalText = """
-            {"first":17,"second":42,"receipt":"CALC-CEDAR-91"}
-            """;
+                                 {"first":17,"second":42,"receipt":"CALC-CEDAR-91"}
+                                 """;
         bool reversed = variant == "reversed";
         using Context context = new();
         JsonObject finalEnvelope = JsonNode.Parse(TextResponse)!.AsObject();
@@ -33,8 +34,11 @@ public sealed partial class ChatToolsAndJsonTests
         context.Respond = request => streaming ? AsEventStream(responses[request - 1]) : responses[request - 1];
         ChatOptions options = new()
         {
-            Tools = [AIFunctionFactory.CreateDeclaration("calculate", "Add two integers.",
-                JsonSerializer.Deserialize<JsonElement>("""{"type":"object","properties":{"a":{"type":"integer"},"b":{"type":"integer"}},"required":["a","b"]}"""))],
+            Tools =
+            [
+                AIFunctionFactory.CreateDeclaration("calculate", "Add two integers.",
+                    JsonSerializer.Deserialize<JsonElement>("""{"type":"object","properties":{"a":{"type":"integer"},"b":{"type":"integer"}},"required":["a","b"]}"""))
+            ],
             ToolMode = ChatToolMode.Auto,
             AllowMultipleToolCalls = reversed
         };
@@ -53,17 +57,17 @@ public sealed partial class ChatToolsAndJsonTests
         if (reversed)
         {
             AssertAssociationCall(calls[1], secondCall);
-            history.Add(new(ChatRole.Tool, [AssociationResult(calls[1]), AssociationResult(calls[0])]));
+            history.Add(new ChatMessage(ChatRole.Tool, [AssociationResult(calls[1]), AssociationResult(calls[0])]));
         }
         else
         {
-            history.Add(new(ChatRole.Tool, [AssociationResult(calls[0])]));
+            history.Add(new ChatMessage(ChatRole.Tool, [AssociationResult(calls[0])]));
             ChatResponse second = await InferAsync();
             Assert.AreEqual(ChatFinishReason.ToolCalls, second.FinishReason);
             FunctionCallContent call = second.Messages[0].Contents.OfType<FunctionCallContent>().Single();
             AssertAssociationCall(call, secondCall);
             history.AddRange(second.Messages);
-            history.Add(new(ChatRole.Tool, [AssociationResult(call)]));
+            history.Add(new ChatMessage(ChatRole.Tool, [AssociationResult(call)]));
         }
 
         options.ToolMode = ChatToolMode.None;
@@ -76,22 +80,24 @@ public sealed partial class ChatToolsAndJsonTests
         AssertJson("""[{"role":"user","content":"Call calculate twice: (17,25) and (8,9)."}]""",
             context.Payloads[0]["messages"]!);
         JsonNode finalHistory = ParseHistoryArguments(context.Payloads[^1]["messages"]!);
-        AssertJson(reversed ? """
-            [{"role":"user","content":"Call calculate twice: (17,25) and (8,9)."},
-             {"role":"assistant","content":"","tool_calls":[
-               {"id":"first-call/Original","type":"function","function":{"name":"calculate","arguments":{"a":17,"b":25}}},
-               {"id":"second-call/Original","type":"function","function":{"name":"calculate","arguments":{"a":8,"b":9}}}]},
-             {"role":"tool","tool_call_id":"second-call/Original","content":"{\"sum\":17,\"receipt\":\"CALC-CEDAR-91\"}"},
-             {"role":"tool","tool_call_id":"first-call/Original","content":"{\"sum\":42,\"receipt\":\"CALC-CEDAR-91\"}"}]
-            """ : """
-            [{"role":"user","content":"Call calculate twice: (17,25) and (8,9)."},
-             {"role":"assistant","content":"","tool_calls":[
-               {"id":"first-call/Original","type":"function","function":{"name":"calculate","arguments":{"a":17,"b":25}}}]},
-             {"role":"tool","tool_call_id":"first-call/Original","content":"{\"sum\":42,\"receipt\":\"CALC-CEDAR-91\"}"},
-             {"role":"assistant","content":"","tool_calls":[
-               {"id":"second-call/Original","type":"function","function":{"name":"calculate","arguments":{"a":8,"b":9}}}]},
-             {"role":"tool","tool_call_id":"second-call/Original","content":"{\"sum\":17,\"receipt\":\"CALC-CEDAR-91\"}"}]
-            """, finalHistory);
+        AssertJson(reversed
+            ? """
+              [{"role":"user","content":"Call calculate twice: (17,25) and (8,9)."},
+               {"role":"assistant","content":"","tool_calls":[
+                 {"id":"first-call/Original","type":"function","function":{"name":"calculate","arguments":{"a":17,"b":25}}},
+                 {"id":"second-call/Original","type":"function","function":{"name":"calculate","arguments":{"a":8,"b":9}}}]},
+               {"role":"tool","tool_call_id":"second-call/Original","content":"{\"sum\":17,\"receipt\":\"CALC-CEDAR-91\"}"},
+               {"role":"tool","tool_call_id":"first-call/Original","content":"{\"sum\":42,\"receipt\":\"CALC-CEDAR-91\"}"}]
+              """
+            : """
+              [{"role":"user","content":"Call calculate twice: (17,25) and (8,9)."},
+               {"role":"assistant","content":"","tool_calls":[
+                 {"id":"first-call/Original","type":"function","function":{"name":"calculate","arguments":{"a":17,"b":25}}}]},
+               {"role":"tool","tool_call_id":"first-call/Original","content":"{\"sum\":42,\"receipt\":\"CALC-CEDAR-91\"}"},
+               {"role":"assistant","content":"","tool_calls":[
+                 {"id":"second-call/Original","type":"function","function":{"name":"calculate","arguments":{"a":8,"b":9}}}]},
+               {"role":"tool","tool_call_id":"second-call/Original","content":"{\"sum\":17,\"receipt\":\"CALC-CEDAR-91\"}"}]
+              """, finalHistory);
         if (!reversed)
         {
             AssertJson(new JsonArray(finalHistory.AsArray().Take(3).Select(message => message!.DeepClone()).ToArray()).ToJsonString(),
@@ -122,6 +128,7 @@ public sealed partial class ChatToolsAndJsonTests
         Assert.IsNull(call.Exception);
         AssertJson(raw["function"]!["arguments"]!.GetValue<string>(), JsonSerializer.SerializeToNode(call.Arguments)!);
         JsonNode original = JsonSerializer.SerializeToNode(call.RawRepresentation)!;
+
         // Streamed call representations also retain their SSE index.
         original.AsObject().Remove("index");
         AssertJson(expected, original);
@@ -142,7 +149,10 @@ public sealed partial class ChatToolsAndJsonTests
         string finish = choice["finish_reason"]!.GetValue<string>();
         if (message["tool_calls"] is JsonArray calls)
         {
-            for (int i = 0; i < calls.Count; i++) { calls[i]!["index"] = i; }
+            for (int i = 0; i < calls.Count; i++)
+            {
+                calls[i]!["index"] = i;
+            }
         }
 
         choice.AsObject().Remove("message");

@@ -1,6 +1,6 @@
-﻿namespace LLamaServerClient.Extensions;
+﻿using LLamaServerClient.DTO;
 
-using LLamaServerClient.DTO;
+namespace LLamaServerClient.Extensions;
 
 /// <summary>
 /// Converts server DTOs to public contract types.
@@ -122,4 +122,3 @@ internal static class DtoExtensions
         return result;
     }
 }
-

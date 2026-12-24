@@ -21,8 +21,7 @@ public sealed partial class ChatStreamingLifecycleTests
         context.Model.SetModelStatus(ModelStatus.Unloaded);
         context.Model.SetModelStatus(status);
         await using IAsyncEnumerator<int> enumerator = stream.GetAsyncEnumerator();
-        InvalidOperationException error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
-            () => enumerator.MoveNextAsync().AsTask().WaitAsync(Watchdog));
+        InvalidOperationException error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => enumerator.MoveNextAsync().AsTask().WaitAsync(Watchdog));
         StringAssert.Contains(error.Message, context.Model.Id);
         Assert.AreEqual(0, source.FactoryCount);
         context.Model.InitializeModelProperties(new ModelPropsDto());
@@ -37,7 +36,11 @@ public sealed partial class ChatStreamingLifecycleTests
         using Context context = new();
         ControlledEnumerable source = new();
         IAsyncEnumerable<int> stream = context.Stream(source);
-        if (load) { context.Model.SetModelStatus(ModelStatus.Unloaded); }
+        if (load)
+        {
+            context.Model.SetModelStatus(ModelStatus.Unloaded);
+        }
+
         TaskCompletionSource started = NewSignal();
         context.Respond = (_, _) =>
         {
@@ -58,7 +61,11 @@ public sealed partial class ChatStreamingLifecycleTests
                 Modalities = new ModalitiesDto { Vision = true, Audio = true, Video = true }
             });
         }
-        else { context.Model.SetModelStatus(ModelStatus.Unloaded); }
+        else
+        {
+            context.Model.SetModelStatus(ModelStatus.Unloaded);
+        }
+
         await lifecycle.WaitAsync(Watchdog);
         if (load)
         {

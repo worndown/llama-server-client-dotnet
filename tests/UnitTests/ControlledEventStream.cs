@@ -14,12 +14,28 @@ internal sealed class ControlledEventStream : Stream
     public Task? CancellationCleanup { get; set; }
     public bool Disposed { get; private set; }
     public int MaximumReadSize { get; set; } = int.MaxValue;
+
+    public override bool CanRead => true;
+    public override bool CanSeek => false;
+    public override bool CanWrite => false;
+    public override long Length => throw new NotSupportedException();
+
+    public override long Position
+    {
+        get => throw new NotSupportedException();
+        set => throw new NotSupportedException();
+    }
+
     public void PublishRaw(string value) => Assert.IsTrue(this.chunks.Writer.TryWrite(Encoding.UTF8.GetBytes(value)));
+
     public void Publish(string json) => this.PublishRaw(
         $"data: {json.Replace("\r\n", "\n").Replace("\n", "\ndata: ")}\n\n");
+
     public void Lifecycle(string model, string status) => this.Publish(
         $$$"""{"model":"{{{model}}}","event":"model_status","data":{"status":"{{{status}}}","exit_code":0}}""");
+
     public void Complete(Exception? error = null) => this.chunks.Writer.TryComplete(error);
+
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
         this.ReadStarted.TrySetResult();
@@ -60,21 +76,17 @@ internal sealed class ControlledEventStream : Stream
 
     public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
         => this.ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+    public override void Flush() => throw new NotSupportedException();
+    public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
     protected override void Dispose(bool disposing)
     {
         this.Disposed = true;
         this.Complete();
         base.Dispose(disposing);
     }
-
-    public override bool CanRead => true;
-    public override bool CanSeek => false;
-    public override bool CanWrite => false;
-    public override long Length => throw new NotSupportedException();
-    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-    public override void Flush() => throw new NotSupportedException();
-    public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-    public override void SetLength(long value) => throw new NotSupportedException();
-    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 }

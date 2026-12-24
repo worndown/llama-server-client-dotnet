@@ -1,6 +1,8 @@
 using System.Net;
 using LLamaServerClient;
+using LLamaServerClient.Chat;
 using LLamaServerClient.DTO;
+using LLamaServerClient.Transport;
 
 namespace UnitTests;
 
@@ -29,6 +31,7 @@ public sealed partial class ChatStreamingLifecycleTests
             Assert.AreEqual(42, enumerator.Current);
             Assert.AreEqual(iteration, source.FactoryCount);
             Assert.AreEqual(iteration, source.EnumeratorCount);
+
             // The runner advances only when the consumer asks for another item.
             Assert.AreEqual(2 * iteration - 1, source.MoveCount);
             Assert.AreEqual(source.FactoryToken, source.EnumerationToken);
@@ -122,8 +125,15 @@ public sealed partial class ChatStreamingLifecycleTests
         Assert.IsFalse(lifecycle.IsCompleted);
         Assert.AreEqual(0, context.RequestCount);
         cleanup.SetResult();
-        if (exit == "failure") { await Assert.ThrowsExactlyAsync<IOException>(() => finish.WaitAsync(Watchdog)); }
-        else { await finish.WaitAsync(Watchdog); }
+        if (exit == "failure")
+        {
+            await Assert.ThrowsExactlyAsync<IOException>(() => finish.WaitAsync(Watchdog));
+        }
+        else
+        {
+            await finish.WaitAsync(Watchdog);
+        }
+
         await lifecycle.WaitAsync(Watchdog);
         Assert.AreEqual(1, context.RequestCount);
         Assert.AreEqual(1, source.DisposeCount);
@@ -177,7 +187,11 @@ public sealed partial class ChatStreamingLifecycleTests
         {
             this.EnumeratorCount++;
             this.EnumerationToken = cancellationToken;
-            if (this.EnumerationFailure is { } error) { throw error; }
+            if (this.EnumerationFailure is { } error)
+            {
+                throw error;
+            }
+
             return new Enumerator(this, cancellationToken);
         }
 
@@ -185,6 +199,7 @@ public sealed partial class ChatStreamingLifecycleTests
         {
             private int index;
             public int Current => source.ReadCurrent();
+
             public ValueTask<bool> MoveNextAsync()
             {
                 source.MoveCount++;
@@ -196,17 +211,24 @@ public sealed partial class ChatStreamingLifecycleTests
             {
                 source.DisposeCount++;
                 source.DisposeStarted.TrySetResult();
-                if (source.Cleanup is { } cleanup) { await cleanup; }
-                if (source.DisposeFailure is { } error) { throw error; }
+                if (source.Cleanup is { } cleanup)
+                {
+                    await cleanup;
+                }
+
+                if (source.DisposeFailure is { } error)
+                {
+                    throw error;
+                }
             }
         }
     }
 
     private sealed class Context : IDisposable
     {
-        private readonly CancellationTokenSource lifetime = new(Watchdog);
-        private readonly HttpClient httpClient;
         private readonly RestClient client;
+        private readonly HttpClient httpClient;
+        private readonly CancellationTokenSource lifetime = new(Watchdog);
         private int requestCount;
 
         public Context()
@@ -224,8 +246,18 @@ public sealed partial class ChatStreamingLifecycleTests
         public ChatCompletionModel Model { get; }
         public int RequestCount => Volatile.Read(ref this.requestCount);
         public CancellationToken LifetimeToken => this.lifetime.Token;
+
         public Func<string, CancellationToken, Task<HttpResponseMessage>> Respond { get; set; }
             = (_, _) => Task.FromResult(Json("{\"success\":true}"));
+
+        public void Dispose()
+        {
+            this.lifetime.Cancel();
+            this.lifetime.Dispose();
+            this.client.Dispose();
+            this.httpClient.Dispose();
+        }
+
         public IAsyncEnumerable<int> Stream(ControlledEnumerable source, CancellationToken callerToken = default)
             => this.Model.RunStreamingRequestAsync((modalities, marker, token) =>
             {
@@ -235,15 +267,10 @@ public sealed partial class ChatStreamingLifecycleTests
                 source.FactoryToken = token;
                 return source;
             }, callerToken);
+
         public Task<int> RequestAsync(CancellationToken callerToken = default)
             => this.Model.RunRequestAsync((_, _, _) => Task.FromResult(1), callerToken);
+
         public void CancelLifetime() => this.lifetime.Cancel();
-        public void Dispose()
-        {
-            this.lifetime.Cancel();
-            this.lifetime.Dispose();
-            this.client.Dispose();
-            this.httpClient.Dispose();
-        }
     }
 }

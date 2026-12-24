@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using LLamaServerClient;
+using LLamaServerClient.Chat;
 using Microsoft.Extensions.AI;
 
 namespace UnitTests;
@@ -13,18 +14,20 @@ public sealed partial class ChatReasoningTests
         using Context context = new();
         Dictionary<string, object?> arguments = new() { ["City"] = "café 🌍" };
         ChatMessage assistant = new(ChatRole.Assistant,
-            [new TextReasoningContent(" first "), new TextContent("Answer "),
-             new FunctionCallContent("call-original/ID", "GetWeather", arguments),
-             new TextReasoningContent("second\n"), new TextContent("text"),
-             new FunctionCallContent("other-ID", "Parameterless")]) { AuthorName = "assistant author" };
+        [
+            new TextReasoningContent(" first "), new TextContent("Answer "),
+            new FunctionCallContent("call-original/ID", "GetWeather", arguments),
+            new TextReasoningContent("second\n"), new TextContent("text"),
+            new FunctionCallContent("other-ID", "Parameterless")
+        ]) { AuthorName = "assistant author" };
 
         JsonObject payload = context.Build([assistant]);
 
         AssertJson("""
-            [{"role":"assistant","name":"assistant author","content":"Answer text","reasoning_content":" first second\n",
-              "tool_calls":[{"id":"call-original/ID","type":"function","function":{"name":"GetWeather","arguments":"{\"City\":\"caf\\u00E9 \\uD83C\\uDF0D\"}"}},
-                            {"id":"other-ID","type":"function","function":{"name":"Parameterless","arguments":"{}"}}]}]
-            """, payload["messages"]!);
+                   [{"role":"assistant","name":"assistant author","content":"Answer text","reasoning_content":" first second\n",
+                     "tool_calls":[{"id":"call-original/ID","type":"function","function":{"name":"GetWeather","arguments":"{\"City\":\"caf\\u00E9 \\uD83C\\uDF0D\"}"}},
+                                   {"id":"other-ID","type":"function","function":{"name":"Parameterless","arguments":"{}"}}]}]
+                   """, payload["messages"]!);
         Assert.HasCount(6, assistant.Contents);
         Assert.AreEqual(" first ", ((TextReasoningContent)assistant.Contents[0]).Text);
         Assert.AreEqual("café 🌍", arguments["City"]);
@@ -38,7 +41,7 @@ public sealed partial class ChatReasoningTests
         using Context context = new();
         TextReasoningContent reasoning = new(Thoughts) { ProtectedData = protectedData };
 
-        JsonObject payload = context.Build([new(ChatRole.Assistant, [reasoning])]);
+        JsonObject payload = context.Build([new ChatMessage(ChatRole.Assistant, [reasoning])]);
 
         Assert.AreEqual("", payload["messages"]![0]!["content"]!.GetValue<string>());
         Assert.AreEqual(Thoughts, payload["messages"]![0]!["reasoning_content"]!.GetValue<string>());
@@ -50,11 +53,11 @@ public sealed partial class ChatReasoningTests
     {
         using Context context = new();
         JsonObject payload = context.Build(
-            [new(ChatRole.Assistant, [new TextReasoningContent("")]), new(ChatRole.Assistant, "Answer")]);
+            [new ChatMessage(ChatRole.Assistant, [new TextReasoningContent("")]), new ChatMessage(ChatRole.Assistant, "Answer")]);
 
         AssertJson("""
-            [{"role":"assistant","content":"","reasoning_content":""},{"role":"assistant","content":"Answer"}]
-            """, payload["messages"]!);
+                   [{"role":"assistant","content":"","reasoning_content":""},{"role":"assistant","content":"Answer"}]
+                   """, payload["messages"]!);
     }
 
     [TestMethod]
@@ -85,7 +88,7 @@ public sealed partial class ChatReasoningTests
         using Context context = new();
 
         Assert.ThrowsExactly<ArgumentException>(() => context.Build(
-            [new(new ChatRole(role), [new TextReasoningContent("thinking")])]));
+            [new ChatMessage(new ChatRole(role), [new TextReasoningContent("thinking")])]));
     }
 
     [TestMethod]
@@ -95,8 +98,10 @@ public sealed partial class ChatReasoningTests
     {
         using Context context = new();
 
-        Assert.ThrowsExactly<ArgumentException>(() => context.Build([new(ChatRole.Assistant,
-            [new TextReasoningContent(reasoning), new FunctionResultContent("call", "result")])]));
+        Assert.ThrowsExactly<ArgumentException>(() => context.Build([
+            new ChatMessage(ChatRole.Assistant,
+                [new TextReasoningContent(reasoning), new FunctionResultContent("call", "result")])
+        ]));
     }
 
     [TestMethod]
@@ -109,6 +114,7 @@ public sealed partial class ChatReasoningTests
         FunctionCallContent call = new("original-ID", "Parameterless");
         ChatMessage assistant = new(ChatRole.Assistant, [firstReasoning, answer, secondReasoning, call]);
         int enumerations = 0;
+
         IEnumerable<ChatMessage> Messages()
         {
             Assert.AreEqual(1, ++enumerations);
@@ -139,13 +145,13 @@ public sealed partial class ChatReasoningTests
     {
         using Context context = new();
         context.Respond = request => request == 1 ? Response("Checking.", Thoughts, ToolCall) : TextResponse;
-        ChatOptions options = new() { Reasoning = new() { Output = ReasoningOutput.Full } };
+        ChatOptions options = new() { Reasoning = new ReasoningOptions { Output = ReasoningOutput.Full } };
         List<ChatMessage> history = [new(ChatRole.User, "weather")];
 
         ChatResponse first = await context.Model.GetResponseAsync(history, options).WaitAsync(Watchdog);
         FunctionCallContent call = first.Messages[0].Contents.OfType<FunctionCallContent>().Single();
         history.AddRange(first.Messages);
-        history.Add(new(ChatRole.Tool, [new FunctionResultContent(call.CallId, "21°C")]));
+        history.Add(new ChatMessage(ChatRole.Tool, [new FunctionResultContent(call.CallId, "21°C")]));
         ChatResponse second = await context.Model.GetResponseAsync(history, options).WaitAsync(Watchdog);
 
         Assert.AreEqual("Done", second.Text);

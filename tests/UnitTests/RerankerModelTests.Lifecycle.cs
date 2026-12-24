@@ -2,6 +2,8 @@ using System.Net;
 using System.Text.Json;
 using LLamaServerClient;
 using LLamaServerClient.DTO;
+using LLamaServerClient.Reranking;
+using LLamaServerClient.Server;
 
 namespace UnitTests;
 
@@ -72,7 +74,11 @@ public sealed partial class RerankerModelTests
         TaskCompletionSource started = NewSignal();
         context.Respond = (path, _) =>
         {
-            if (path != "/api/reranking") { started.SetResult(); }
+            if (path != "/api/reranking")
+            {
+                started.SetResult();
+            }
+
             return Task.FromResult(Json(path == "/api/reranking" ? SingleResponse : "{\"success\":true}"));
         };
 
@@ -81,8 +87,15 @@ public sealed partial class RerankerModelTests
         Task reranking = context.Model.RerankAsync("query", "text");
         Assert.IsFalse(reranking.IsCompleted);
         Assert.AreEqual(1, context.RequestCount);
-        if (load) { context.Model.InitializeModelProperties(new ModelPropsDto()); }
-        else { context.Model.SetModelStatus(ModelStatus.Unloaded); }
+        if (load)
+        {
+            context.Model.InitializeModelProperties(new ModelPropsDto());
+        }
+        else
+        {
+            context.Model.SetModelStatus(ModelStatus.Unloaded);
+        }
+
         await lifecycle.WaitAsync(Watchdog);
         if (load)
         {
@@ -172,7 +185,11 @@ public sealed partial class RerankerModelTests
         TaskCompletionSource started = NewSignal();
         context.Respond = (path, _) =>
         {
-            if (path == "/api/models/load") { started.SetResult(); }
+            if (path == "/api/models/load")
+            {
+                started.SetResult();
+            }
+
             return Task.FromResult(Json(path == "/api/reranking" ? SingleResponse : "{\"success\":true}"));
         };
 
@@ -254,8 +271,7 @@ public sealed partial class RerankerModelTests
         context.Model.FailOperations(new IOException("terminal failure"));
         context.CancelLifetime();
 
-        OperationCanceledException error = await Assert.ThrowsAsync<OperationCanceledException>(
-            () => context.Model.RerankAsync("query", "text", caller.Token).WaitAsync(Watchdog));
+        OperationCanceledException error = await Assert.ThrowsAsync<OperationCanceledException>(() => context.Model.RerankAsync("query", "text", caller.Token).WaitAsync(Watchdog));
 
         Assert.AreEqual(caller.Token, error.CancellationToken);
         Assert.AreEqual(0, context.RequestCount);
@@ -273,6 +289,7 @@ public sealed partial class RerankerModelTests
         context.Respond = async (_, token) =>
         {
             started.SetResult();
+
             // Delay observing cancellation until both sources have been canceled.
             await release.Task;
             token.ThrowIfCancellationRequested();
@@ -283,7 +300,11 @@ public sealed partial class RerankerModelTests
         await started.Task.WaitAsync(Watchdog);
         IOException original = new("terminal failure");
         context.Model.FailOperations(original);
-        if (cancelCaller) { caller.Cancel(); }
+        if (cancelCaller)
+        {
+            caller.Cancel();
+        }
+
         release.SetResult();
         if (cancelCaller)
         {
@@ -309,10 +330,17 @@ public sealed partial class RerankerModelTests
         context.Respond = async (_, token) =>
         {
             started.SetResult();
-            try { await Task.Delay(Timeout.InfiniteTimeSpan, token); }
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            }
             catch (OperationCanceledException)
             {
-                if (kind == "canceled") { throw; }
+                if (kind == "canceled")
+                {
+                    throw;
+                }
+
                 throw kind switch
                 {
                     "io" => new IOException("interrupted request"),
@@ -345,8 +373,7 @@ public sealed partial class RerankerModelTests
             return Json(SingleResponse);
         };
 
-        OperationCanceledException error = await Assert.ThrowsAsync<OperationCanceledException>(
-            () => context.Model.RerankAsync("query", "text").WaitAsync(Watchdog));
+        OperationCanceledException error = await Assert.ThrowsAsync<OperationCanceledException>(() => context.Model.RerankAsync("query", "text").WaitAsync(Watchdog));
 
         Assert.IsInstanceOfType<TimeoutException>(error.InnerException);
         context.Respond = (_, _) => Task.FromResult(Json(SingleResponse));
@@ -368,8 +395,7 @@ public sealed partial class RerankerModelTests
             switch (request.RequestUri!.AbsolutePath)
             {
                 case "/props": return Json(request.RequestUri.Query.Length == 0 ? "{\"role\":\"router\"}" : "{}");
-                case "/models": return Json(Volatile.Read(ref invalidSnapshot) != 0 ? "{\"data\":null}" :
-                    """{"data":[{"id":"reranking-model","status":{"value":"sleeping"},"architecture":{"input_modalities":["text"]}}]}""");
+                case "/models": return Json(Volatile.Read(ref invalidSnapshot) != 0 ? "{\"data\":null}" : """{"data":[{"id":"reranking-model","status":{"value":"sleeping"},"architecture":{"input_modalities":["text"]}}]}""");
                 case "/models/sse": return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(events) };
                 case "/reranking":
                     Interlocked.Increment(ref rerankingRequests);
@@ -382,6 +408,7 @@ public sealed partial class RerankerModelTests
         await using LLamaServer server = await LLamaServer.ConnectAsync(new Uri("http://localhost/"), httClient: httpClient);
         await events.ReadStarted.Task.WaitAsync(Watchdog);
         RerankerModel model = (RerankerModel)server.Models[0];
+
         // /props initializes Loaded; only the startup snapshot publishes Sleeping after applying model metadata.
         await UntilAsync(() => model.IsSleeping && model.PropertiesInitialized);
         Task active = model.RerankAsync("query", "text");
@@ -415,6 +442,7 @@ public sealed partial class RerankerModelTests
             if (kind == "remove")
             {
                 StringAssert.Contains(failure.Message, "no longer listed");
+
                 // Request cancellation can complete before the updated registry is published.
                 await UntilAsync(() => server.Models.Count == 0);
                 Assert.AreEqual(0, server.Models.Count);
@@ -433,13 +461,23 @@ public sealed partial class RerankerModelTests
     private static async Task UntilAsync(Func<bool> predicate)
     {
         using CancellationTokenSource watchdog = new(Watchdog);
-        while (!predicate()) { await Task.Delay(1, watchdog.Token); }
+        while (!predicate())
+        {
+            await Task.Delay(1, watchdog.Token);
+        }
     }
 
     private static async Task<Exception> CaptureFailureAsync(Task task)
     {
-        try { await task.WaitAsync(Watchdog); }
-        catch (Exception error) { return error; }
+        try
+        {
+            await task.WaitAsync(Watchdog);
+        }
+        catch (Exception error)
+        {
+            return error;
+        }
+
         throw new AssertFailedException("The request should have failed.");
     }
 }

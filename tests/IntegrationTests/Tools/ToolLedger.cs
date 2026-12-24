@@ -6,12 +6,21 @@ public sealed record ToolInvocation(string CallId, string Name, JsonElement Argu
 
 public sealed class ToolLedger
 {
-    private readonly Lock gate = new();
     private readonly List<ToolInvocation> entries = [];
+    private readonly Lock gate = new();
     private int consecutiveErrors;
-    
-    public IReadOnlyList<ToolInvocation> Entries { get { lock (this.gate) { return this.entries.ToArray(); } } }
-    
+
+    public IReadOnlyList<ToolInvocation> Entries
+    {
+        get
+        {
+            lock (this.gate)
+            {
+                return this.entries.ToArray();
+            }
+        }
+    }
+
     internal void Add(ToolInvocation invocation)
     {
         lock (this.gate)

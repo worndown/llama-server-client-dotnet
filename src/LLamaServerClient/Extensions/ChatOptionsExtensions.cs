@@ -47,7 +47,7 @@ public static class ChatOptionsExtensions
                 ValidateMinP(value);
                 if (value is { } number)
                 {
-                    (options.AdditionalProperties ??= new())[MinPKey] = number;
+                    (options.AdditionalProperties ??= new AdditionalPropertiesDictionary())[MinPKey] = number;
                 }
                 else
                 {

@@ -5,18 +5,37 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using LLamaServerClient;
+using LLamaServerClient.Chat;
 using LLamaServerClient.DTO;
+using LLamaServerClient.Server;
+using LLamaServerClient.Transport;
 
 namespace UnitTests;
 
 [TestClass]
 public sealed class ModelEventTests
 {
+    private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
+
+    private static readonly string[] UnsupportedEventJson =
+    [
+        """{"model":"test-model","event":"download_progress","data":{"https://example/model.gguf":{"done":195963406,"total":219307424}}}""",
+        """{"model":"test-model","event":"model_memory","data":{"status":"measured","min":{},"max":{},"effective":null}}""",
+        """{"model":"test-model","event":"model_memory","data":{"status":"loaded"}}""",
+        """{"event":"future_event"}""",
+        """{"model":"not-listed","event":"future_event","data":{"status":"unloaded","exit_code":0}}""",
+        """{"model":42,"event":"future_event","data":"opaque"}""",
+        """{"model":"test-model","event":"loaded","data":{"status":"loaded"}}"""
+    ];
+
     public static IEnumerable<object[]> DocumentedLifecycleData =>
         from eventName in new[] { "model_status", "status_change" }
         from status in new[] { "loaded", "loading", "unloaded", "sleeping", "downloading", "incomplete" }
         from uppercase in new[] { false, true }
         select new object[] { eventName, uppercase ? status.ToUpperInvariant() : status };
+
+    public static IEnumerable<object[]> UnsupportedEventData =>
+        UnsupportedEventJson.Select(json => new object[] { json });
 
     [TestMethod]
     [DynamicData(nameof(DocumentedLifecycleData))]
@@ -77,20 +96,6 @@ public sealed class ModelEventTests
         Assert.AreEqual(5, (int)ModelStatus.Sleeping);
         Assert.AreEqual(6, (int)ModelStatus.Incomplete);
     }
-    private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
-    private static readonly string[] UnsupportedEventJson =
-    [
-        """{"model":"test-model","event":"download_progress","data":{"https://example/model.gguf":{"done":195963406,"total":219307424}}}""",
-        """{"model":"test-model","event":"model_memory","data":{"status":"measured","min":{},"max":{},"effective":null}}""",
-        """{"model":"test-model","event":"model_memory","data":{"status":"loaded"}}""",
-        """{"event":"future_event"}""",
-        """{"model":"not-listed","event":"future_event","data":{"status":"unloaded","exit_code":0}}""",
-        """{"model":42,"event":"future_event","data":"opaque"}""",
-        """{"model":"test-model","event":"loaded","data":{"status":"loaded"}}"""
-    ];
-
-    public static IEnumerable<object[]> UnsupportedEventData =>
-        UnsupportedEventJson.Select(json => new object[] { json });
 
     [TestMethod]
     [DynamicData(nameof(UnsupportedEventData))]
@@ -397,6 +402,7 @@ public sealed class ModelEventTests
         }
 
         events.Publish(CreateLoadedEvent() with { Event = "future_event" });
+
         // A second model's property request confirms all preceding events have been processed.
         events.Publish(CreateLoadedEvent("barrier-model"));
         await barrierPropsRequested.Task.WaitAsync(Watchdog);
@@ -407,12 +413,14 @@ public sealed class ModelEventTests
         Assert.IsFalse(operation.IsCompleted);
 
         barrierPropsResponse.SetResult(JsonResponse("{}"));
-        events.Publish(load ? CreateLoadedEvent() : new ModelEventDto
-        {
-            Model = "test-model",
-            Event = "model_status",
-            Data = new UnloadedDataDto { Status = "unloaded", ExitCode = 0 }
-        });
+        events.Publish(load
+            ? CreateLoadedEvent()
+            : new ModelEventDto
+            {
+                Model = "test-model",
+                Event = "model_status",
+                Data = new UnloadedDataDto { Status = "unloaded", ExitCode = 0 }
+            });
         await operation.WaitAsync(Watchdog);
 
         Assert.AreEqual(load ? ModelStatus.Loaded : ModelStatus.Unloaded, model.Status);
@@ -446,11 +454,14 @@ public sealed class ModelEventTests
                 case "/models":
                     return Task.FromResult(JsonResponse(JsonSerializer.Serialize(new ModelsResponseDto
                     {
-                        Data = [new ModelDto
-                        {
-                            Id = "test-model",
-                            Status = new ModelStatusDto { Value = initiallyLoaded ? "loaded" : "unloaded" }
-                        }]
+                        Data =
+                        [
+                            new ModelDto
+                            {
+                                Id = "test-model",
+                                Status = new ModelStatusDto { Value = initiallyLoaded ? "loaded" : "unloaded" }
+                            }
+                        ]
                     })));
                 case "/models/sse":
                     HttpResponseMessage response = new(HttpStatusCode.OK) { Content = new StreamContent(events) };
@@ -517,15 +528,15 @@ public sealed class ModelEventTests
         Assert.IsFalse(operation.IsCompleted);
 
         propsResponse.SetResult(JsonResponse("""
-            {
-              "total_slots": 3,
-              "model_ftype": "props-type",
-              "media_marker": "<media>",
-              "default_generation_settings": { "params": { "temperature": 0.25 } },
-              "modalities": { "vision": true },
-              "chat_template_caps": { "supports_tools": true, "reasoning_effort_levels": ["low", "high"] }
-            }
-            """));
+                                             {
+                                               "total_slots": 3,
+                                               "model_ftype": "props-type",
+                                               "media_marker": "<media>",
+                                               "default_generation_settings": { "params": { "temperature": 0.25 } },
+                                               "modalities": { "vision": true },
+                                               "chat_template_caps": { "supports_tools": true, "reasoning_effort_levels": ["low", "high"] }
+                                             }
+                                             """));
         await operation.WaitAsync(Watchdog);
 
         Assert.AreEqual(ModelStatus.Loaded, model.Status);
@@ -628,8 +639,7 @@ public sealed class ModelEventTests
         model.SetModelStatus(ModelStatus.Loading);
         LoadedDataDto data = (LoadedDataDto)CreateLoadedEvent().Data!;
 
-        InvalidOperationException error = Assert.ThrowsExactly<InvalidOperationException>(
-            () => model.UpdateLoadedModel(data with { Status = "unloaded", Info = includeInfo ? data.Info : null }));
+        InvalidOperationException error = Assert.ThrowsExactly<InvalidOperationException>(() => model.UpdateLoadedModel(data with { Status = "unloaded", Info = includeInfo ? data.Info : null }));
 
         Assert.AreEqual("Unexpected status 'Unloaded', expected status is 'Loaded'.", error.Message);
         Assert.AreEqual(ModelStatus.Loading, model.Status);
@@ -696,6 +706,7 @@ public sealed class ModelEventTests
     {
         private readonly Channel<byte[]> chunks = Channel.CreateUnbounded<byte[]>(
             new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+
         private byte[] current = [];
         private int position;
 

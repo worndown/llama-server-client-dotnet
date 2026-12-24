@@ -2,8 +2,13 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using LLamaServerClient;
+using LLamaServerClient.Chat;
 using LLamaServerClient.DTO;
+using LLamaServerClient.Embeddings;
+using LLamaServerClient.Reranking;
+using LLamaServerClient.Server;
 
 namespace UnitTests;
 
@@ -19,28 +24,30 @@ public sealed class ConnectionInitializationTests
     {
         using Context context = new();
         context.Models.Data = [ModelDto("alpha", "loaded"), ModelDto("beta", "loaded")];
-        context.Properties = (id, _) => Task.FromResult(context.JsonResponse(id == "alpha" ? """
-            {
-              "total_slots": 3,
-              "model_ftype": "alpha-type",
-              "media_marker": "<image>",
-              "default_generation_settings": { "params": { "temperature": 0.25, "top_k": 12 } },
-              "modalities": { "vision": true },
-              "chat_template_caps": {
-                "supports_tools": true, "supports_tool_calls": true,
-                "supports_reasoning_effort": true, "reasoning_effort_levels": ["low", "high"]
+        context.Properties = (id, _) => Task.FromResult(context.JsonResponse(id == "alpha"
+            ? """
+              {
+                "total_slots": 3,
+                "model_ftype": "alpha-type",
+                "media_marker": "<image>",
+                "default_generation_settings": { "params": { "temperature": 0.25, "top_k": 12 } },
+                "modalities": { "vision": true },
+                "chat_template_caps": {
+                  "supports_tools": true, "supports_tool_calls": true,
+                  "supports_reasoning_effort": true, "reasoning_effort_levels": ["low", "high"]
+                }
               }
-            }
-            """ : """
-            {
-              "total_slots": 7,
-              "model_ftype": "beta-type",
-              "media_marker": "<audio>",
-              "default_generation_settings": { "params": { "temperature": 0.75, "top_k": 42 } },
-              "modalities": { "audio": true, "video": true },
-              "chat_template_caps": { "supports_system_role": true, "reasoning_effort_levels": ["medium"] }
-            }
-            """));
+              """
+            : """
+              {
+                "total_slots": 7,
+                "model_ftype": "beta-type",
+                "media_marker": "<audio>",
+                "default_generation_settings": { "params": { "temperature": 0.75, "top_k": 42 } },
+                "modalities": { "audio": true, "video": true },
+                "chat_template_caps": { "supports_system_role": true, "reasoning_effort_levels": ["medium"] }
+              }
+              """));
 
         await using LLamaServer server = await context.ConnectAsync(internalOverload);
 
@@ -251,6 +258,29 @@ public sealed class ConnectionInitializationTests
     [DataRow(true, false)]
     [DataRow(false, true)]
     [DataRow(true, true)]
+    public async Task StatuslessSingleModelListingUsesPropertiesToInitializeAttachedClient(bool internalOverload, bool sleeping)
+    {
+        using Context context = new() { RouterMode = false, OmitStatus = true };
+        context.Models.Data = [new ModelDto { Id = "single-model.gguf" }];
+        context.Properties = (_, _) => Task.FromResult(context.JsonResponse(JsonSerializer.Serialize(
+            new { total_slots = 1, is_sleeping = sleeping, default_generation_settings = new { @params = new { temperature = 0.7 } } })));
+
+        await using LLamaServer server = await context.ConnectAsync(internalOverload);
+
+        Model model = server.Models.Single();
+        Assert.AreEqual(sleeping ? ModelStatus.Sleeping : ModelStatus.Loaded, model.Status);
+        Assert.IsTrue(model.PropertiesInitialized);
+        Assert.AreEqual(0.7f, model.SamplingSettings!.Temperature);
+        Assert.AreEqual(1, model.TotalSlots);
+        CollectionAssert.AreEqual(new[] { "single-model" }, context.PropertyRequests.ToArray());
+        Assert.AreEqual(1, context.SseRequests);
+    }
+
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(true, true)]
     public async Task InitialPropertyCancellationCleansUpAndLeavesSuppliedClientUsable(bool internalOverload, bool duringBody)
     {
         using Context context = new();
@@ -270,7 +300,11 @@ public sealed class ConnectionInitializationTests
 
         Task<LLamaServer> connecting = context.ConnectAsync(internalOverload, cancellation.Token);
         await requested.Task.WaitAsync(Watchdog);
-        if (duringBody) { await body.ReadStarted.Task.WaitAsync(Watchdog); }
+        if (duringBody)
+        {
+            await body.ReadStarted.Task.WaitAsync(Watchdog);
+        }
+
         Assert.IsFalse(connecting.IsCompleted);
         cancellation.Cancel();
         await Assert.ThrowsAsync<OperationCanceledException>(() => connecting);
@@ -378,7 +412,16 @@ public sealed class ConnectionInitializationTests
                             build_info = "test-build"
                         })));
                     case "/models":
-                        return Task.FromResult(this.JsonResponse(JsonSerializer.Serialize(this.Models)));
+                        System.Text.Json.Nodes.JsonNode listing = JsonSerializer.SerializeToNode(this.Models)!;
+                        if (this.OmitStatus)
+                        {
+                            foreach (JsonNode? model in listing["data"]!.AsArray())
+                            {
+                                model!.AsObject().Remove("status");
+                            }
+                        }
+
+                        return Task.FromResult(this.JsonResponse(listing.ToJsonString()));
                     case "/props":
                         string id = Uri.UnescapeDataString(request.RequestUri.Query[7..]);
                         this.PropertyRequestUris.Add(request.RequestUri);
@@ -396,6 +439,7 @@ public sealed class ConnectionInitializationTests
         }
 
         public bool RouterMode { get; set; } = true;
+        public bool OmitStatus { get; set; }
         public ModelsResponseDto Models { get; } = new() { Data = [ModelDto("alpha", "loaded")] };
         public HttpClient HttpClient { get; }
         public ControlledEventStream Events { get; } = new();
@@ -405,10 +449,16 @@ public sealed class ConnectionInitializationTests
         public int SseRequests { get; private set; }
         public Func<string, CancellationToken, Task<HttpResponseMessage>> Properties { get; set; }
 
+        public void Dispose()
+        {
+            this.HttpClient.Dispose();
+            this.Events.Dispose();
+        }
+
         public Task<LLamaServer> ConnectAsync(bool internalOverload, CancellationToken token = default)
             => (internalOverload
-                ? LLamaServer.ConnectAsync(new Uri("http://localhost/"), this.HttpClient, new SseTiming(), token)
-                : LLamaServer.ConnectAsync(new Uri("http://localhost/"), httClient: this.HttpClient, cancellationToken: token))
+                    ? LLamaServer.ConnectAsync(new Uri("http://localhost/"), this.HttpClient, new SseTiming(), token)
+                    : LLamaServer.ConnectAsync(new Uri("http://localhost/"), httClient: this.HttpClient, cancellationToken: token))
                 .WaitAsync(Watchdog);
 
         public HttpResponseMessage JsonResponse(string json, HttpStatusCode status = HttpStatusCode.OK)
@@ -420,17 +470,12 @@ public sealed class ConnectionInitializationTests
             this.Contents.Add(content);
             return new HttpResponseMessage(status) { Content = content };
         }
-
-        public void Dispose()
-        {
-            this.HttpClient.Dispose();
-            this.Events.Dispose();
-        }
     }
 
     private sealed class TrackingContent(Stream stream) : StreamContent(stream)
     {
         public bool Disposed { get; private set; }
+
         protected override void Dispose(bool disposing)
         {
             this.Disposed = true;

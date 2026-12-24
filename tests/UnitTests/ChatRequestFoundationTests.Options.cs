@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using LLamaServerClient;
+using LLamaServerClient.Chat;
 using Microsoft.Extensions.AI;
 
 namespace UnitTests;
@@ -12,11 +13,11 @@ public sealed partial class ChatRequestFoundationTests
     {
         using PayloadContext context = new();
         JsonObject raw = JsonNode.Parse("""
-            {
-              "temperature": 1, "top_p": 1, "top_k": 1, "frequency_penalty": 1, "presence_penalty": 1,
-              "seed": 1, "stop": ["raw"], "max_completion_tokens": 1, "native": "raw", "raw_only": 7
-            }
-            """)!.AsObject();
+                                        {
+                                          "temperature": 1, "top_p": 1, "top_k": 1, "frequency_penalty": 1, "presence_penalty": 1,
+                                          "seed": 1, "stop": ["raw"], "max_completion_tokens": 1, "native": "raw", "raw_only": 7
+                                        }
+                                        """)!.AsObject();
         string original = raw.ToJsonString();
         int invocations = 0;
         ChatOptions options = new()
@@ -27,7 +28,7 @@ public sealed partial class ChatRequestFoundationTests
                 invocations++;
                 return raw;
             },
-            AdditionalProperties = new()
+            AdditionalProperties = new AdditionalPropertiesDictionary
             {
                 ["temperature"] = 2, ["top_p"] = 2, ["top_k"] = 2,
                 ["frequency_penalty"] = 2, ["presence_penalty"] = 2,
@@ -38,17 +39,17 @@ public sealed partial class ChatRequestFoundationTests
             PresencePenalty = 0.5f, Seed = 3, StopSequences = ["typed"], MaxOutputTokens = 3
         };
 
-        ChatCompletionRequestBuilder builder = new(context.Model, [new(ChatRole.User, "text")], options, false);
+        ChatCompletionRequestBuilder builder = new(context.Model, [new ChatMessage(ChatRole.User, "text")], options, false);
         JsonObject payload = builder.Build(ModelModalities.Text);
 
         AssertPayload("""
-            {
-              "model": "test-model", "stream": false, "messages": [{ "role": "user", "content": "text" }],
-              "temperature": 0.25, "top_p": 0.75, "top_k": 3, "frequency_penalty": -0.5,
-              "presence_penalty": 0.5, "seed": 3, "stop": ["typed"], "max_completion_tokens": 3,
-              "native": "additional", "raw_only": 7, "additional_only": 8
-            }
-            """, payload);
+                      {
+                        "model": "test-model", "stream": false, "messages": [{ "role": "user", "content": "text" }],
+                        "temperature": 0.25, "top_p": 0.75, "top_k": 3, "frequency_penalty": -0.5,
+                        "presence_penalty": 0.5, "seed": 3, "stop": ["typed"], "max_completion_tokens": 3,
+                        "native": "additional", "raw_only": 7, "additional_only": 8
+                      }
+                      """, payload);
         Assert.AreEqual(original, raw.ToJsonString());
         Assert.AreEqual(2, options.AdditionalProperties["temperature"]);
         Assert.AreEqual(2, options.AdditionalProperties["max_completion_tokens"]);
@@ -63,25 +64,25 @@ public sealed partial class ChatRequestFoundationTests
         ChatOptions options = new()
         {
             RawRepresentationFactory = _ => JsonNode.Parse("""
-                {
-                  "temperature": 1, "top_p": 0.75, "top_k": 40,
-                  "frequency_penalty": 0.25, "presence_penalty": 0.5, "seed": 123,
-                  "stop": ["raw"], "max_completion_tokens": 5, "native": "raw"
-                }
-                """),
-            AdditionalProperties = new() { ["temperature"] = 0.25, ["native"] = null, ["additional"] = true }
+                                                           {
+                                                             "temperature": 1, "top_p": 0.75, "top_k": 40,
+                                                             "frequency_penalty": 0.25, "presence_penalty": 0.5, "seed": 123,
+                                                             "stop": ["raw"], "max_completion_tokens": 5, "native": "raw"
+                                                           }
+                                                           """),
+            AdditionalProperties = new AdditionalPropertiesDictionary { ["temperature"] = 0.25, ["native"] = null, ["additional"] = true }
         };
 
-        JsonObject payload = context.Build([new(ChatRole.User, "text")], options);
+        JsonObject payload = context.Build([new ChatMessage(ChatRole.User, "text")], options);
 
         AssertPayload("""
-            {
-              "model": "test-model", "stream": false, "messages": [{ "role": "user", "content": "text" }],
-              "temperature": 0.25, "top_p": 0.75, "top_k": 40,
-              "frequency_penalty": 0.25, "presence_penalty": 0.5, "seed": 123,
-              "stop": ["raw"], "max_completion_tokens": 5, "native": null, "additional": true
-            }
-            """, payload);
+                      {
+                        "model": "test-model", "stream": false, "messages": [{ "role": "user", "content": "text" }],
+                        "temperature": 0.25, "top_p": 0.75, "top_k": 40,
+                        "frequency_penalty": 0.25, "presence_penalty": 0.5, "seed": 123,
+                        "stop": ["raw"], "max_completion_tokens": 5, "native": null, "additional": true
+                      }
+                      """, payload);
     }
 
     [TestMethod]
@@ -90,15 +91,15 @@ public sealed partial class ChatRequestFoundationTests
         using PayloadContext context = new();
         ChatOptions options = new()
         {
-            RawRepresentationFactory = _ => null, AdditionalProperties = new() { ["native"] = true }
+            RawRepresentationFactory = _ => null, AdditionalProperties = new AdditionalPropertiesDictionary { ["native"] = true }
         };
 
         AssertPayload("""
-            {
-              "model": "test-model", "stream": false, "messages": [{ "role": "user", "content": "text" }],
-              "native": true
-            }
-            """, context.Build([new(ChatRole.User, "text")], options));
+                      {
+                        "model": "test-model", "stream": false, "messages": [{ "role": "user", "content": "text" }],
+                        "native": true
+                      }
+                      """, context.Build([new ChatMessage(ChatRole.User, "text")], options));
     }
 
     [TestMethod]
@@ -106,10 +107,10 @@ public sealed partial class ChatRequestFoundationTests
     {
         using PayloadContext context = new();
         JsonObject raw = JsonNode.Parse("""
-            { "response_format": { "type": "json_schema", "json_schema": {
-                "name": "schema", "schema": { "type": "object", "properties": { "value": { "type": "string" } } }
-            } } }
-            """)!.AsObject();
+                                        { "response_format": { "type": "json_schema", "json_schema": {
+                                            "name": "schema", "schema": { "type": "object", "properties": { "value": { "type": "string" } } }
+                                        } } }
+                                        """)!.AsObject();
         string original = raw.ToJsonString();
         ChatCompletionRequestBuilder builder;
         using (JsonDocument document = JsonDocument.Parse("""{ "native_name": ["first", { "second": true }] }"""))
@@ -117,22 +118,22 @@ public sealed partial class ChatRequestFoundationTests
             ChatOptions options = new()
             {
                 RawRepresentationFactory = _ => raw,
-                AdditionalProperties = new() { ["native"] = document.RootElement }
+                AdditionalProperties = new AdditionalPropertiesDictionary { ["native"] = document.RootElement }
             };
-            builder = new ChatCompletionRequestBuilder(context.Model, [new(ChatRole.User, "text")], options, false);
+            builder = new ChatCompletionRequestBuilder(context.Model, [new ChatMessage(ChatRole.User, "text")], options, false);
         }
 
         JsonObject payload = builder.Build(ModelModalities.Text);
 
         AssertPayload("""
-            {
-              "model": "test-model", "stream": false, "messages": [{ "role": "user", "content": "text" }],
-              "native": { "native_name": ["first", { "second": true }] },
-              "response_format": { "type": "json_schema", "json_schema": {
-                  "name": "schema", "schema": { "type": "object", "properties": { "value": { "type": "string" } } }
-              } }
-            }
-            """, payload);
+                      {
+                        "model": "test-model", "stream": false, "messages": [{ "role": "user", "content": "text" }],
+                        "native": { "native_name": ["first", { "second": true }] },
+                        "response_format": { "type": "json_schema", "json_schema": {
+                            "name": "schema", "schema": { "type": "object", "properties": { "value": { "type": "string" } } }
+                        } }
+                      }
+                      """, payload);
         payload["response_format"]!["json_schema"]!["schema"]!["properties"]!["value"]!["type"] = "integer";
         Assert.AreEqual(original, raw.ToJsonString());
         Assert.AreEqual("string", builder.Build(ModelModalities.Text)["response_format"]!["json_schema"]!["schema"]!["properties"]!["value"]!["type"]!.GetValue<string>());
@@ -157,7 +158,7 @@ public sealed partial class ChatRequestFoundationTests
             _ => throw new AssertFailedException("Unsupported test representation.")
         };
 
-        Assert.ThrowsExactly<NotSupportedException>(() => context.Build([new(ChatRole.User, "text")],
+        Assert.ThrowsExactly<NotSupportedException>(() => context.Build([new ChatMessage(ChatRole.User, "text")],
             new ChatOptions { RawRepresentationFactory = _ => raw }));
         Assert.AreEqual(0, context.Requests);
     }
@@ -172,11 +173,11 @@ public sealed partial class ChatRequestFoundationTests
         ChatOptions options = new()
         {
             RawRepresentationFactory = _ => raw,
-            AdditionalProperties = new() { ["n_predict"] = 21, ["max_tokens"] = 22, ["max_completion_tokens"] = 23 },
+            AdditionalProperties = new AdditionalPropertiesDictionary { ["n_predict"] = 21, ["max_tokens"] = 22, ["max_completion_tokens"] = 23 },
             MaxOutputTokens = typed ? 31 : null
         };
 
-        JsonObject payload = context.Build([new(ChatRole.User, "text")], options);
+        JsonObject payload = context.Build([new ChatMessage(ChatRole.User, "text")], options);
 
         Assert.AreEqual(typed ? 31 : 23, payload["max_completion_tokens"]!.GetValue<int>());
         Assert.AreEqual(!typed, payload.ContainsKey("n_predict"));
@@ -200,7 +201,7 @@ public sealed partial class ChatRequestFoundationTests
     {
         using PayloadContext context = new();
 
-        Assert.ThrowsExactly<ArgumentException>(() => context.Build([new(ChatRole.User, "text")], new ChatOptions { ModelId = id }));
+        Assert.ThrowsExactly<ArgumentException>(() => context.Build([new ChatMessage(ChatRole.User, "text")], new ChatOptions { ModelId = id }));
     }
 
     [TestMethod]
@@ -239,10 +240,10 @@ public sealed partial class ChatRequestFoundationTests
         JsonObject raw = new() { [field] = JsonNode.Parse(json) };
         string original = raw.ToJsonString();
 
-        Assert.ThrowsExactly<ArgumentException>(() => context.Build([new(ChatRole.User, "text")],
+        Assert.ThrowsExactly<ArgumentException>(() => context.Build([new ChatMessage(ChatRole.User, "text")],
             new ChatOptions { RawRepresentationFactory = _ => raw }));
-        Assert.ThrowsExactly<ArgumentException>(() => context.Build([new(ChatRole.User, "text")],
-            new ChatOptions { AdditionalProperties = new() { [field] = JsonNode.Parse(json) } }));
+        Assert.ThrowsExactly<ArgumentException>(() => context.Build([new ChatMessage(ChatRole.User, "text")],
+            new ChatOptions { AdditionalProperties = new AdditionalPropertiesDictionary { [field] = JsonNode.Parse(json) } }));
         Assert.AreEqual(original, raw.ToJsonString());
         Assert.AreEqual(0, context.Requests);
     }
@@ -259,10 +260,10 @@ public sealed partial class ChatRequestFoundationTests
         {
             ModelId = context.Model.Id,
             RawRepresentationFactory = _ => new JsonObject { [field] = JsonNode.Parse(rawValue) },
-            AdditionalProperties = new() { [field] = JsonNode.Parse(additionalValue) }
+            AdditionalProperties = new AdditionalPropertiesDictionary { [field] = JsonNode.Parse(additionalValue) }
         };
 
-        Assert.ThrowsExactly<ArgumentException>(() => context.Build([new(ChatRole.User, "text")], options));
+        Assert.ThrowsExactly<ArgumentException>(() => context.Build([new ChatMessage(ChatRole.User, "text")], options));
     }
 
     [TestMethod]
@@ -278,13 +279,13 @@ public sealed partial class ChatRequestFoundationTests
             {
                 ["model"] = context.Model.Id, ["stream"] = streaming, ["n"] = 1, ["n_cmpl"] = 1
             },
-            AdditionalProperties = new()
+            AdditionalProperties = new AdditionalPropertiesDictionary
             {
                 ["model"] = context.Model.Id, ["stream"] = streaming, ["n"] = 1L, ["n_cmpl"] = 1U
             }
         };
 
-        JsonObject payload = context.Build([new(ChatRole.User, "text")], options, streaming);
+        JsonObject payload = context.Build([new ChatMessage(ChatRole.User, "text")], options, streaming);
 
         string expected = streaming
             ? """
@@ -307,10 +308,10 @@ public sealed partial class ChatRequestFoundationTests
     {
         using PayloadContext context = new();
 
-        Assert.ThrowsExactly<ArgumentException>(() => context.Build([new(ChatRole.User, "text")],
+        Assert.ThrowsExactly<ArgumentException>(() => context.Build([new ChatMessage(ChatRole.User, "text")],
             new ChatOptions { RawRepresentationFactory = _ => new JsonObject { ["stream"] = false } }, true));
-        Assert.ThrowsExactly<ArgumentException>(() => context.Build([new(ChatRole.User, "text")],
-            new ChatOptions { AdditionalProperties = new() { ["stream"] = false } }, true));
+        Assert.ThrowsExactly<ArgumentException>(() => context.Build([new ChatMessage(ChatRole.User, "text")],
+            new ChatOptions { AdditionalProperties = new AdditionalPropertiesDictionary { ["stream"] = false } }, true));
     }
 
     [TestMethod]
@@ -334,7 +335,7 @@ public sealed partial class ChatRequestFoundationTests
         }
 
         ChatOptions original = options.Clone();
-        Assert.ThrowsExactly<NotSupportedException>(() => context.Build([new(ChatRole.User, "text")], options));
+        Assert.ThrowsExactly<NotSupportedException>(() => context.Build([new ChatMessage(ChatRole.User, "text")], options));
         Assert.AreEqual(original.ConversationId, options.ConversationId);
         Assert.AreEqual(original.ContinuationToken, options.ContinuationToken);
         Assert.AreEqual(original.AllowBackgroundResponses, options.AllowBackgroundResponses);
@@ -352,8 +353,8 @@ public sealed partial class ChatRequestFoundationTests
         using PayloadContext context = new();
 
         AssertPayload("""
-            { "model": "test-model", "stream": false, "messages": [{ "role": "user", "content": "text" }] }
-            """, context.Build([new(ChatRole.User, "text")], new ChatOptions { AllowBackgroundResponses = false }));
+                      { "model": "test-model", "stream": false, "messages": [{ "role": "user", "content": "text" }] }
+                      """, context.Build([new ChatMessage(ChatRole.User, "text")], new ChatOptions { AllowBackgroundResponses = false }));
     }
 
     [TestMethod]
@@ -361,14 +362,14 @@ public sealed partial class ChatRequestFoundationTests
     {
         using PayloadContext context = new();
 
-        JsonObject payload = context.Build([new(ChatRole.User, "text")], streaming: true);
+        JsonObject payload = context.Build([new ChatMessage(ChatRole.User, "text")], streaming: true);
 
         AssertPayload("""
-            {
-              "model": "test-model", "stream": true, "messages": [{ "role": "user", "content": "text" }],
-              "stream_options": { "include_usage": true }
-            }
-            """, payload);
+                      {
+                        "model": "test-model", "stream": true, "messages": [{ "role": "user", "content": "text" }],
+                        "stream_options": { "include_usage": true }
+                      }
+                      """, payload);
         Assert.AreEqual(0, context.Requests);
     }
 
@@ -384,10 +385,10 @@ public sealed partial class ChatRequestFoundationTests
         JsonObject raw = new() { ["stream_options"] = JsonNode.Parse(json) };
         string original = raw.ToJsonString();
 
-        JsonObject fromRaw = context.Build([new(ChatRole.User, "text")],
+        JsonObject fromRaw = context.Build([new ChatMessage(ChatRole.User, "text")],
             new ChatOptions { RawRepresentationFactory = _ => raw }, true);
-        JsonObject fromAdditional = context.Build([new(ChatRole.User, "text")],
-            new ChatOptions { AdditionalProperties = new() { ["stream_options"] = JsonNode.Parse(json) } }, true);
+        JsonObject fromAdditional = context.Build([new ChatMessage(ChatRole.User, "text")],
+            new ChatOptions { AdditionalProperties = new AdditionalPropertiesDictionary { ["stream_options"] = JsonNode.Parse(json) } }, true);
 
         JsonObject streamOptions = fromRaw["stream_options"]!.AsObject();
         Assert.AreEqual(includeUsage, streamOptions["include_usage"]!.GetValue<bool>());
@@ -409,17 +410,17 @@ public sealed partial class ChatRequestFoundationTests
         Dictionary<string, object?> native = new() { ["include_usage"] = false, ["other"] = new[] { 2 } };
         ChatOptions options = new()
         {
-            RawRepresentationFactory = _ => raw, AdditionalProperties = new() { ["stream_options"] = native }
+            RawRepresentationFactory = _ => raw, AdditionalProperties = new AdditionalPropertiesDictionary { ["stream_options"] = native }
         };
 
-        JsonObject payload = context.Build([new(ChatRole.User, "text")], options, true);
+        JsonObject payload = context.Build([new ChatMessage(ChatRole.User, "text")], options, true);
 
         AssertPayload("""
-            {
-              "model": "test-model", "stream": true, "messages": [{ "role": "user", "content": "text" }],
-              "stream_options": { "include_usage": false, "other": [2] }
-            }
-            """, payload);
+                      {
+                        "model": "test-model", "stream": true, "messages": [{ "role": "user", "content": "text" }],
+                        "stream_options": { "include_usage": false, "other": [2] }
+                      }
+                      """, payload);
         AssertPayload("""{ "stream_options": { "include_usage": true, "raw": 1 } }""", raw);
         Assert.AreEqual(false, native["include_usage"]);
         CollectionAssert.AreEqual(new[] { 2 }, (int[])native["other"]!);
@@ -436,8 +437,8 @@ public sealed partial class ChatRequestFoundationTests
     {
         using PayloadContext context = new();
 
-        Assert.ThrowsExactly<ArgumentException>(() => context.Build([new(ChatRole.User, "text")],
-            new ChatOptions { AdditionalProperties = new() { ["stream_options"] = JsonNode.Parse(json) } }, true));
+        Assert.ThrowsExactly<ArgumentException>(() => context.Build([new ChatMessage(ChatRole.User, "text")],
+            new ChatOptions { AdditionalProperties = new AdditionalPropertiesDictionary { ["stream_options"] = JsonNode.Parse(json) } }, true));
         Assert.AreEqual(0, context.Requests);
     }
 
@@ -447,11 +448,11 @@ public sealed partial class ChatRequestFoundationTests
         using PayloadContext context = new();
 
         AssertPayload("""
-            {
-              "model": "test-model", "stream": false, "messages": [{ "role": "user", "content": "text" }],
-              "stream_options": { "other": 7 }
-            }
-            """, context.Build([new(ChatRole.User, "text")],
-                new ChatOptions { AdditionalProperties = new() { ["stream_options"] = new JsonObject { ["other"] = 7 } } }));
+                      {
+                        "model": "test-model", "stream": false, "messages": [{ "role": "user", "content": "text" }],
+                        "stream_options": { "other": 7 }
+                      }
+                      """, context.Build([new ChatMessage(ChatRole.User, "text")],
+            new ChatOptions { AdditionalProperties = new AdditionalPropertiesDictionary { ["stream_options"] = new JsonObject { ["other"] = 7 } } }));
     }
 }

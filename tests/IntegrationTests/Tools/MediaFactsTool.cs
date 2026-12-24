@@ -11,6 +11,8 @@ public sealed class MediaFactsTool(
         "Record facts derived from supplied media and return a receipt.",
         Schema(features))
 {
+    protected override object Execute(JsonElement arguments) => new { receipt = "MEDIA-BIRCH-24", facts = arguments.Clone() };
+
     private static string Schema(ChatFeature features) => JsonSerializer.Serialize(new
     {
         type = "object",
@@ -30,6 +32,4 @@ public sealed class MediaFactsTool(
         required = new[] { "color", "transcript", "landscape" },
         additionalProperties = false
     });
-
-    protected override object Execute(JsonElement arguments) => new { receipt = "MEDIA-BIRCH-24", facts = arguments.Clone() };
 }

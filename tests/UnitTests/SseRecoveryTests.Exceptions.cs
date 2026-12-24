@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using LLamaServerClient;
 using LLamaServerClient.DTO;
+using LLamaServerClient.Server;
 
 namespace UnitTests;
 
@@ -26,7 +27,11 @@ public sealed partial class SseRecoveryTests
                 : NewCompletion<HttpResponseMessage>().Task.WaitAsync(token);
         }
 
-        if (nativeTimeout) { context.HttpClient.Timeout = TimeSpan.FromMilliseconds(50); }
+        if (nativeTimeout)
+        {
+            context.HttpClient.Timeout = TimeSpan.FromMilliseconds(50);
+        }
+
         await using LLamaServer server = await context.ConnectAsync();
         Task active = server.Models[0].LoadAsync();
         Task queued = server.Models[0].UnloadAsync();
@@ -35,7 +40,7 @@ public sealed partial class SseRecoveryTests
         {
             await AdvanceRetryAsync(context, retry);
             await UntilAsync(() => context.OpenCount == retry + 2 &&
-                (!reconciliation || context.ModelRequests == retry + 3));
+                                   (!reconciliation || context.ModelRequests == retry + 3));
             if (!nativeTimeout)
             {
                 await UntilAsync(() => context.Clock.NextDelay == context.Timing.AttemptTimeout);
@@ -155,7 +160,11 @@ public sealed partial class SseRecoveryTests
         Assert.AreSame(last, failure);
         StringAssert.Contains(failure.Message, "attempt 6");
         StringAssert.Contains(failure.StackTrace!, nameof(ThrowReconnectFailure));
-        if (failure is HttpRequestException http) { Assert.AreEqual(HttpStatusCode.ServiceUnavailable, http.StatusCode); }
+        if (failure is HttpRequestException http)
+        {
+            Assert.AreEqual(HttpStatusCode.ServiceUnavailable, http.StatusCode);
+        }
+
         await server.EventProcessingTask.WaitAsync(Watchdog);
         Assert.AreSame(failure, server.EventFailure);
         Assert.AreEqual(6, context.OpenCount);
@@ -166,8 +175,15 @@ public sealed partial class SseRecoveryTests
 
     private static async Task<Exception> CaptureFailureAsync(Task task)
     {
-        try { await task.WaitAsync(Watchdog); }
-        catch (Exception error) { return error; }
+        try
+        {
+            await task.WaitAsync(Watchdog);
+        }
+        catch (Exception error)
+        {
+            return error;
+        }
+
         throw new AssertFailedException("The operation should have failed.");
     }
 }

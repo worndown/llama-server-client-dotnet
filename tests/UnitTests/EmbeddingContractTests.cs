@@ -1,4 +1,5 @@
 using LLamaServerClient;
+using LLamaServerClient.Embeddings;
 
 namespace UnitTests;
 
@@ -21,6 +22,7 @@ public sealed class EmbeddingContractTests
         EmbeddingContent second = EmbeddingContent.Text("second");
         List<EmbeddingContent> source = [first, second];
         int enumerations = 0;
+
         IEnumerable<EmbeddingContent> Contents()
         {
             enumerations++;

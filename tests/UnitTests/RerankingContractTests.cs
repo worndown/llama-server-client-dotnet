@@ -1,4 +1,6 @@
-using LLamaServerClient;
+using System.Reflection;
+using LLamaServerClient.Reranking;
+using LLamaServerClient.Transport;
 
 namespace UnitTests;
 
@@ -27,6 +29,7 @@ public sealed class RerankingContractTests
         RerankingContent second = RerankingContent.Image(new byte[] { 2 }, "second");
         List<RerankingContent> source = [first, second];
         int enumerations = 0;
+
         IEnumerable<RerankingContent> Documents()
         {
             enumerations++;
@@ -153,6 +156,7 @@ public sealed class RerankingContractTests
         byte[] second = [99, 4, 5, 99];
         List<ReadOnlyMemory<byte>> source = [first.AsMemory(1, 3), second.AsMemory(1, 2)];
         int enumerations = 0;
+
         IEnumerable<ReadOnlyMemory<byte>> Images()
         {
             enumerations++;
@@ -239,6 +243,7 @@ public sealed class RerankingContractTests
         RerankingUsage usage = new(7, 12);
         List<RerankingResult> source = [first, tied, last];
         int enumerations = 0;
+
         IEnumerable<RerankingResult> Results()
         {
             enumerations++;
@@ -281,7 +286,7 @@ public sealed class RerankingContractTests
         {
             Assert.IsTrue(type.IsSealed);
             Assert.AreEqual(0, type.GetConstructors().Length);
-            foreach (var property in type.GetProperties())
+            foreach (PropertyInfo property in type.GetProperties())
             {
                 Assert.IsNull(property.SetMethod);
             }

@@ -1,6 +1,6 @@
 using System.Net;
 using System.Text.Json;
-using LLamaServerClient;
+using LLamaServerClient.Server;
 
 namespace UnitTests;
 
@@ -32,8 +32,8 @@ public sealed class HealthCheckTests
     {
         using Context context = new();
         context.Health = _ => Task.FromResult(JsonResponse("""
-            {"status":"ok","error":{"code":123,"message":"model is loading","type":"server_error"}}
-            """, status));
+                                                           {"status":"ok","error":{"code":123,"message":"model is loading","type":"server_error"}}
+                                                           """, status));
         await using LLamaServer server = await context.ConnectAsync();
 
         await AssertFailureAsync(server.CheckHealthAsync(), 123, "model is loading");
@@ -246,16 +246,17 @@ public sealed class HealthCheckTests
 
         public HttpClient HttpClient { get; }
         public int HealthRequests { get; private set; }
+
         public Func<CancellationToken, Task<HttpResponseMessage>> Health { get; set; }
             = _ => Task.FromResult(JsonResponse("{\"status\":\"ok\"}"));
-
-        public Task<LLamaServer> ConnectAsync()
-            => LLamaServer.ConnectAsync(new Uri("http://localhost/"), httClient: this.HttpClient).WaitAsync(Watchdog);
 
         public void Dispose()
         {
             this.HttpClient.Dispose();
             this.events.Dispose();
         }
+
+        public Task<LLamaServer> ConnectAsync()
+            => LLamaServer.ConnectAsync(new Uri("http://localhost/"), httClient: this.HttpClient).WaitAsync(Watchdog);
     }
 }

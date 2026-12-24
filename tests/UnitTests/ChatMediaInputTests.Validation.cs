@@ -22,7 +22,7 @@ public sealed partial class ChatMediaInputTests
         foreach (AIContent content in contents)
         {
             NotSupportedException error = Assert.ThrowsExactly<NotSupportedException>(() => context.Model.GetResponseAsync(
-                [new(ChatRole.User, "valid earlier message"), new(ChatRole.User, [new TextContent("text"), content])]));
+                [new ChatMessage(ChatRole.User, "valid earlier message"), new ChatMessage(ChatRole.User, [new TextContent("text"), content])]));
 
             StringAssert.Contains(error.Message, mime);
         }
@@ -41,7 +41,7 @@ public sealed partial class ChatMediaInputTests
         foreach (DataContent content in contents)
         {
             ArgumentException error = Assert.ThrowsExactly<ArgumentException>(() => context.Model.GetResponseAsync(
-                [new(ChatRole.User, [content])]));
+                [new ChatMessage(ChatRole.User, [content])]));
 
             StringAssert.Contains(error.Message, "nonempty");
         }
@@ -63,7 +63,7 @@ public sealed partial class ChatMediaInputTests
         {
             UriContent content = new(new Uri(uri, UriKind.RelativeOrAbsolute), mime);
 
-            Assert.ThrowsExactly<NotSupportedException>(() => context.Model.GetResponseAsync([new(ChatRole.User, [content])]));
+            Assert.ThrowsExactly<NotSupportedException>(() => context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, [content])]));
         }
 
         Assert.AreEqual(0, context.RequestCount);
@@ -78,20 +78,20 @@ public sealed partial class ChatMediaInputTests
         using Context context = new();
         context.Model.InitializeModelProperties(new ModelPropsDto
         {
-            Modalities = new() { Vision = modality != ModelModalities.Image, Audio = modality != ModelModalities.Audio, Video = modality != ModelModalities.Video }
+            Modalities = new ModalitiesDto { Vision = modality != ModelModalities.Image, Audio = modality != ModelModalities.Audio, Video = modality != ModelModalities.Video }
         });
         AIContent[] contents = [new DataContent(new byte[] { 1 }, mime), new UriContent("https://media.invalid/media", mime)];
         foreach (AIContent content in contents)
         {
             NotSupportedException error = await Assert.ThrowsExactlyAsync<NotSupportedException>(() => context.Model.GetResponseAsync(
-                [new(ChatRole.User, [content])]).WaitAsync(Watchdog));
+                [new ChatMessage(ChatRole.User, [content])]).WaitAsync(Watchdog));
 
             StringAssert.Contains(error.Message, context.Model.Id);
             StringAssert.Contains(error.Message, modality.ToString());
             Assert.AreEqual(0, context.RequestCount);
         }
 
-        await context.Model.GetResponseAsync([new(ChatRole.User, "next")]).WaitAsync(Watchdog);
+        await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "next")]).WaitAsync(Watchdog);
         Assert.AreEqual(1, context.RequestCount);
     }
 
@@ -99,12 +99,15 @@ public sealed partial class ChatMediaInputTests
     public async Task EveryUsedModalityAcrossMessagesIsValidatedBeforeHttp()
     {
         using Context context = new();
-        context.Model.InitializeModelProperties(new ModelPropsDto { Modalities = new() { Vision = true } });
+        context.Model.InitializeModelProperties(new ModelPropsDto { Modalities = new ModalitiesDto { Vision = true } });
 
         NotSupportedException error = await Assert.ThrowsExactlyAsync<NotSupportedException>(() => context.Model.GetResponseAsync([
-            new(ChatRole.User, [new DataContent(new byte[] { 1 }, "image/png")]),
-            new(ChatRole.User, [new UriContent("https://media.invalid/audio", "audio/wav"),
-                               new DataContent(new byte[] { 2 }, "video/mp4")])]).WaitAsync(Watchdog));
+            new ChatMessage(ChatRole.User, [new DataContent(new byte[] { 1 }, "image/png")]),
+            new ChatMessage(ChatRole.User, [
+                new UriContent("https://media.invalid/audio", "audio/wav"),
+                new DataContent(new byte[] { 2 }, "video/mp4")
+            ])
+        ]).WaitAsync(Watchdog));
 
         StringAssert.Contains(error.Message, "Audio");
         StringAssert.Contains(error.Message, "Video");
@@ -118,11 +121,11 @@ public sealed partial class ChatMediaInputTests
         DataContent image = new(new byte[] { 1 }, "image/png");
 
         Assert.ThrowsExactly<NotSupportedException>(() => context.Build(
-            [new(ChatRole.User, [new TextContent("text"), image])], modalities: ModelModalities.Image));
+            [new ChatMessage(ChatRole.User, [new TextContent("text"), image])], modalities: ModelModalities.Image));
         Assert.ThrowsExactly<NotSupportedException>(() => context.Build(
-            [new(ChatRole.User, [image])], new ChatOptions { Instructions = "instructions" }, modalities: ModelModalities.Image));
+            [new ChatMessage(ChatRole.User, [image])], new ChatOptions { Instructions = "instructions" }, modalities: ModelModalities.Image));
         Assert.ThrowsExactly<NotSupportedException>(() => context.Build(
-            [new(ChatRole.User, [image]), new(ChatRole.Assistant, [])], modalities: ModelModalities.Image));
+            [new ChatMessage(ChatRole.User, [image]), new ChatMessage(ChatRole.Assistant, [])], modalities: ModelModalities.Image));
         Assert.AreEqual(0, context.RequestCount);
     }
 
@@ -133,7 +136,7 @@ public sealed partial class ChatMediaInputTests
         foreach (AIContent content in new AIContent[] { new DataContent(new byte[] { 1 }, "image/png"), new UriContent("https://media.invalid/audio", "audio/wav") })
         {
             Assert.ThrowsExactly<ArgumentException>(() => context.Model.GetResponseAsync(
-                [new(ChatRole.Tool, [new FunctionResultContent("call-id", "result"), content])]));
+                [new ChatMessage(ChatRole.Tool, [new FunctionResultContent("call-id", "result"), content])]));
         }
 
         Assert.AreEqual(0, context.RequestCount);
@@ -143,14 +146,14 @@ public sealed partial class ChatMediaInputTests
     public void AudioAndVideoDoNotInheritImageDetailOrInventFormat()
     {
         using Context context = new();
-        DataContent audio = new(new byte[] { 1 }, "audio/wav") { AdditionalProperties = new() { ["detail"] = "high", ["format"] = "mp3" } };
-        UriContent video = new("https://media.invalid/video", "video/mp4") { AdditionalProperties = new() { ["detail"] = "low" } };
+        DataContent audio = new(new byte[] { 1 }, "audio/wav") { AdditionalProperties = new AdditionalPropertiesDictionary { ["detail"] = "high", ["format"] = "mp3" } };
+        UriContent video = new("https://media.invalid/video", "video/mp4") { AdditionalProperties = new AdditionalPropertiesDictionary { ["detail"] = "low" } };
 
-        JsonObject payload = context.Build([new(ChatRole.User, [audio, video])]);
+        JsonObject payload = context.Build([new ChatMessage(ChatRole.User, [audio, video])]);
 
         AssertJson("""
-            [{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"AQ=="}},
-                                        {"type":"input_video","input_video":{"url":"https://media.invalid/video"}}]}]
-            """, payload["messages"]!);
+                   [{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"AQ=="}},
+                                               {"type":"input_video","input_video":{"url":"https://media.invalid/video"}}]}]
+                   """, payload["messages"]!);
     }
 }

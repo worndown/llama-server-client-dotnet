@@ -2,7 +2,9 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using LLamaServerClient;
+using LLamaServerClient.Chat;
 using LLamaServerClient.DTO;
+using LLamaServerClient.Transport;
 using Microsoft.Extensions.AI;
 
 namespace UnitTests;
@@ -11,15 +13,18 @@ namespace UnitTests;
 [TestCategory("ChatReasoning")]
 public sealed partial class ChatReasoningTests
 {
-    private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
     private const string Thoughts = "  Think carefully\nabout café 🌍. ";
+
     private const string TextResponse = """
-        {"id":"chat-123","model":"server-model","created":1735689600,
-         "choices":[{"index":0,"message":{"role":"assistant","content":"Done"},"finish_reason":"stop"}]}
-        """;
+                                        {"id":"chat-123","model":"server-model","created":1735689600,
+                                         "choices":[{"index":0,"message":{"role":"assistant","content":"Done"},"finish_reason":"stop"}]}
+                                        """;
+
     private const string ToolCall = """
-        {"id":"call-original/ID","type":"function","function":{"name":"GetWeather","arguments":"{\"City\":\"café 🌍\"}"}}
-        """;
+                                    {"id":"call-original/ID","type":"function","function":{"name":"GetWeather","arguments":"{\"City\":\"café 🌍\"}"}}
+                                    """;
+
+    private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
 
     [TestMethod]
     [DataRow(ReasoningEffort.None, "none")]
@@ -34,16 +39,16 @@ public sealed partial class ChatReasoningTests
         ChatOptions options = new()
         {
             RawRepresentationFactory = _ => raw,
-            AdditionalProperties = new() { ["reasoning_effort"] = "native" },
-            Reasoning = new() { Effort = effort }
+            AdditionalProperties = new AdditionalPropertiesDictionary { ["reasoning_effort"] = "native" },
+            Reasoning = new ReasoningOptions { Effort = effort }
         };
 
-        JsonObject payload = context.Build([new(ChatRole.User, "text")], options);
+        JsonObject payload = context.Build([new ChatMessage(ChatRole.User, "text")], options);
 
         AssertJson($$"""
-            {"model":"test-model","stream":false,"messages":[{"role":"user","content":"text"}],
-             "reasoning_effort":"{{expected}}","reasoning_format":"none"}
-            """, payload);
+                     {"model":"test-model","stream":false,"messages":[{"role":"user","content":"text"}],
+                      "reasoning_effort":"{{expected}}","reasoning_format":"none"}
+                     """, payload);
         Assert.AreEqual("raw", raw["reasoning_effort"]!.GetValue<string>());
         Assert.AreEqual("native", options.AdditionalProperties!["reasoning_effort"]);
         Assert.AreEqual(effort, options.Reasoning.Effort);
@@ -60,13 +65,13 @@ public sealed partial class ChatReasoningTests
         ChatOptions? options = kind switch
         {
             "null" => null,
-            "options" => new(),
-            _ => new() { Reasoning = new() }
+            "options" => new ChatOptions(),
+            _ => new ChatOptions { Reasoning = new ReasoningOptions() }
         };
 
         AssertJson("""
-            {"model":"test-model","stream":false,"messages":[{"role":"user","content":"text"}]}
-            """, context.Build([new(ChatRole.User, "text")], options));
+                   {"model":"test-model","stream":false,"messages":[{"role":"user","content":"text"}]}
+                   """, context.Build([new ChatMessage(ChatRole.User, "text")], options));
     }
 
     [TestMethod]
@@ -83,13 +88,13 @@ public sealed partial class ChatReasoningTests
         ChatOptions options = new()
         {
             RawRepresentationFactory = _ => raw,
-            AdditionalProperties = new()
+            AdditionalProperties = new AdditionalPropertiesDictionary
             {
                 ["reasoning_effort"] = "native-effort", ["reasoning_format"] = "none", ["future_reasoning"] = nativeBudget
             },
-            Reasoning = emptyReasoning ? new() : null
+            Reasoning = emptyReasoning ? new ReasoningOptions() : null
         };
-        JsonObject payload = context.Build([new(ChatRole.User, "text")], options);
+        JsonObject payload = context.Build([new ChatMessage(ChatRole.User, "text")], options);
 
         Assert.AreEqual("native-effort", payload["reasoning_effort"]!.GetValue<string>());
         Assert.AreEqual("none", payload["reasoning_format"]!.GetValue<string>());
@@ -113,21 +118,21 @@ public sealed partial class ChatReasoningTests
         ChatOptions options = new()
         {
             RawRepresentationFactory = _ => raw,
-            AdditionalProperties = new() { ["reasoning_format"] = "none" },
-            Reasoning = new() { Output = output }
+            AdditionalProperties = new AdditionalPropertiesDictionary { ["reasoning_format"] = "none" },
+            Reasoning = new ReasoningOptions { Output = output }
         };
 
         AssertJson("""
-            {"model":"test-model","stream":false,"messages":[{"role":"user","content":"text"}],
-             "reasoning_effort":"native-effort","reasoning_format":"deepseek"}
-            """, context.Build([new(ChatRole.User, "text")], options));
+                   {"model":"test-model","stream":false,"messages":[{"role":"user","content":"text"}],
+                    "reasoning_effort":"native-effort","reasoning_format":"deepseek"}
+                   """, context.Build([new ChatMessage(ChatRole.User, "text")], options));
         Assert.AreEqual("raw-format", raw["reasoning_format"]!.GetValue<string>());
         Assert.AreEqual("none", options.AdditionalProperties!["reasoning_format"]);
         Assert.AreEqual(output, options.Reasoning.Output);
 
         options.RawRepresentationFactory = null;
         options.AdditionalProperties = null;
-        JsonObject withoutNative = context.Build([new(ChatRole.User, "text")], options);
+        JsonObject withoutNative = context.Build([new ChatMessage(ChatRole.User, "text")], options);
         Assert.AreEqual("deepseek", withoutNative["reasoning_format"]!.GetValue<string>());
         Assert.IsFalse(withoutNative.ContainsKey("reasoning_effort"));
         Assert.IsFalse(withoutNative.ContainsKey("reasoning_budget_tokens"));
@@ -139,8 +144,8 @@ public sealed partial class ChatReasoningTests
     public void ReasoningPreferencesAreSnapshottedAndReusableByBothResponseReaders(ReasoningOutput output)
     {
         using Context context = new();
-        ChatOptions options = new() { Reasoning = new() { Output = output, Effort = ReasoningEffort.ExtraHigh } };
-        ChatCompletionRequestBuilder builder = new(context.Model, [new(ChatRole.User, "text")], options, true);
+        ChatOptions options = new() { Reasoning = new ReasoningOptions { Output = output, Effort = ReasoningEffort.ExtraHigh } };
+        ChatCompletionRequestBuilder builder = new(context.Model, [new ChatMessage(ChatRole.User, "text")], options, true);
         JsonObject first = builder.Build(ModelModalities.Text);
         string original = first.ToJsonString();
         Assert.AreEqual(output, builder.ConversionContext.ReasoningOutput);
@@ -168,17 +173,20 @@ public sealed partial class ChatReasoningTests
         {
             Reasoning = kind switch
             {
-                "summary" => new() { Output = ReasoningOutput.Summary },
-                "unknown-output" => new() { Output = (ReasoningOutput)99 },
-                _ => new() { Effort = (ReasoningEffort)99 }
+                "summary" => new ReasoningOptions { Output = ReasoningOutput.Summary },
+                "unknown-output" => new ReasoningOptions { Output = (ReasoningOutput)99 },
+                _ => new ReasoningOptions { Effort = (ReasoningEffort)99 }
             },
-            AdditionalProperties = new() { ["reasoning_format"] = "deepseek" }
+            AdditionalProperties = new AdditionalPropertiesDictionary { ["reasoning_format"] = "deepseek" }
         };
 
-        NotSupportedException error = Assert.ThrowsExactly<NotSupportedException>(
-            () => context.Model.GetResponseAsync([new(ChatRole.User, "text")], options));
+        NotSupportedException error = Assert.ThrowsExactly<NotSupportedException>(() => context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "text")], options));
 
-        if (kind == "summary") { StringAssert.Contains(error.Message, "summaries"); }
+        if (kind == "summary")
+        {
+            StringAssert.Contains(error.Message, "summaries");
+        }
+
         Assert.AreEqual(0, context.Payloads.Count);
         Assert.AreEqual("deepseek", options.AdditionalProperties!["reasoning_format"]);
     }
@@ -189,15 +197,15 @@ public sealed partial class ChatReasoningTests
         using Context context = new();
         context.Model.InitializeModelProperties(new ModelPropsDto
         {
-            ChatTemplateCaps = new() { SupportsReasoningEffort = true, ReasoningEffortLevels = ["low"], ReasoningEffortRejected = ["xhigh"] }
+            ChatTemplateCaps = new ChatTemplateCapabilitiesDto { SupportsReasoningEffort = true, ReasoningEffortLevels = ["low"], ReasoningEffortRejected = ["xhigh"] }
         });
         context.Status = HttpStatusCode.BadRequest;
         context.Respond = _ => """
-            {"error":{"code":400,"type":"invalid_request_error","message":"reasoning_effort xhigh is not supported by this chat template; supported levels: low"}}
-            """;
+                               {"error":{"code":400,"type":"invalid_request_error","message":"reasoning_effort xhigh is not supported by this chat template; supported levels: low"}}
+                               """;
 
         HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => context.Model.GetResponseAsync(
-            [new(ChatRole.User, "text")], new ChatOptions { Reasoning = new() { Effort = ReasoningEffort.ExtraHigh } }).WaitAsync(Watchdog));
+            [new ChatMessage(ChatRole.User, "text")], new ChatOptions { Reasoning = new ReasoningOptions { Effort = ReasoningEffort.ExtraHigh } }).WaitAsync(Watchdog));
 
         Assert.AreEqual(HttpStatusCode.BadRequest, error.StatusCode);
         StringAssert.Contains(error.Message, "reasoning_effort xhigh is not supported by this chat template; supported levels: low");
@@ -206,7 +214,7 @@ public sealed partial class ChatReasoningTests
         Assert.IsFalse(context.Payloads[0].ContainsKey("reasoning_budget_tokens"));
         context.Status = HttpStatusCode.OK;
         context.Respond = _ => TextResponse;
-        Assert.AreEqual("Done", (await context.Model.GetResponseAsync([new(ChatRole.User, "next")]).WaitAsync(Watchdog)).Text);
+        Assert.AreEqual("Done", (await context.Model.GetResponseAsync([new ChatMessage(ChatRole.User, "next")]).WaitAsync(Watchdog)).Text);
     }
 
     private static string Response(string? text, string? reasoning = Thoughts, params string[] calls)
@@ -237,8 +245,8 @@ public sealed partial class ChatReasoningTests
 
     private sealed class Context : IDisposable
     {
-        private readonly HttpClient httpClient;
         private readonly RestClient client;
+        private readonly HttpClient httpClient;
 
         public Context()
         {
@@ -260,12 +268,14 @@ public sealed partial class ChatReasoningTests
         public List<JsonObject> Payloads { get; } = [];
         public Func<int, string> Respond { get; set; } = _ => TextResponse;
         public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
-        public JsonObject Build(IEnumerable<ChatMessage> messages, ChatOptions? options = null)
-            => new ChatCompletionRequestBuilder(this.Model, messages, options, false).Build(ModelModalities.Text);
+
         public void Dispose()
         {
             this.client.Dispose();
             this.httpClient.Dispose();
         }
+
+        public JsonObject Build(IEnumerable<ChatMessage> messages, ChatOptions? options = null)
+            => new ChatCompletionRequestBuilder(this.Model, messages, options, false).Build(ModelModalities.Text);
     }
 }

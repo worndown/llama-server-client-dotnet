@@ -1,7 +1,8 @@
-﻿namespace LLamaServerClient.DTO;
-
-using System.Text.Json;
+﻿using System.Text.Json;
 using System.Text.Json.Serialization;
+using LLamaServerClient.Server;
+
+namespace LLamaServerClient.DTO;
 
 /// <summary>
 /// Contains a supported lifecycle, registry, or discovery event.
@@ -156,19 +157,19 @@ internal sealed record ModelInfoDto
     /// </summary>
     [JsonPropertyName("id")]
     public required string Id { get; init; }
-    
+
     /// <summary>
     /// The model's alternative names.
     /// </summary>
     [JsonPropertyName("aliases")]
     public required string[] Aliases { get; init; }
-    
+
     /// <summary>
     /// The tags assigned to the model.
     /// </summary>
     [JsonPropertyName("tags")]
     public required string[] Tags { get; init; }
-    
+
     /// <summary>
     /// The object type reported by the API.
     /// </summary>
@@ -186,13 +187,13 @@ internal sealed record ModelInfoDto
     /// </summary>
     [JsonPropertyName("created")]
     public required long Created { get; init; }
-    
+
     /// <summary>
     /// The owner reported by the API.
     /// </summary>
     [JsonPropertyName("owned_by")]
     public required string OwnedBy { get; init; }
-    
+
     /// <summary>
     /// The model's vocabulary, context, size, and quantization metadata.
     /// </summary>
@@ -228,7 +229,7 @@ internal sealed record DeviceMemoryDto
     /// </summary>
     [JsonPropertyName("kind")]
     public required string Kind { get; init; }
-    
+
     /// <summary>
     /// The device name reported by the server.
     /// </summary>
@@ -240,13 +241,13 @@ internal sealed record DeviceMemoryDto
     /// </summary>
     [JsonPropertyName("model")]
     public required long ModelBytes { get; init; }
-    
+
     /// <summary>
     /// The bytes used for context storage on this device.
     /// </summary>
     [JsonPropertyName("context")]
     public required long ContextBytes { get; init; }
-    
+
     /// <summary>
     /// The bytes used for compute buffers on this device.
     /// </summary>

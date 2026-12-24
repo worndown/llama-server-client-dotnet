@@ -27,35 +27,35 @@ public sealed partial class ChatCompletionExtendedTests : ChatLiveTests
                 const string instruction = "Keep answers brief.";
                 if (variant == "system")
                 {
-                    messages.Add(new(ChatRole.System, instruction));
+                    messages.Add(new ChatMessage(ChatRole.System, instruction));
                 }
                 else
                 {
                     options.Instructions = instruction;
                 }
 
-                messages.Add(new(ChatRole.User, "What is the capital of France?"));
+                messages.Add(new ChatMessage(ChatRole.User, "What is the capital of France?"));
             }
             else if (variant == "parts")
             {
-                messages.Add(new(ChatRole.User, [new TextContent("The identifier is PARTS-"), new TextContent("CEDAR-66. Acknowledge it.")]));
+                messages.Add(new ChatMessage(ChatRole.User, [new TextContent("The identifier is PARTS-"), new TextContent("CEDAR-66. Acknowledge it.")]));
             }
             else
             {
-                messages.Add(new(ChatRole.User, "Remember HISTORY-QUARTZ-83 and the number 17."));
+                messages.Add(new ChatMessage(ChatRole.User, "Remember HISTORY-QUARTZ-83 and the number 17."));
                 ChatResponse first = await run.InferAsync(messages);
                 messages.AddRange(first.Messages);
                 if (variant == "history")
                 {
                     for (int i = 0; i < 3; i++)
                     {
-                        messages.Add(new(ChatRole.User, $"Acknowledge note {i}: the parcel is blue."));
+                        messages.Add(new ChatMessage(ChatRole.User, $"Acknowledge note {i}: the parcel is blue."));
                         ChatResponse turn = await run.InferAsync(messages);
                         messages.AddRange(turn.Messages);
                     }
                 }
 
-                messages.Add(new(ChatRole.User, "What was the original identifier and number?"));
+                messages.Add(new ChatMessage(ChatRole.User, "What was the original identifier and number?"));
                 await run.InferAsync(messages, useStreaming: variant == "next-streaming" || (variant == "history" && streaming));
                 return;
             }
@@ -77,7 +77,8 @@ public sealed partial class ChatCompletionExtendedTests : ChatLiveTests
                 "auto" => ChatToolMode.Auto, "none" => ChatToolMode.None,
                 "any" => ChatToolMode.RequireAny, "specific" => ChatToolMode.RequireSpecific(tool.Name), _ => null
             };
-            await run.InferAsync([new(ChatRole.User, "Add 17 and 25.")], options);
+            await run.InferAsync([new ChatMessage(ChatRole.User, "Add 17 and 25.")], options);
+
             // Response parsing is checked against the wire, regardless of which tool the model chooses.
             Assert.HasCount(0, run.Ledger.Entries);
         });
@@ -98,7 +99,7 @@ public sealed partial class ChatCompletionExtendedTests : ChatLiveTests
             options.ToolMode = ChatToolMode.None;
             options.AllowMultipleToolCalls = false;
             await run.InferAsync(
-                [new(ChatRole.User, "Summarize the echoed data."), new(ChatRole.Assistant, [call]), new(ChatRole.Tool, [result])], options);
+                [new ChatMessage(ChatRole.User, "Summarize the echoed data."), new ChatMessage(ChatRole.Assistant, [call]), new ChatMessage(ChatRole.Tool, [result])], options);
             Assert.HasCount(1, run.Ledger.Entries);
         });
 
@@ -109,15 +110,18 @@ public sealed partial class ChatCompletionExtendedTests : ChatLiveTests
         {
             ChatOptions options = run.Options();
             options.MaxOutputTokens = 512;
-            List<ChatMessage> history = [new(ChatRole.User, variant == "after-tools"
-                ? "Return a JSON summary."
-                : """Return a short JSON object with id "inventory", exactly one item: color "blue", count 1, note null; enabled true.""")];
+            List<ChatMessage> history =
+            [
+                new(ChatRole.User, variant == "after-tools"
+                    ? "Return a JSON summary."
+                    : """Return a short JSON object with id "inventory", exactly one item: color "blue", count 1, note null; enabled true.""")
+            ];
             if (variant == "after-tools")
             {
                 CalculationTool tool = new(run.Ledger);
                 FunctionCallContent call = ChatFixtures.Call(tool, "schema-calculate/Original", """{"a":17,"b":25}""");
-                history.Add(new(ChatRole.Assistant, [call]));
-                history.Add(new(ChatRole.Tool, [await tool.InvokeCallAsync(call, run.Token)]));
+                history.Add(new ChatMessage(ChatRole.Assistant, [call]));
+                history.Add(new ChatMessage(ChatRole.Tool, [await tool.InvokeCallAsync(call, run.Token)]));
                 options.Tools = [tool];
                 options.ToolMode = ChatToolMode.None;
                 options.ResponseFormat = ChatResponseFormat.ForJsonSchema(JsonSerializer.Deserialize<JsonElement>(
@@ -146,7 +150,7 @@ public sealed partial class ChatCompletionExtendedTests : ChatLiveTests
             {
                 string raw = JsonSerializer.Serialize(first.Messages[0].RawRepresentation);
                 history.AddRange(first.Messages);
-                history.Add(new(ChatRole.User, "Now add 7 to your answer."));
+                history.Add(new ChatMessage(ChatRole.User, "Now add 7 to your answer."));
                 await run.InferAsync(history, options);
                 Assert.AreEqual(raw, JsonSerializer.Serialize(first.Messages[0].RawRepresentation));
             }

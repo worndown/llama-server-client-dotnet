@@ -14,59 +14,65 @@ public sealed partial class ChatCompletionExtendedTests
     [TestMethod]
     [DynamicData(nameof(ImageCases))]
     public Task ImageOrderingPartsAndHistory(ChatProfile profile, bool streaming, string variant)
-        => RunAsync(profile, streaming, ChatFeature.Image, async run =>
-    {
-        List<ChatMessage> history = [];
-        ChatOptions options = run.Options();
-        if (variant == "media-only")
-        {
-            await run.InferAsync([new(ChatRole.User, [ChatFixtures.Media("parrot.jpg")])]);
-            return;
-        }
+        =>
+            this.RunAsync(profile, streaming, ChatFeature.Image, async run =>
+            {
+                List<ChatMessage> history = [];
+                ChatOptions options = run.Options();
+                if (variant == "media-only")
+                {
+                    await run.InferAsync([new ChatMessage(ChatRole.User, [ChatFixtures.Media("parrot.jpg")])]);
+                    return;
+                }
 
-        if (variant == "data-uri")
-        {
-            await run.InferAsync(
-                [new(ChatRole.User, [new TextContent("What is the main color?"),
-                    ChatFixtures.Reference("red.png")])]);
-            return;
-        }
+                if (variant == "data-uri")
+                {
+                    await run.InferAsync(
+                    [
+                        new ChatMessage(ChatRole.User, [
+                            new TextContent("What is the main color?"),
+                            ChatFixtures.Reference("red.png")
+                        ])
+                    ]);
+                    return;
+                }
 
-        List<AIContent> contents = [
-            new TextContent(
-                "Return JSON with first and second set to the main colors of the two supplied images, preserving order. "
-                + "Each value must be one lowercase basic English color name. Do not use hexadecimal codes or RGB values.")
-        ];
+                List<AIContent> contents =
+                [
+                    new TextContent(
+                        "Return JSON with first and second set to the main colors of the two supplied images, preserving order. "
+                        + "Each value must be one lowercase basic English color name. Do not use hexadecimal codes or RGB values.")
+                ];
 
-        bool reversed = variant == "reversed";
-        contents.Add(ChatFixtures.Media(reversed ? "blue.png" : "red.png"));
-        if (variant == "interleaved")
-        {
-            contents.Add(new TextContent("That was the first image. The following one is second. Keep their order."));
-        }
+                bool reversed = variant == "reversed";
+                contents.Add(ChatFixtures.Media(reversed ? "blue.png" : "red.png"));
+                if (variant == "interleaved")
+                {
+                    contents.Add(new TextContent("That was the first image. The following one is second. Keep their order."));
+                }
 
-        contents.Add(ChatFixtures.Media(reversed ? "red.png" : "blue.png"));
-        options.ResponseFormat = ChatResponseFormat.Json;
-        history.Add(new(ChatRole.User, contents));
-        ChatResponse first = await run.InferAsync(history, options);
+                contents.Add(ChatFixtures.Media(reversed ? "red.png" : "blue.png"));
+                options.ResponseFormat = ChatResponseFormat.Json;
+                history.Add(new ChatMessage(ChatRole.User, contents));
+                ChatResponse first = await run.InferAsync(history, options);
 
-        if (variant != "history")
-        {
-            return;
-        }
+                if (variant != "history")
+                {
+                    return;
+                }
 
-        history.AddRange(first.Messages);
-        history.Add(new(ChatRole.User, "Without another image upload, what was the second image's color? Reply with the color only."));
-        options.ResponseFormat = null;
-        await run.InferAsync(history, options);
-    });
+                history.AddRange(first.Messages);
+                history.Add(new ChatMessage(ChatRole.User, "Without another image upload, what was the second image's color? Reply with the color only."));
+                options.ResponseFormat = null;
+                await run.InferAsync(history, options);
+            });
 
     [TestMethod]
     [DynamicData(nameof(MediaCases))]
     public Task AudioVideoAndMixedMedia(ChatProfile profile, bool streaming, string variant)
     {
         ChatFeature features = FeaturesForMedia(variant);
-        return RunAsync(profile, streaming, features, async run =>
+        return this.RunAsync(profile, streaming, features, async run =>
         {
             List<AIContent> contents = [];
             if (!variant.EndsWith("only", StringComparison.Ordinal))
@@ -119,13 +125,81 @@ public sealed partial class ChatCompletionExtendedTests
             if (variant.EndsWith("history", StringComparison.Ordinal))
             {
                 history.AddRange(first.Messages);
-                history.Add(new(ChatRole.User, features.HasFlag(ChatFeature.Audio)
+                history.Add(new ChatMessage(ChatRole.User, features.HasFlag(ChatFeature.Audio)
                     ? "From the earlier audio, quote the phrases about the beverage, heat, a cold dip and the preserved food. No new upload is provided."
                     : "From the earlier video, describe the mountain's covering and the surrounding vegetation. No new upload is provided."));
                 await run.InferAsync(history);
             }
         });
     }
+
+    [TestMethod]
+    [DynamicData(nameof(ReferenceCases))]
+    public Task ExplicitServerAccessibleMediaReferences(ChatProfile profile, bool streaming, string variant)
+        =>
+            this.RunAsync(profile, streaming, FeaturesForMedia(variant), async run =>
+            {
+                string name = variant.StartsWith("image", StringComparison.Ordinal)
+                    ? "red.png"
+                    : variant.StartsWith("audio", StringComparison.Ordinal)
+                        ? "speech.wav"
+                        : "video.mp4";
+
+                UriContent reference = ChatFixtures.Reference(name, external: !variant.EndsWith("data", StringComparison.Ordinal));
+                string scheme = variant.Split('-')[1];
+                if ((scheme == "file" &&
+                     reference.Uri.Scheme != "file") ||
+                    (scheme == "http" &&
+                     reference.Uri.Scheme is not ("http" or "https")))
+                {
+                    Assert.Inconclusive($"OMITTED: The configured URI uses {reference.Uri.Scheme}; this case requires {scheme}.");
+                }
+
+                await run.InferAsync(
+                [
+                    new ChatMessage(ChatRole.User, [new TextContent(MediaPrompt(FeaturesForMedia(variant))), reference])
+                ]);
+            });
+
+    [TestMethod]
+    [DynamicData(nameof(MediaToolCases))]
+    public Task MediaAndToolHistoryPreserveInputs(ChatProfile profile, bool streaming, string variant)
+        =>
+            this.RunAsync(profile, streaming, FeaturesForMedia(variant) | ChatFeature.Tools, async run =>
+            {
+                ChatFeature features = FeaturesForMedia(variant);
+                MediaFactsTool tool = new(run.Ledger, features);
+                ChatOptions options = run.Options();
+                options.Tools = [tool];
+                options.ToolMode = ChatToolMode.None;
+                options.AllowMultipleToolCalls = false;
+                List<AIContent> contents = [new TextContent("Summarize the supplied sources and recorded data.")];
+                if (features.HasFlag(ChatFeature.Image))
+                {
+                    contents.Add(ChatFixtures.Media("red.png"));
+                }
+
+                if (features.HasFlag(ChatFeature.Audio))
+                {
+                    contents.Add(ChatFixtures.Media("speech.wav"));
+                }
+
+                if (features.HasFlag(ChatFeature.Video))
+                {
+                    contents.Add(ChatFixtures.Media("video.mp4"));
+                }
+
+                string json = JsonSerializer.Serialize(new
+                {
+                    color = features.HasFlag(ChatFeature.Image) ? "red" : null,
+                    transcript = features.HasFlag(ChatFeature.Audio) ? "test-owned transcript" : null,
+                    landscape = features.HasFlag(ChatFeature.Video) ? "test-owned landscape" : null
+                });
+                FunctionCallContent call = ChatFixtures.Call(tool, "media/Original", json);
+                FunctionResultContent result = await tool.InvokeCallAsync(call, run.Token);
+                await run.InferAsync([new ChatMessage(ChatRole.User, contents), new ChatMessage(ChatRole.Assistant, [call]), new ChatMessage(ChatRole.Tool, [result])], options);
+                Assert.HasCount(1, run.Ledger.Entries);
+            });
 
     private static ChatFeature FeaturesForMedia(string variant)
     {
@@ -149,74 +223,7 @@ public sealed partial class ChatCompletionExtendedTests
     }
 
     private static string MediaPrompt(ChatFeature features) => "Describe each supplied source independently. "
-        + (features.HasFlag(ChatFeature.Image) ? "Name the image's main color in one English word. " : "")
-        + (features.HasFlag(ChatFeature.Audio) ? "Transcribe the spoken audio verbatim, including all phrases. " : "")
-        + (features.HasFlag(ChatFeature.Video) ? "Describe the video's landscape and surrounding vegetation. " : "");
-
-    [TestMethod]
-    [DynamicData(nameof(ReferenceCases))]
-    public Task ExplicitServerAccessibleMediaReferences(ChatProfile profile, bool streaming, string variant)
-        => RunAsync(profile, streaming, FeaturesForMedia(variant), async run =>
-    {
-        string name = variant.StartsWith("image", StringComparison.Ordinal) 
-            ? "red.png"
-            : variant.StartsWith("audio", StringComparison.Ordinal)
-                ? "speech.wav"
-                : "video.mp4";
-
-        UriContent reference = ChatFixtures.Reference(name, external: !variant.EndsWith("data", StringComparison.Ordinal));
-        string scheme = variant.Split('-')[1];
-        if (scheme == "file" &&
-            reference.Uri.Scheme != "file" ||
-            scheme == "http" &&
-            reference.Uri.Scheme is not ("http" or "https"))
-        {
-            Assert.Inconclusive($"OMITTED: The configured URI uses {reference.Uri.Scheme}; this case requires {scheme}.");
-        }
-
-        await run.InferAsync(
-        [
-            new(ChatRole.User, [new TextContent(MediaPrompt(FeaturesForMedia(variant))), reference])
-        ]);
-
-    });
-
-    [TestMethod]
-    [DynamicData(nameof(MediaToolCases))]
-    public Task MediaAndToolHistoryPreserveInputs(ChatProfile profile, bool streaming, string variant)
-        => RunAsync(profile, streaming, FeaturesForMedia(variant) | ChatFeature.Tools, async run =>
-    {
-        ChatFeature features = FeaturesForMedia(variant);
-        MediaFactsTool tool = new(run.Ledger, features);
-        ChatOptions options = run.Options();
-        options.Tools = [tool];
-        options.ToolMode = ChatToolMode.None;
-        options.AllowMultipleToolCalls = false;
-        List<AIContent> contents = [new TextContent("Summarize the supplied sources and recorded data.")];
-        if (features.HasFlag(ChatFeature.Image))
-        {
-            contents.Add(ChatFixtures.Media("red.png"));
-        }
-
-        if (features.HasFlag(ChatFeature.Audio))
-        {
-            contents.Add(ChatFixtures.Media("speech.wav"));
-        }
-
-        if (features.HasFlag(ChatFeature.Video))
-        {
-            contents.Add(ChatFixtures.Media("video.mp4"));
-        }
-
-        string json = JsonSerializer.Serialize(new
-        {
-            color = features.HasFlag(ChatFeature.Image) ? "red" : null,
-            transcript = features.HasFlag(ChatFeature.Audio) ? "test-owned transcript" : null,
-            landscape = features.HasFlag(ChatFeature.Video) ? "test-owned landscape" : null
-        });
-        FunctionCallContent call = ChatFixtures.Call(tool, "media/Original", json);
-        FunctionResultContent result = await tool.InvokeCallAsync(call, run.Token);
-        await run.InferAsync([new(ChatRole.User, contents), new(ChatRole.Assistant, [call]), new(ChatRole.Tool, [result])], options);
-        Assert.HasCount(1, run.Ledger.Entries);
-    });
+                                                               + (features.HasFlag(ChatFeature.Image) ? "Name the image's main color in one English word. " : "")
+                                                               + (features.HasFlag(ChatFeature.Audio) ? "Transcribe the spoken audio verbatim, including all phrases. " : "")
+                                                               + (features.HasFlag(ChatFeature.Video) ? "Describe the video's landscape and surrounding vegetation. " : "");
 }

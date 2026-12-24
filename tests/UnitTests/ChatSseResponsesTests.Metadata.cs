@@ -11,7 +11,7 @@ public sealed partial class ChatSseResponsesTests
     {
         using Context context = new();
         context.Stream.Publish(Chunk(finish: "stop"));
-        await using IAsyncEnumerator<ChatResponseUpdate> enumerator = context.Model.GetStreamingResponseAsync([new(ChatRole.User, "text")]).GetAsyncEnumerator();
+        await using IAsyncEnumerator<ChatResponseUpdate> enumerator = context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "text")]).GetAsyncEnumerator();
         Assert.IsTrue(await enumerator.MoveNextAsync().AsTask().WaitAsync(Watchdog));
         Assert.AreEqual(ChatFinishReason.Stop, enumerator.Current.FinishReason);
         Assert.HasCount(0, enumerator.Current.Contents);
@@ -43,15 +43,15 @@ public sealed partial class ChatSseResponsesTests
         finish["timings"] = JsonNode.Parse("""{"predicted_n":99}""");
         context.Stream.Publish(finish.ToJsonString());
         context.Stream.Publish("""
-            {"id":"chat-123","model":"server-model","created":1735689620,"choices":[],
-             "prompt_progress":{"total":10,"processed":10},"future":[1,2],"system_fingerprint":"final"}
-            """);
+                               {"id":"chat-123","model":"server-model","created":1735689620,"choices":[],
+                                "prompt_progress":{"total":10,"processed":10},"future":[1,2],"system_fingerprint":"final"}
+                               """);
         context.Stream.Publish("[DONE]");
         JsonObject streamOptions = new() { ["include_usage"] = false, ["other"] = 42 };
         List<ChatResponseUpdate> updates = [];
 
-        ChatResponse response = await RecordAsync(context.Model.GetStreamingResponseAsync([new(ChatRole.User, "text")],
-            new ChatOptions { AdditionalProperties = new() { ["stream_options"] = streamOptions } }), updates)
+        ChatResponse response = await RecordAsync(context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "text")],
+                new ChatOptions { AdditionalProperties = new AdditionalPropertiesDictionary { ["stream_options"] = streamOptions } }), updates)
             .ToChatResponseAsync().WaitAsync(Watchdog);
 
         Assert.IsFalse(context.Payload.GetProperty("stream_options").GetProperty("include_usage").GetBoolean());
@@ -79,7 +79,7 @@ public sealed partial class ChatSseResponsesTests
         context.Stream.Publish("[DONE]");
         List<ChatResponseUpdate> updates = [];
 
-        ChatResponse response = await RecordAsync(context.Model.GetStreamingResponseAsync([new(ChatRole.User, "text")]), updates)
+        ChatResponse response = await RecordAsync(context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "text")]), updates)
             .ToChatResponseAsync().WaitAsync(Watchdog);
 
         Assert.HasCount(2, updates);
@@ -109,12 +109,19 @@ public sealed partial class ChatSseResponsesTests
         using Context context = new();
         context.Stream.Publish(Chunk(finish: "stop"));
         JsonObject body = JsonNode.Parse(Usage)!.AsObject();
-        if (usage is null) { body.Remove("usage"); }
-        else { body["usage"] = JsonNode.Parse(usage); }
+        if (usage is null)
+        {
+            body.Remove("usage");
+        }
+        else
+        {
+            body["usage"] = JsonNode.Parse(usage);
+        }
+
         context.Stream.Publish(body.ToJsonString());
         context.Stream.Publish("[DONE]");
 
-        ChatResponse response = await context.Model.GetStreamingResponseAsync([new(ChatRole.User, "text")])
+        ChatResponse response = await context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "text")])
             .ToChatResponseAsync().WaitAsync(Watchdog);
 
         Assert.HasCount(1, response.Messages);
@@ -149,7 +156,7 @@ public sealed partial class ChatSseResponsesTests
         context.Stream.Publish("[DONE]");
         List<ChatResponseUpdate> updates = [];
 
-        ChatResponse response = await RecordAsync(context.Model.GetStreamingResponseAsync([new(ChatRole.User, "text")]), updates)
+        ChatResponse response = await RecordAsync(context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "text")]), updates)
             .ToChatResponseAsync().WaitAsync(Watchdog);
 
         Assert.AreEqual(DateTimeOffset.FromUnixTimeSeconds(first), updates[0].CreatedAt);
@@ -169,7 +176,7 @@ public sealed partial class ChatSseResponsesTests
         context.Stream.Publish(Chunk(finish: "stop"));
         context.Stream.Publish("[DONE]");
 
-        ChatResponse response = await context.Model.GetStreamingResponseAsync([new(ChatRole.User, "text")])
+        ChatResponse response = await context.Model.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "text")])
             .ToChatResponseAsync().WaitAsync(Watchdog);
 
         Assert.AreEqual("", response.Text);

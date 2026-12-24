@@ -1,0 +1,27 @@
+<Project>
+  <PropertyGroup>
+    <ServerProcessFixtureSourceDirectory>$(MSBuildThisFileDirectory)bin/$(Configuration)/$(TargetFramework)/</ServerProcessFixtureSourceDirectory>
+    <ServerProcessFixtureExecutableExtension Condition="'$(OS)' == 'Windows_NT'">.exe</ServerProcessFixtureExecutableExtension>
+  </PropertyGroup>
+
+  <Target Name="StageServerProcessFixture" AfterTargets="Build">
+    <PropertyGroup>
+      <ServerProcessFixtureLauncherDirectory>$(OutDir)ServerProcessFixture/launcher/</ServerProcessFixtureLauncherDirectory>
+    </PropertyGroup>
+    <ItemGroup>
+      <ServerProcessFixtureFiles Include="$(ServerProcessFixtureSourceDirectory)**/*"
+                                 Exclude="$(ServerProcessFixtureSourceDirectory)ServerProcessFixture$(ServerProcessFixtureExecutableExtension)" />
+    </ItemGroup>
+    <Copy SourceFiles="@(ServerProcessFixtureFiles)"
+          DestinationFiles="@(ServerProcessFixtureFiles->'$(ServerProcessFixtureLauncherDirectory)%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ServerProcessFixtureSourceDirectory)ServerProcessFixture$(ServerProcessFixtureExecutableExtension)"
+          DestinationFiles="$(ServerProcessFixtureLauncherDirectory)llama-server$(ServerProcessFixtureExecutableExtension)"
+          SkipUnchangedFiles="true" />
+    <Exec Command="chmod +x &quot;$(ServerProcessFixtureLauncherDirectory)llama-server&quot;" Condition="'$(OS)' != 'Windows_NT'" />
+    <ItemGroup>
+      <FileWrites Include="@(ServerProcessFixtureFiles->'$(ServerProcessFixtureLauncherDirectory)%(RecursiveDir)%(Filename)%(Extension)')" />
+      <FileWrites Include="$(ServerProcessFixtureLauncherDirectory)llama-server$(ServerProcessFixtureExecutableExtension)" />
+    </ItemGroup>
+  </Target>
+</Project>

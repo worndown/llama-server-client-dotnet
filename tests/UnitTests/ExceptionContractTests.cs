@@ -1,6 +1,9 @@
 using System.Net;
 using System.Text.Json;
 using LLamaServerClient;
+using LLamaServerClient.Chat;
+using LLamaServerClient.Server;
+using LLamaServerClient.Transport;
 
 namespace UnitTests;
 
@@ -33,8 +36,14 @@ public sealed class ExceptionContractTests
             {
                 "load" => () => model.LoadAsync(),
                 "unload" => () => model.UnloadAsync(),
-                "sse" => async () => { using ServerEventConnection connection = await client.OpenServerEventsAsync(HttpMethod.Get, "models/sse"); },
-                _ => async () => { using JsonDocument document = await client.SendAsync(HttpMethod.Get, "props"); }
+                "sse" => async () =>
+                {
+                    using ServerEventConnection connection = await client.OpenServerEventsAsync(HttpMethod.Get, "models/sse");
+                },
+                _ => async () =>
+                {
+                    using JsonDocument document = await client.SendAsync(HttpMethod.Get, "props");
+                }
             };
             HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => action().WaitAsync(Watchdog));
             Assert.AreEqual(HttpStatusCode.ServiceUnavailable, error.StatusCode, body);
@@ -56,6 +65,7 @@ public sealed class ExceptionContractTests
             using HttpClient httpClient = new(new TestHttpMessageHandler((_, _) => Task.FromResult(Json(body))));
             using RestClient client = new(new Uri("http://localhost/"), null, httpClient);
             Model model = new ChatCompletionModel("test-model", client);
+
             // Early completion must not bypass validation.
             model.SetModelStatus(load ? ModelStatus.Loaded : ModelStatus.Unloaded);
             await Assert.ThrowsExactlyAsync<JsonException>(() => (load ? model.LoadAsync() : model.UnloadAsync()).WaitAsync(Watchdog));
@@ -160,28 +170,6 @@ public sealed class ExceptionContractTests
         ArgumentException error = await Assert.ThrowsAsync<ArgumentException>(() => LLamaServer.ConnectAsync(uri!));
         Assert.AreEqual("baseUri", error.ParamName);
         Assert.AreEqual(endpoint is null ? typeof(ArgumentNullException) : typeof(ArgumentException), error.GetType());
-    }
-
-    [TestMethod]
-    [DoNotParallelize]
-    [DataRow(null)]
-    [DataRow("")]
-    [DataRow("relative")]
-    [DataRow("ftp://localhost/")]
-    [DataRow("http://user@localhost/")]
-    public void InvalidEnvironmentConfigurationNamesSetting(string? endpoint)
-    {
-        string? original = Environment.GetEnvironmentVariable("LLAMA_SERVER_ENDPOINT");
-        try
-        {
-            Environment.SetEnvironmentVariable("LLAMA_SERVER_ENDPOINT", endpoint);
-            InvalidOperationException error = Assert.ThrowsExactly<InvalidOperationException>(() => LLamaServer.ConnectAsync());
-            StringAssert.Contains(error.Message, "LLAMA_SERVER_ENDPOINT");
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("LLAMA_SERVER_ENDPOINT", original);
-        }
     }
 
     private static HttpClient ConnectionClient(string models, string properties = "{}", string serverProperties = "{\"role\":\"router\"}", ControlledEventStream? events = null)

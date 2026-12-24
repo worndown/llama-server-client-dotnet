@@ -1,6 +1,7 @@
 using System.Text.Json;
-using LLamaServerClient;
 using LLamaServerClient.DTO;
+using LLamaServerClient.Reranking;
+using LLamaServerClient.Transport;
 
 namespace UnitTests;
 

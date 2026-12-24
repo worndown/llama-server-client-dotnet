@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using LLamaServerClient;
+using LLamaServerClient.Chat;
 using LLamaServerClient.Extensions;
 using Microsoft.Extensions.AI;
 
@@ -22,11 +23,11 @@ public sealed partial class ChatRequestFoundationTests
         ChatOptions options = new()
         {
             RawRepresentationFactory = _ => raw,
-            AdditionalProperties = new() { ["min_p"] = 0.5, ["other"] = 7 }
+            AdditionalProperties = new AdditionalPropertiesDictionary { ["min_p"] = 0.5, ["other"] = 7 }
         };
         options.MinP = minP;
 
-        ChatCompletionRequestBuilder builder = new(context.Model, [new(ChatRole.User, "text")], options, streaming);
+        ChatCompletionRequestBuilder builder = new(context.Model, [new ChatMessage(ChatRole.User, "text")], options, streaming);
         Assert.AreEqual(minP, options.MinP);
         Assert.AreEqual(minP, options.AdditionalProperties["min_p"]);
         Assert.AreEqual(0.75, raw["min_p"]!.GetValue<double>());
@@ -53,8 +54,8 @@ public sealed partial class ChatRequestFoundationTests
         ChatOptions options = new();
         options.MinP = null;
 
-        Assert.IsFalse(context.Build([new(ChatRole.User, "text")], options, streaming).ContainsKey("min_p"));
-        Assert.IsFalse(context.Build([new(ChatRole.User, "text")], null, streaming).ContainsKey("min_p"));
+        Assert.IsFalse(context.Build([new ChatMessage(ChatRole.User, "text")], options, streaming).ContainsKey("min_p"));
+        Assert.IsFalse(context.Build([new ChatMessage(ChatRole.User, "text")], null, streaming).ContainsKey("min_p"));
         Assert.IsNull(options.AdditionalProperties);
     }
 
@@ -69,7 +70,7 @@ public sealed partial class ChatRequestFoundationTests
         options.MinP = 0.25f;
         options.MinP = null;
 
-        JsonObject payload = context.Build([new(ChatRole.User, "text")], options, streaming);
+        JsonObject payload = context.Build([new ChatMessage(ChatRole.User, "text")], options, streaming);
 
         Assert.AreEqual(0.125, payload["min_p"]!.GetValue<double>());
         Assert.AreEqual(0.125, raw["min_p"]!.GetValue<double>());
@@ -91,14 +92,14 @@ public sealed partial class ChatRequestFoundationTests
             ChatOptions options = new()
             {
                 RawRepresentationFactory = _ => raw,
-                AdditionalProperties = new() { ["other"] = 7 }
+                AdditionalProperties = new AdditionalPropertiesDictionary { ["other"] = 7 }
             };
             if (additional)
             {
                 options.AdditionalProperties["min_p"] = native;
             }
 
-            JsonObject payload = context.Build([new(ChatRole.User, "text")], options, streaming);
+            JsonObject payload = context.Build([new ChatMessage(ChatRole.User, "text")], options, streaming);
 
             Assert.IsTrue(payload.ContainsKey("min_p"));
             Assert.IsTrue(JsonNode.DeepEquals(JsonSerializer.SerializeToNode(native), payload["min_p"]));
