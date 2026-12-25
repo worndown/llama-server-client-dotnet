@@ -24,16 +24,26 @@ Start with [getting started](docs/getting-started.md) to launch llama-server
 and send your first message. Bring an installed native binary and a local
 GGUF model; the library does not install binaries or download models.
 
-Choose a guide for your next task:
+## Documentation
 
-- **Server and models:** [start a server](docs/server-start.md),
-  [connect to an existing server](docs/connecting.md), [manage models](docs/models.md).
-- **Chat:** [messages and streaming](docs/chat.md),
-  [tools, JSON, reasoning, and media](docs/advanced-chat.md).
-- **Integration and search:** [Microsoft.Extensions.AI](docs/microsoft-extensions-ai.md),
-  [embeddings](docs/embeddings.md), [reranking](docs/reranking.md).
-- **Help and maintenance:** [troubleshooting](docs/troubleshooting.md),
-  [contributing](docs/contributing.md), [releasing](docs/releasing.md).
+### Server and models:
+- [Start a server](docs/server-start.md)
+- [Connect to an existing server](docs/connecting.md)
+- [Manage models](docs/models.md)
+
+### Chat:
+- [Messages and streaming](docs/chat.md)
+- [Tools, JSON, reasoning, and media](docs/advanced-chat.md)
+
+### Integration and search:
+- [Microsoft.Extensions.AI](docs/microsoft-extensions-ai.md)
+- [Embeddings](docs/embeddings.md)
+- [Reranking](docs/reranking.md)
+
+### Help and maintenance:
+- [Troubleshooting](docs/troubleshooting.md)
+- [Contributing](docs/contributing.md)
+- [Releasing](docs/releasing.md)
 
 Managed startup supports Windows and Linux. Connections support Windows,
 Linux, and macOS. See the guides for model requirements and platform limits.

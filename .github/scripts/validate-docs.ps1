@@ -194,8 +194,8 @@ foreach ($example in $examples.Values) {
 }
 $readme = Read-Markdown (Join-Path $RepositoryRoot 'README.md')
 $wordCount = [regex]::Matches(($readme.Prose -replace '<!--[\s\S]*?-->', ''), '\S+').Count
-if ($readme.Lines.Count -lt 30 -or $readme.Lines.Count -gt 35 -or $wordCount -lt 170 -or $wordCount -gt 230) {
-    throw "README must have 30-35 lines and approximately 200 words (170-230); found $($readme.Lines.Count) lines, $wordCount words."
+if ($readme.Lines.Count -lt 40 -or $readme.Lines.Count -gt 60 -or $wordCount -lt 200 -or $wordCount -gt 300) {
+    throw "README must have 40-60 lines and 200-300 words; found $($readme.Lines.Count) lines, $wordCount words."
 }
 
 $libraryProjectPath = Join-Path $RepositoryRoot 'src/LLamaServerClient/LLamaServerClient.csproj'

@@ -1,9 +1,7 @@
 # Build, test, and maintain examples
 
 Build from the repository root with a stable SDK selected by
-[global.json](../global.json). It requests `10.0.100`, uses `rollForward: major`,
-and excludes prerelease SDKs. A compatible newer stable major SDK can build the
-`net10.0` projects; install the .NET 10 runtime to run them.
+[global.json](../global.json).
 
 ## Run offline checks
 
