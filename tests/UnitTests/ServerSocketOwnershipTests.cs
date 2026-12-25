@@ -36,12 +36,16 @@ public sealed class ServerSocketOwnershipTests
     }
 
     [TestMethod]
+    [TestCategory("WindowsLinuxOwnedStartup")]
+    [TestCategory("ServerProcessFixture")]
     [DataRow("127.0.0.1")]
     [DataRow("::1")]
     public Task RealFixtureSocketIsVerifiedBeforeSendingAnyHttpBytes(string host)
         => AssertFixtureSocketOwnershipAsync(host);
 
     [TestMethod]
+    [TestCategory("WindowsLinuxOwnedStartup")]
+    [TestCategory("ServerProcessFixture")]
     [TestCategory("WildcardNetworkBinding")]
     [DataRow("0.0.0.0")]
     [DataRow("::")]

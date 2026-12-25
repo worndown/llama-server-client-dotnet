@@ -8,6 +8,7 @@ using LLamaServerClient.Server.Process;
 namespace UnitTests;
 
 [TestClass]
+[TestCategory("ServerProcessFixture")]
 [DoNotParallelize]
 public sealed partial class OwnedServerProcessTests
 {

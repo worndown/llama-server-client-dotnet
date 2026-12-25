@@ -26,6 +26,8 @@ public sealed partial class ServerStartupTests
     }
 
     [TestMethod]
+    [TestCategory("WindowsLinuxOwnedStartup")]
+    [TestCategory("ServerProcessFixture")]
     public async Task BindRaceWinnerReceivesNoHttpBytesAndOwnedChildIsRolledBack()
     {
         await using StartupFixture fixture = new();
@@ -51,6 +53,8 @@ public sealed partial class ServerStartupTests
     }
 
     [TestMethod]
+    [TestCategory("WindowsLinuxOwnedStartup")]
+    [TestCategory("ServerProcessFixture")]
     public async Task LaterReplacementReceivesNoCredentialsFromHealthOrSseReconnect()
     {
         await using StartupFixture fixture = new();
