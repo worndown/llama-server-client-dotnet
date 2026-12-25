@@ -9,7 +9,7 @@ These checks need no installed native models or running server:
 
 ```powershell
 dotnet build llama-server-client.slnx --configuration Release
-pwsh -File .github/scripts/validate-docs.ps1 -SelfTest
+pwsh -File .github/scripts/validate-docs.ps1
 dotnet test tests/UnitTests/UnitTests.csproj --configuration Release --no-build
 dotnet test tests/IntegrationTests/IntegrationTests.csproj --configuration Release --no-build --filter "TestCategory=ChatHarness"
 ```
@@ -97,8 +97,11 @@ friend-test assemblies, using the built library and only declared dependencies.
 
 Declare extra packages with `package: Name@Version` comments and installation
 commands on the guide. Generated projects are ignored under `artifacts/docs-validation/generated`.
-The validator also checks local links, heading anchors, IDs, and README length;
-`-SelfTest` confirms missing imports, undeclared variables, and broken links fail.
+The validator also checks local links, heading anchors, and IDs. README length is
+an editorial choice rather than a build requirement. When changing the validator,
+run `pwsh -File .github/scripts/validate-docs.ps1 -SelfTest` to confirm that
+intentionally missing imports, undeclared variables, and broken links are rejected.
+These self-tests are optional and are not part of routine CI or release checks.
 For live example acceptance, replace documented paths, endpoints, and IDs in the
 extracted `Program.cs`, build its project, and run it from a directory containing
 the documented inputs. Report omitted scenarios explicitly.

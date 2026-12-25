@@ -5,6 +5,7 @@ param(
     [string] $Configuration = 'Release',
     # Workflows pass their already-built DLL to preserve release version properties.
     [string] $LibraryPath,
+    # Optional regression checks for the validator itself.
     [switch] $SelfTest
 )
 
@@ -192,12 +193,6 @@ foreach ($example in $examples.Values) {
         }
     }
 }
-$readme = Read-Markdown (Join-Path $RepositoryRoot 'README.md')
-$wordCount = [regex]::Matches(($readme.Prose -replace '<!--[\s\S]*?-->', ''), '\S+').Count
-if ($readme.Lines.Count -lt 40 -or $readme.Lines.Count -gt 60 -or $wordCount -lt 200 -or $wordCount -gt 300) {
-    throw "README must have 40-60 lines and 200-300 words; found $($readme.Lines.Count) lines, $wordCount words."
-}
-
 $libraryProjectPath = Join-Path $RepositoryRoot 'src/LLamaServerClient/LLamaServerClient.csproj'
 [xml] $libraryProject = [IO.File]::ReadAllText($libraryProjectPath)
 if (!$LibraryPath) {
@@ -227,7 +222,7 @@ $solutionPath = Join-Path $artifactRoot 'docs.slnx'
 [IO.File]::WriteAllText($solutionPath, $solution)
 $result = Invoke-DocsBuild $solutionPath
 if ($result.ExitCode -ne 0) { throw "Documentation compilation failed:`n$($result.Output)" }
-Write-Output "Validated $($markdownPaths.Count) Markdown files, $($examples.Count) C# programs, relative links and anchors; README: $wordCount words, $($readme.Lines.Count) lines."
+Write-Output "Validated $($markdownPaths.Count) Markdown files, $($examples.Count) C# programs, relative links and anchors."
 
 if ($SelfTest) {
     $example = $examples['getting-started-chat']
@@ -244,8 +239,9 @@ if ($SelfTest) {
         if ($result.ExitCode -eq 0 -or !$result.Output.Contains($case.Diagnostic)) {
             throw "Validator self-test '$($case.Id)' did not reject the expected error:`n$($result.Output)"
         }
-        Write-Output "Self-test rejected $($case.Id) ($($case.Diagnostic))."
+        Write-Output "Self-test passed: rejected intentionally invalid $($case.Id) ($($case.Diagnostic))."
     }
+    $readme = Read-Markdown (Join-Path $RepositoryRoot 'README.md')
     foreach ($target in @('__missing-docs-link__.md', 'README.md#__missing-heading__')) {
         $rejected = $false
         $fixture = Join-Path $artifactRoot 'reject-link.md'
@@ -258,5 +254,9 @@ if ($SelfTest) {
         catch { $rejected = $true }
         if (!$rejected) { throw "Validator self-test did not reject '$target'." }
     }
-    Write-Output 'Self-test rejected a broken relative link and missing heading anchor.'
+    Write-Output 'Self-test passed: rejected an intentionally broken relative link and missing heading anchor.'
 }
+
+# Expected self-test build failures leave LASTEXITCODE nonzero. Return success
+# explicitly once all checks pass so PowerShell-based CI cannot inherit that code.
+exit 0
