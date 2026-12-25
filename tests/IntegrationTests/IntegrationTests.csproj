@@ -19,6 +19,7 @@
     <None Update="Fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="..\UnitTests\TestCertificates.cs" Link="TestCertificates.cs" />
     <Compile Include="..\UnitTests\StartupFixture.cs" Link="StartupFixture.cs" />
+    <Compile Include="..\UnitTests\FixtureDirectoryCleanup.cs" Link="FixtureDirectoryCleanup.cs" />
   </ItemGroup>
 
   <Import Project="../ServerProcessFixture/StageServerProcessFixture.targets" />
