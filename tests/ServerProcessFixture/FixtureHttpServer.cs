@@ -23,7 +23,7 @@ internal sealed class FixtureHttpServer(string[] arguments, string directory)
     internal static async Task<int> RunAsync(string[] arguments, string directory, int exitCode)
     {
         FixtureHttpServer server = new(arguments, directory);
-        using CancellationTokenSource lifetime = new(TimeSpan.FromSeconds(45));
+        using CancellationTokenSource lifetime = new(TimeSpan.FromSeconds(60));
         using CancellationTokenSource accepting = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         using TcpListener listener = new(IPAddress.Parse(server.Option("host")!), int.Parse(server.Option("port")!));
         
@@ -35,6 +35,15 @@ internal sealed class FixtureHttpServer(string[] arguments, string directory)
         if (server.Option("fixture-bind-delay") is { } delay)
         {
             await Task.Delay(int.Parse(delay), lifetime.Token);
+        }
+
+        if (File.Exists(server.PathFor("hold-bind")))
+        {
+            File.WriteAllText(server.PathFor("entered-bind"), "entered");
+            while (File.Exists(server.PathFor("hold-bind")))
+            {
+                await Task.Delay(10, lifetime.Token);
+            }
         }
 
         listener.Start();

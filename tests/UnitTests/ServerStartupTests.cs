@@ -10,6 +10,7 @@ namespace UnitTests;
 public sealed partial class ServerStartupTests
 {
     private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan FixtureWatchdog = TimeSpan.FromSeconds(60);
     private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private static HttpResponseMessage Json(string value, HttpStatusCode status = HttpStatusCode.OK)
@@ -47,7 +48,7 @@ public sealed partial class ServerStartupTests
 
     private sealed class Context : IAsyncDisposable
     {
-        private readonly StartupFixture fixture = new();
+        private readonly StartupFixture fixture = new() { Timeout = TimeSpan.FromSeconds(10) };
         private readonly TestHttpMessageHandler handler;
         private readonly HttpClient http;
         private readonly List<(string Target, string? Bearer)> requests = [];

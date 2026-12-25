@@ -1,9 +1,11 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using LLamaServerClient.Server;
+using LLamaServerClient.Server.Launch;
 
 namespace UnitTests;
 
@@ -14,6 +16,7 @@ internal sealed class StartupFixture : IAsyncDisposable
 {
     private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("LLamaServerClient-start-");
     private LLamaServer? server;
+    private Task<LLamaServer>? startup;
 
     internal StartupFixture()
     {
@@ -28,19 +31,35 @@ internal sealed class StartupFixture : IAsyncDisposable
     internal string Host { get; set; } = "127.0.0.1";
     internal string? TlsServerName { get; set; }
     internal ServerCertificateTrust? Trust { get; set; }
-    internal TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(10);
+    internal TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(30);
     internal Dictionary<string, object> Options { get; } = [];
 
     public async ValueTask DisposeAsync()
     {
-        if (!Directory.Exists(this.DataDirectory))
+        if (this.startup is not null)
         {
-            return;
+            try
+            {
+                await this.startup;
+            }
+            catch (Exception)
+            {
+                // Observe failed startup and its rollback before removing files it could still write.
+                // The test or its stage wait reports the original startup outcome.
+            }
         }
 
+        Exception? cleanupFailure = null;
         if (this.server is not null)
         {
-            await this.server.DisposeAsync();
+            try
+            {
+                await this.server.DisposeAsync();
+            }
+            catch (Exception error)
+            {
+                cleanupFailure = error;
+            }
         }
 
         if (this.Exists("pid"))
@@ -58,22 +77,18 @@ internal sealed class StartupFixture : IAsyncDisposable
             catch (ArgumentException)
             {
             }
+            catch (Exception error)
+            {
+                cleanupFailure = cleanupFailure is null ? error : new AggregateException(cleanupFailure, error);
+            }
         }
 
-        using CancellationTokenSource deletion = new(TimeSpan.FromSeconds(5));
-        while (true)
+        if (cleanupFailure is not null)
         {
-            try
-            {
-                this.directory.Delete(recursive: true);
-                break;
-            }
-            catch (Exception error) when (!deletion.IsCancellationRequested && error is IOException or UnauthorizedAccessException)
-            {
-                // Windows can briefly retain file handles after process exit has been confirmed.
-                await Task.Delay(10);
-            }
+            ExceptionDispatchInfo.Capture(cleanupFailure).Throw();
         }
+
+        await FixtureDirectoryCleanup.DeleteAsync(this.directory);
     }
 
     internal static int FreePort()
@@ -138,24 +153,104 @@ internal sealed class StartupFixture : IAsyncDisposable
         return parameters;
     }
 
-    internal async Task<LLamaServer> StartAsync(bool router = false, CancellationToken token = default)
+    internal Task<LLamaServer> StartAsync(bool router = false, CancellationToken token = default, ServerStartupTestHooks? hooks = null)
+        => this.startup = this.StartCoreAsync(router, token, hooks);
+
+    private async Task<LLamaServer> StartCoreAsync(bool router, CancellationToken token, ServerStartupTestHooks? hooks)
     {
         ServerParameters parameters = this.Parameters(router);
+        if (hooks is not null)
+        {
+            return this.server = await LLamaServer.StartAsync(parameters, hooks, token);
+        }
+
         return this.server = parameters is ModelParameters model
             ? await LLamaServer.StartAsync(model, token)
             : await LLamaServer.StartAsync((RouterParameters)parameters, token);
     }
 
-    internal async Task WaitAsync(Func<bool> predicate)
+    internal async Task WaitAsync(Func<bool> predicate, TimeSpan? timeout = null, string description = "fixture predicate")
     {
-        using CancellationTokenSource watchdog = new(TimeSpan.FromSeconds(10));
+        TimeSpan budget = timeout ?? TimeSpan.FromSeconds(60);
+        Stopwatch elapsed = Stopwatch.StartNew();
         while (!predicate())
         {
-            await Task.Delay(10, watchdog.Token);
+            if (elapsed.Elapsed >= budget)
+            {
+                throw new TimeoutException($"Timed out after {budget} waiting for {description}; {this.Context(this.startup)}");
+            }
+
+            await Task.Delay(10);
         }
     }
 
-    internal Task WaitForFileAsync(string name) => this.WaitAsync(() => this.Exists(name));
+    internal Task WaitForFileAsync(string name, TimeSpan? timeout = null)
+        => this.WaitAsync(() => this.Exists(name), timeout, $"fixture file '{name}'");
+
+    internal async Task WaitForFileAsync(string name, Task startup, TimeSpan? timeout = null)
+    {
+        TimeSpan budget = timeout ?? TimeSpan.FromSeconds(60);
+        Stopwatch elapsed = Stopwatch.StartNew();
+        while (true)
+        {
+            if (startup.IsCompleted)
+            {
+                // Await the task itself to retain its original exception and cancellation token.
+                try
+                {
+                    await startup;
+                }
+                catch (Exception error)
+                {
+                    string context = $"Waiting for fixture file '{name}'; {this.Context(startup)}";
+                    error.Data[nameof(StartupFixture)] = context;
+                    Console.WriteLine(context);
+                    throw;
+                }
+                if (!this.Exists(name))
+                {
+                    throw new InvalidOperationException($"Startup succeeded before fixture file '{name}' was reached; {this.Context(startup)}");
+                }
+            }
+
+            if (this.Exists(name))
+            {
+                return;
+            }
+
+            if (elapsed.Elapsed >= budget)
+            {
+                throw new TimeoutException($"Timed out after {budget} waiting for fixture file '{name}' during startup; {this.Context(startup)}");
+            }
+
+            await Task.WhenAny(startup, Task.Delay(10));
+        }
+    }
+
+    private string Context(Task? startup)
+    {
+        string pid = "unavailable";
+        string[] markers = [];
+        try
+        {
+            if (this.Exists("pid"))
+            {
+                pid = this.Read("pid").Trim();
+            }
+
+            if (Directory.Exists(this.DataDirectory))
+            {
+                markers = Directory.GetFiles(this.DataDirectory, "entered-*")
+                    .Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal).ToArray();
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // Diagnostic reads must not replace the wait's outcome.
+        }
+
+        return $"port {this.Port}; startup task status {startup?.Status.ToString() ?? "not started"}; PID {pid}; observed entered-* markers [{string.Join(", ", markers)}].";
+    }
 
     internal void AssertStopped()
     {
