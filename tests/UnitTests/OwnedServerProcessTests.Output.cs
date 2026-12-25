@@ -156,10 +156,15 @@ public sealed partial class OwnedServerProcessTests
 
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
-        using CancellationTokenSource deadline = new(TestTimeout);
+        Stopwatch elapsed = Stopwatch.StartNew();
         while (!condition())
         {
-            await Task.Delay(10, deadline.Token);
+            if (elapsed.Elapsed >= TestTimeout)
+            {
+                throw new TimeoutException("Timed out waiting for the fixture output predicate.");
+            }
+
+            await Task.Delay(10);
         }
     }
 

@@ -36,6 +36,7 @@ public sealed class ServerSocketOwnershipTests
     }
 
     [TestMethod]
+    [DoNotParallelize]
     [TestCategory("WindowsLinuxOwnedStartup")]
     [TestCategory("ServerProcessFixture")]
     [DataRow("127.0.0.1")]
@@ -44,6 +45,7 @@ public sealed class ServerSocketOwnershipTests
         => AssertFixtureSocketOwnershipAsync(host);
 
     [TestMethod]
+    [DoNotParallelize]
     [TestCategory("WindowsLinuxOwnedStartup")]
     [TestCategory("ServerProcessFixture")]
     [TestCategory("WildcardNetworkBinding")]

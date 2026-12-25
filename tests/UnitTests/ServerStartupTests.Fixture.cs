@@ -14,6 +14,7 @@ namespace UnitTests;
 public sealed partial class ServerStartupTests
 {
     [TestMethod]
+    [DoNotParallelize]
     [TestCategory("WindowsLinuxOwnedStartup")]
     [TestCategory("ServerProcessFixture")]
     [DataRow(false, "127.0.0.1", false)]
@@ -26,6 +27,7 @@ public sealed partial class ServerStartupTests
         => AssertPublicFactoryFixtureAsync(router, host, prefix);
 
     [TestMethod]
+    [DoNotParallelize]
     [TestCategory("WindowsLinuxOwnedStartup")]
     [TestCategory("ServerProcessFixture")]
     [TestCategory("WildcardNetworkBinding")]
@@ -55,7 +57,7 @@ public sealed partial class ServerStartupTests
         }
 
         using CancellationTokenSource caller = new();
-        LLamaServer server = await fixture.StartAsync(router, caller.Token).WaitAsync(Watchdog);
+        LLamaServer server = await fixture.StartAsync(router, caller.Token).WaitAsync(FixtureWatchdog);
         Assert.AreEqual(router, server.RouterMode);
         Assert.AreEqual("fixture", server.BuildInfo);
         if (!router)
@@ -63,7 +65,7 @@ public sealed partial class ServerStartupTests
             ChatCompletionModel model = (ChatCompletionModel)server.Models.Single();
             Assert.AreEqual(ModelStatus.Loaded, model.Status);
             Assert.IsTrue(model.PropertiesInitialized);
-            ChatResponse response = await model.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]).WaitAsync(Watchdog);
+            ChatResponse response = await model.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]).WaitAsync(FixtureWatchdog);
             Assert.AreEqual("ready", response.Text);
         }
         else
@@ -82,6 +84,7 @@ public sealed partial class ServerStartupTests
     }
 
     [TestMethod]
+    [DoNotParallelize]
     [TestCategory("WindowsLinuxOwnedStartup")]
     [TestCategory("ServerProcessFixture")]
     [DataRow(false, false, false)]
@@ -101,15 +104,15 @@ public sealed partial class ServerStartupTests
             Trust = authority ? ServerCertificateTrust.FromCertificateAuthority(root!) : ServerCertificateTrust.FromSelfSignedCertificate(certificate)
         };
         fixture.UseCertificate(certificate);
-        LLamaServer server = await fixture.StartAsync(router).WaitAsync(Watchdog);
+        LLamaServer server = await fixture.StartAsync(router).WaitAsync(FixtureWatchdog);
         Assert.AreEqual("https", server.BaseUri.Scheme);
         Assert.AreEqual(identity, server.BaseUri.Host);
         await fixture.WaitForFileAsync("sse-count");
         fixture.Write("sse-disconnect");
-        await fixture.WaitAsync(() => fixture.Exists("sse-count") && fixture.Read("sse-count") == "2");
+        await fixture.WaitAsync(() => fixture.Exists("sse-count") && fixture.Read("sse-count") == "2", description: "the second SSE connection");
         if (!router)
         {
-            await fixture.WaitAsync(() => server.Models.Single().PropertiesInitialized);
+            await fixture.WaitAsync(() => server.Models.Single().PropertiesInitialized, description: "model properties after SSE reconnect");
         }
 
         Assert.IsTrue((await server.CheckHealthAsync()).Success);
@@ -119,6 +122,7 @@ public sealed partial class ServerStartupTests
     }
 
     [TestMethod]
+    [DoNotParallelize]
     [TestCategory("WindowsLinuxOwnedStartup")]
     [TestCategory("ServerProcessFixture")]
     [DataRow("untrusted")]
@@ -131,12 +135,13 @@ public sealed partial class ServerStartupTests
             Trust = reason == "wrong-name" ? ServerCertificateTrust.FromSelfSignedCertificate(certificate) : null
         };
         fixture.UseCertificate(certificate);
-        await Assert.ThrowsExactlyAsync<HttpRequestException>(() => fixture.StartAsync().WaitAsync(Watchdog));
+        await Assert.ThrowsExactlyAsync<HttpRequestException>(() => fixture.StartAsync().WaitAsync(FixtureWatchdog));
         fixture.AssertStopped();
         Assert.IsFalse(fixture.Exists("requests"));
     }
 
     [TestMethod]
+    [DoNotParallelize]
     [TestCategory("WindowsLinuxOwnedStartup")]
     [TestCategory("ServerProcessFixture")]
     [DataRow("health")]
@@ -150,15 +155,24 @@ public sealed partial class ServerStartupTests
         fixture.Write("hold-" + stage);
         using CancellationTokenSource caller = new();
         Task<LLamaServer> start = fixture.StartAsync(token: caller.Token);
-        await fixture.WaitForFileAsync("entered-" + stage);
-        Assert.IsFalse(start.IsCompleted);
-        caller.Cancel();
-        OperationCanceledException error = await Assert.ThrowsAsync<OperationCanceledException>(() => start.WaitAsync(Watchdog));
-        Assert.AreEqual(caller.Token, error.CancellationToken);
-        fixture.AssertStopped();
+        try
+        {
+            await fixture.WaitForFileAsync("entered-" + stage, start);
+            Assert.IsFalse(start.IsCompleted);
+            caller.Cancel();
+            OperationCanceledException error =
+                await Assert.ThrowsAsync<OperationCanceledException>(() => start.WaitAsync(FixtureWatchdog));
+            Assert.AreEqual(caller.Token, error.CancellationToken);
+            fixture.AssertStopped();
+        }
+        finally
+        {
+            await CancelAndObserveAsync(caller, start);
+        }
     }
 
     [TestMethod]
+    [DoNotParallelize]
     [TestCategory("WindowsLinuxOwnedStartup")]
     [TestCategory("ServerProcessFixture")]
     [DataRow("health")]
@@ -170,15 +184,24 @@ public sealed partial class ServerStartupTests
     {
         await using StartupFixture fixture = new();
         fixture.Write("hold-" + stage);
-        Task<LLamaServer> start = fixture.StartAsync();
-        await fixture.WaitForFileAsync("entered-" + stage);
-        fixture.Write("finish");
-        InvalidOperationException error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => start.WaitAsync(Watchdog));
-        StringAssert.Contains(error.Message, "code 0");
-        fixture.AssertStopped();
+        using CancellationTokenSource caller = new();
+        Task<LLamaServer> start = fixture.StartAsync(token: caller.Token);
+        try
+        {
+            await fixture.WaitForFileAsync("entered-" + stage, start);
+            fixture.Write("finish");
+            InvalidOperationException error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => start.WaitAsync(FixtureWatchdog));
+            StringAssert.Contains(error.Message, "code 0");
+            fixture.AssertStopped();
+        }
+        finally
+        {
+            await CancelAndObserveAsync(caller, start);
+        }
     }
 
     [TestMethod]
+    [DoNotParallelize]
     [TestCategory("WindowsLinuxOwnedStartup")]
     [TestCategory("ServerProcessFixture")]
     [DataRow(401)]
@@ -188,25 +211,29 @@ public sealed partial class ServerStartupTests
     {
         await using StartupFixture fixture = new();
         fixture.Write("status-health", status.ToString());
-        HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => fixture.StartAsync().WaitAsync(Watchdog));
+        HttpRequestException error =
+            await Assert.ThrowsExactlyAsync<HttpRequestException>(() => fixture.StartAsync().WaitAsync(FixtureWatchdog));
         Assert.AreEqual((HttpStatusCode)status, error.StatusCode);
         Assert.AreEqual(1, fixture.Read("requests").Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
         fixture.AssertStopped();
     }
 
     [TestMethod]
+    [DoNotParallelize]
     [TestCategory("WindowsLinuxOwnedStartup")]
     [TestCategory("ServerProcessFixture")]
     public async Task RealOverallTimeoutIncludesBindingAndReleasesChild()
     {
         await using StartupFixture fixture = new() { Timeout = TimeSpan.FromMilliseconds(500) };
         fixture.Options.Add("fixture-bind-delay", 10000);
-        TimeoutException error = await Assert.ThrowsExactlyAsync<TimeoutException>(() => fixture.StartAsync().WaitAsync(Watchdog));
+        TimeoutException error =
+            await Assert.ThrowsExactlyAsync<TimeoutException>(() => fixture.StartAsync().WaitAsync(FixtureWatchdog));
         StringAssert.Contains(error.Message, "health");
         fixture.AssertStopped();
     }
 
     [TestMethod]
+    [DoNotParallelize]
     [TestCategory("WindowsLinuxOwnedStartup")]
     [TestCategory("ServerProcessFixture")]
     [DataRow(false)]
@@ -214,28 +241,37 @@ public sealed partial class ServerStartupTests
     public async Task CancellationOrExitWhileRealChildIsBindingInterruptsTheProbe(bool exit)
     {
         await using StartupFixture fixture = new();
-        fixture.Options.Add("fixture-bind-delay", 10000);
+        fixture.Write("hold-bind");
         using CancellationTokenSource caller = new();
         Task<LLamaServer> start = fixture.StartAsync(token: caller.Token);
-        await fixture.WaitForFileAsync("pid");
-        Assert.IsFalse(fixture.Exists("ready"));
-        if (exit)
+        try
         {
-            using System.Diagnostics.Process child = System.Diagnostics.Process.GetProcessById(int.Parse(fixture.Read("pid")));
-            child.Kill(entireProcessTree: true);
-            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => start.WaitAsync(Watchdog));
-        }
-        else
-        {
-            caller.Cancel();
-            OperationCanceledException error = await Assert.ThrowsAsync<OperationCanceledException>(() => start.WaitAsync(Watchdog));
-            Assert.AreEqual(caller.Token, error.CancellationToken);
-        }
+            await fixture.WaitForFileAsync("entered-bind", start);
+            Assert.IsFalse(fixture.Exists("ready"));
+            if (exit)
+            {
+                using System.Diagnostics.Process child = System.Diagnostics.Process.GetProcessById(int.Parse(fixture.Read("pid")));
+                child.Kill(entireProcessTree: true);
+                await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => start.WaitAsync(FixtureWatchdog));
+            }
+            else
+            {
+                caller.Cancel();
+                OperationCanceledException error =
+                    await Assert.ThrowsAsync<OperationCanceledException>(() => start.WaitAsync(FixtureWatchdog));
+                Assert.AreEqual(caller.Token, error.CancellationToken);
+            }
 
-        fixture.AssertStopped();
+            fixture.AssertStopped();
+        }
+        finally
+        {
+            await CancelAndObserveAsync(caller, start);
+        }
     }
 
     [TestMethod]
+    [DoNotParallelize]
     [TestCategory("WindowsLinuxOwnedStartup")]
     [TestCategory("ServerProcessFixture")]
     public async Task ConcurrentPublicStartsOnDistinctPortsRemainIndependent()
@@ -248,7 +284,7 @@ public sealed partial class ServerStartupTests
         Assert.AreNotEqual(first.DataDirectory, second.DataDirectory);
         Assert.AreEqual(first.GetPath("neutral.gguf"), ((ModelParameters)first.Parameters()).Model);
         Assert.AreEqual(second.GetPath("presets.ini"), ((RouterParameters)second.Parameters(router: true)).ModelsPreset);
-        LLamaServer[] servers = await Task.WhenAll(first.StartAsync(), second.StartAsync(router: true)).WaitAsync(Watchdog);
+        LLamaServer[] servers = await Task.WhenAll(first.StartAsync(), second.StartAsync(router: true)).WaitAsync(FixtureWatchdog);
         Assert.AreNotEqual(servers[0].BaseUri.Port, servers[1].BaseUri.Port);
         await servers[0].DisposeAsync();
         first.AssertStopped();
@@ -265,12 +301,13 @@ public sealed partial class ServerStartupTests
     }
 
     [TestMethod]
+    [DoNotParallelize]
     [TestCategory("WindowsLinuxOwnedStartup")]
     [TestCategory("ServerProcessFixture")]
     public async Task RealReplayedLoadedRefreshLeavesInferenceReadyAndReconnectRestoresIt()
     {
         await using StartupFixture fixture = new();
-        LLamaServer server = await fixture.StartAsync().WaitAsync(Watchdog);
+        LLamaServer server = await fixture.StartAsync().WaitAsync(FixtureWatchdog);
         await fixture.WaitForFileAsync("sse-count");
         ChatCompletionModel model = (ChatCompletionModel)server.Models.Single();
         fixture.Delete("entered-properties");
@@ -279,13 +316,13 @@ public sealed partial class ServerStartupTests
         await fixture.WaitForFileAsync("entered-properties");
         Assert.AreEqual(ModelStatus.Loaded, model.Status);
         Assert.IsTrue(model.PropertiesInitialized);
-        ChatResponse response = await model.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]).WaitAsync(Watchdog);
+        ChatResponse response = await model.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]).WaitAsync(FixtureWatchdog);
         Assert.AreEqual("ready", response.Text);
         fixture.Write("json-properties", """{"total_slots":7}""");
         fixture.Delete("hold-properties");
-        await fixture.WaitAsync(() => model.TotalSlots == 7);
+        await fixture.WaitAsync(() => model.TotalSlots == 7, description: "the refreshed model slot count");
         fixture.Write("sse-disconnect");
-        await fixture.WaitAsync(() => fixture.Read("sse-count") == "2" && model.PropertiesInitialized);
+        await fixture.WaitAsync(() => fixture.Read("sse-count") == "2" && model.PropertiesInitialized, description: "the second SSE connection and restored model properties");
         Assert.AreEqual(ModelStatus.Loaded, model.Status);
         Assert.AreEqual(7, model.TotalSlots);
         await server.DisposeAsync();
@@ -293,6 +330,7 @@ public sealed partial class ServerStartupTests
     }
 
     [TestMethod]
+    [DoNotParallelize]
     [TestCategory("WindowsLinuxOwnedStartup")]
     [TestCategory("ServerProcessFixture")]
     [DataRow("embedding", typeof(EmbeddingModel))]
@@ -301,7 +339,7 @@ public sealed partial class ServerStartupTests
     {
         await using StartupFixture fixture = new();
         fixture.Options.Add(option, true);
-        LLamaServer server = await fixture.StartAsync().WaitAsync(Watchdog);
+        LLamaServer server = await fixture.StartAsync().WaitAsync(FixtureWatchdog);
         Assert.AreEqual(expected, server.Models.Single().GetType());
         Assert.IsTrue(server.Models.Single().PropertiesInitialized);
         await server.DisposeAsync();
@@ -309,6 +347,7 @@ public sealed partial class ServerStartupTests
     }
 
     [TestMethod]
+    [DoNotParallelize]
     [TestCategory("WindowsLinuxOwnedStartup")]
     [TestCategory("ServerProcessFixture")]
     public async Task HttpsRedirectCannotDowngradeToPlaintext()
@@ -317,9 +356,110 @@ public sealed partial class ServerStartupTests
         await using StartupFixture fixture = new() { Trust = ServerCertificateTrust.FromSelfSignedCertificate(certificate) };
         fixture.UseCertificate(certificate);
         fixture.Write("status-health", "307");
-        HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => fixture.StartAsync().WaitAsync(Watchdog));
+        HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => fixture.StartAsync().WaitAsync(FixtureWatchdog));
         Assert.AreEqual(HttpStatusCode.TemporaryRedirect, error.StatusCode);
         Assert.AreEqual(1, fixture.Read("requests").Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
         fixture.AssertStopped();
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    [TestCategory("WindowsLinuxOwnedStartup")]
+    [TestCategory("ServerProcessFixture")]
+    public async Task RealStartupFailureBeforeTheRequestedMarkerIsPreservedAndDataIsRemoved()
+    {
+        await using StartupFixture fixture = new();
+        fixture.Write("status-health", "401");
+        using CancellationTokenSource caller = new();
+        Task<LLamaServer> start = fixture.StartAsync(token: caller.Token);
+        try
+        {
+            HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() =>
+                fixture.WaitForFileAsync("entered-props", start));
+            Assert.AreEqual(HttpStatusCode.Unauthorized, error.StatusCode);
+            Assert.AreSame(error, await Assert.ThrowsExactlyAsync<HttpRequestException>(() => start));
+            Assert.IsFalse(fixture.Exists("entered-props"));
+        }
+        finally
+        {
+            await CancelAndObserveAsync(caller, start);
+        }
+
+        fixture.AssertStopped();
+        await fixture.DisposeAsync();
+        Assert.IsFalse(Directory.Exists(fixture.DataDirectory));
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    [TestCategory("WindowsLinuxOwnedStartup")]
+    [TestCategory("ServerProcessFixture")]
+    public async Task StageWatchdogBeforeTheRequestedMarkerCancelsAndObservesPendingStartup()
+    {
+        await using StartupFixture fixture = new();
+        fixture.Write("hold-health");
+        using CancellationTokenSource caller = new();
+        Task<LLamaServer> start = fixture.StartAsync(token: caller.Token);
+        try
+        {
+            await fixture.WaitForFileAsync("entered-health", start);
+            TimeoutException error = await Assert.ThrowsExactlyAsync<TimeoutException>(() =>
+                fixture.WaitForFileAsync("entered-props", start, TimeSpan.FromMilliseconds(30)));
+            StringAssert.Contains(error.Message, "entered-health");
+            StringAssert.Contains(error.Message, "entered-props");
+            Assert.IsFalse(start.IsCompleted);
+        }
+        finally
+        {
+            await CancelAndObserveAsync(caller, start);
+        }
+
+        OperationCanceledException cancellation = await Assert.ThrowsAsync<OperationCanceledException>(() => start);
+        Assert.AreEqual(caller.Token, cancellation.CancellationToken);
+        fixture.AssertStopped();
+        await fixture.DisposeAsync();
+        Assert.IsFalse(Directory.Exists(fixture.DataDirectory));
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    [TestCategory("WindowsLinuxOwnedStartup")]
+    [TestCategory("ServerProcessFixture")]
+    public async Task FixtureDisposalObservesPendingStartupBeforeRemovingItsData()
+    {
+        await using StartupFixture fixture = new();
+        fixture.Write("hold-health");
+        using CancellationTokenSource caller = new();
+        Task<LLamaServer> start = fixture.StartAsync(token: caller.Token);
+        try
+        {
+            await fixture.WaitForFileAsync("entered-health", start);
+            using System.Diagnostics.Process child = System.Diagnostics.Process.GetProcessById(int.Parse(fixture.Read("pid")));
+            Task disposal = fixture.DisposeAsync().AsTask();
+            Assert.IsFalse(disposal.IsCompleted);
+            Assert.IsTrue(Directory.Exists(fixture.DataDirectory));
+            caller.Cancel();
+            await disposal.WaitAsync(FixtureWatchdog);
+            Assert.IsTrue(start.IsCompleted);
+            Assert.IsTrue(child.HasExited);
+            Assert.IsFalse(Directory.Exists(fixture.DataDirectory));
+        }
+        finally
+        {
+            await CancelAndObserveAsync(caller, start);
+        }
+    }
+
+    private static async Task CancelAndObserveAsync(CancellationTokenSource caller, Task startup)
+    {
+        await caller.CancelAsync();
+        try
+        {
+            await startup;
+        }
+        catch (Exception)
+        {
+            // Cleanup observes the task without replacing the test's primary failure.
+        }
     }
 }

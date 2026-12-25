@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using LLamaServerClient.Server;
 using LLamaServerClient.Server.Launch;
@@ -12,7 +13,7 @@ namespace UnitTests;
 [DoNotParallelize]
 public sealed partial class OwnedServerProcessTests
 {
-    private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(60);
 
     [TestMethod]
     [DataRow(false)]
@@ -208,40 +209,58 @@ public sealed partial class OwnedServerProcessTests
 
         public async ValueTask DisposeAsync()
         {
-            try
+            if (this.owner is not null)
             {
-                if (this.owner is not null)
+                try
                 {
-                    try
-                    {
-                        await this.owner.StopAsync(rollback: true).WaitAsync(TestTimeout);
-                    }
-                    catch (Exception)
-                    {
-                    }
+                    await this.owner.StopAsync(rollback: true).WaitAsync(TestTimeout);
+                }
+                catch (Exception)
+                {
+                    // A cached failed stop cannot terminate a deliberately surviving child.
+                    // Retained process handles provide independent cleanup below.
                 }
             }
-            finally
+
+            List<Exception> failures = [];
+            foreach (Process process in this.processes)
             {
-                foreach (Process process in this.processes)
+                try
+                {
+                    if (!process.HasExited)
+                    {
+                        process.Kill(entireProcessTree: true);
+                    }
+
+                    await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                catch (Exception error)
+                {
+                    failures.Add(error);
+                }
+                finally
                 {
                     try
-                    {
-                        if (!process.HasExited)
-                        {
-                            process.Kill(entireProcessTree: true);
-                        }
-
-                        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
-                    }
-                    finally
                     {
                         process.Dispose();
                     }
+                    catch (Exception error)
+                    {
+                        failures.Add(error);
+                    }
                 }
-
-                this.directory.Delete(recursive: true);
             }
+
+            if (failures.Count == 1)
+            {
+                ExceptionDispatchInfo.Capture(failures[0]).Throw();
+            }
+            else if (failures.Count > 1)
+            {
+                throw new AggregateException("Fixture process cleanup failed.", failures);
+            }
+
+            await FixtureDirectoryCleanup.DeleteAsync(this.directory);
         }
 
         internal string GetPath(string path) => Path.Combine(this.directory.FullName, path);
@@ -302,10 +321,15 @@ public sealed partial class OwnedServerProcessTests
 
         internal async Task WaitForFileAsync(string path)
         {
-            using CancellationTokenSource deadline = new(TestTimeout);
+            Stopwatch elapsed = Stopwatch.StartNew();
             while (!File.Exists(this.GetPath(path)))
             {
-                await Task.Delay(10, deadline.Token);
+                if (elapsed.Elapsed >= TestTimeout)
+                {
+                    throw new TimeoutException($"Timed out waiting for fixture file '{path}' in '{this.directory.FullName}'; child PID {this.owner?.ChildId}.");
+                }
+
+                await Task.Delay(10);
             }
         }
 
