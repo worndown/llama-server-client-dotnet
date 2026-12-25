@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'NuGet package version to publish (e.g. 1.2.3; tag v1.2.3 must exist)'
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -24,14 +30,14 @@ jobs:
       - name: Check out tagged commit and full history
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/v{0}', inputs.version) || github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
       - name: Validate tag and default-branch ancestry
         id: tag
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: ./.github/scripts/validate-release-tag.ps1 -Tag $env:RELEASE_TAG -DefaultBranch $env:DEFAULT_BRANCH
 
@@ -51,7 +57,7 @@ jobs:
       - name: Check out tagged commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/v{0}', inputs.version) || github.sha }}
           persist-credentials: false
 
       - name: Set up .NET 10
