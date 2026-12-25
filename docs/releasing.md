@@ -1,7 +1,8 @@
 # Package and release the library
 
 Create packages locally for verification, then publish a new version by pushing
-a version tag. Run the [contributor checks](contributing.md#run-offline-checks)
+a version tag or manually running the publish workflow for an existing tag.
+Run the [contributor checks](contributing.md#run-offline-checks)
 first. The package identity is `LLamaServer.Client`; public namespaces remain
 `LLamaServerClient` and its subnamespaces.
 
@@ -68,6 +69,18 @@ Tag validation runs before the three-platform Release build, documentation
 validation, and unit-test matrix. Linux packs and verifies the artifacts. Publishing
 waits for all matrix jobs to pass. The workflows exclude process-fixture execution
 and live integration tests; run applicable local acceptance separately.
+
+## Run the publish workflow manually
+
+The workflow with `workflow_dispatch` must be on the default branch before
+GitHub shows the **Run workflow** button. Open **Actions**, select **Publish NuGet**,
+and choose **Run workflow**. Select the default branch (`master`) and enter the
+package version without the `v` prefix, for example `1.2.3`.
+
+The corresponding tag (`v1.2.3`) must already exist on GitHub. Manual runs check
+out that tag for both validation and the test matrix, regardless of the branch
+selected in the form. They apply the same tag format, default-branch ancestry,
+tests, and package verification as tag pushes.
 
 ## Retry and protect releases
 
