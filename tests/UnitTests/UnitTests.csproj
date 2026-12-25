@@ -9,7 +9,8 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/LLamaServerClient/LLamaServerClient.csproj" />
-    <ProjectReference Include="../ServerProcessFixture/ServerProcessFixture.csproj" ReferenceOutputAssembly="false" />
+    <!-- Explicit staging avoids the Unix apphost colliding with the ServerProcessFixture directory. -->
+    <ProjectReference Include="../ServerProcessFixture/ServerProcessFixture.csproj" ReferenceOutputAssembly="false" Private="false" />
     <PackageReference Include="Microsoft.Extensions.AI" Version="11.1.0" />
   </ItemGroup>
 
