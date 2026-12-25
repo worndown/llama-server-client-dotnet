@@ -447,6 +447,8 @@ finally
 
 Event processing retries transient failures and reconciles model states and registry membership. Terminal failures propagate to model operations; reconnect to resume after one. `CheckHealthAsync` returns failed results for request errors and cancellation. Use `await using` to wait for shutdown and resource cleanup; a supplied `HttpClient` remains owned by the caller. See the [reranking implementation plan](docs/reranking-implementation-plan.md) for the native reranking contract, validation coverage, and verification outcomes.
 
+Building from source requires a stable .NET 10 SDK. The root [global.json](global.json) requires SDK `10.0.100` or later within `10.0`, selects the latest installed feature band and patch, and excludes prerelease SDKs. Install a compatible .NET 10 SDK even if a newer major SDK is already installed.
+
 Build the library with `dotnet build src/LLamaServerClient/LLamaServerClient.csproj`. Builds produce XML API documentation alongside the assembly.
 
 Build the NuGet package from the repository root with:
@@ -457,7 +459,7 @@ dotnet pack src/LLamaServerClient/LLamaServerClient.csproj --configuration Relea
 
 The default version is `1.0.0`. This produces `LLamaServer.Client.1.0.0.nupkg` and `LLamaServer.Client.1.0.0.snupkg` in `artifacts/packages`. The package includes the library, XML API documentation, and the repository's GPL v3 license; the symbol package contains debugging symbols. Packing builds locally and does not publish the package.
 
-Pull requests run Release builds and unit tests on `ubuntu-latest`, `windows-latest`, and `macos-latest` using .NET SDK `10.0.x`. Each job generates `global.json` to select the installed SDK and builds with `ContinuousIntegrationBuild=true`. Only `tests/UnitTests/UnitTests.csproj` is selected; integration tests are outside these workflows. Linux also packs the library to validate packaging. Test jobs run independently, have 20-minute timeouts, upload TRX results even on failure, and superseded pull-request runs are canceled. Dependency caching is disabled initially.
+Pull requests run Release builds and unit tests on `ubuntu-latest`, `windows-latest`, and `macos-latest` using .NET SDK `10.0.x`. CI and release build jobs use the committed `global.json` to select the SDK and build with `ContinuousIntegrationBuild=true`. Only `tests/UnitTests/UnitTests.csproj` is selected; integration tests are outside these workflows. Linux also packs the library to validate packaging. Test jobs run independently, have 20-minute timeouts, upload TRX results even on failure, and superseded pull-request runs are canceled. Dependency caching is disabled initially.
 
 Both GitHub workflows use `--filter "TestCategory!=ServerProcessFixture"` on every platform to exclude tests that run the fixture executable: process tests, real owned-startup tests (including the macOS-only cases), bind-race and replacement ownership tests, and real socket verification. Mocked startup, pre-launch validation, connection, protocol, and parsing tests remain enabled. The fixture is still built and staged because mocked startup and pre-launch validation tests resolve its executable path without running it. An unfiltered local unit-test run includes fixture tests; use `--filter "TestCategory=ServerProcessFixture"` to select only those tests. Existing platform guards and Windows wildcard opt-in rules still apply to local runs.
 
