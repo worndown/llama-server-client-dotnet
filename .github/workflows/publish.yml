@@ -66,6 +66,9 @@ jobs:
             -p:AssemblyVersion=$env:ASSEMBLY_VERSION -p:FileVersion=$env:ASSEMBLY_VERSION `
             -p:InformationalVersion=$env:ASSEMBLY_VERSION -p:IncludeSourceRevisionInInformationalVersion=false
 
+      - name: Validate documentation examples and links
+        run: ./.github/scripts/validate-docs.ps1 -LibraryPath src/LLamaServerClient/bin/Release/net10.0/LLamaServerClient.dll -SelfTest
+
       - name: Run unit tests
         run: |
           $testArguments = @(

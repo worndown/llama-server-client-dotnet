@@ -37,6 +37,9 @@ jobs:
       - name: Build unit tests
         run: dotnet build tests/UnitTests/UnitTests.csproj --configuration Release -p:ContinuousIntegrationBuild=true
 
+      - name: Validate documentation examples and links
+        run: ./.github/scripts/validate-docs.ps1 -LibraryPath src/LLamaServerClient/bin/Release/net10.0/LLamaServerClient.dll -SelfTest
+
       - name: Run unit tests
         run: |
           $testArguments = @(

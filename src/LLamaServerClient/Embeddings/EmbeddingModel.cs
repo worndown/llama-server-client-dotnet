@@ -12,7 +12,7 @@ namespace LLamaServerClient.Embeddings;
 /// </summary>
 /// <remarks>
 /// Implements IEmbeddingGenerator for text inputs with pooled output and optional local Matryoshka prefix reduction.
-/// Call LoadAsync before generation. The owning LLamaServer controls transport lifetime.
+/// Call LoadAsync for nonresident models before generation. The owning LLamaServer controls transport lifetime.
 /// Use EmbedAsync to preserve multimodal inputs and per-token vectors.
 /// </remarks>
 public class EmbeddingModel : Model, IEmbeddingGenerator<string, Embedding<float>>
@@ -45,7 +45,7 @@ public class EmbeddingModel : Model, IEmbeddingGenerator<string, Embedding<float
     /// <exception cref="ObjectDisposedException">The request starts after server disposal.</exception>
     /// <exception cref="TimeoutException">A library-owned event recovery deadline expires.</exception>
     /// <remarks>
-    /// Call LoadAsync before embedding. Loaded and Sleeping models require properties initialized for their current residency.
+    /// Call LoadAsync for nonresident models before embedding. Loaded and Sleeping models require properties initialized for their current residency.
     /// Sleeping models may wake through server inference; status continues to follow server events.
     /// Requests share the model's load/unload semaphore and preserve server pooling and normalization.
     /// Terminal event processing failures propagate with their original types. Caller cancellation takes precedence.
@@ -85,7 +85,7 @@ public class EmbeddingModel : Model, IEmbeddingGenerator<string, Embedding<float
     /// <returns>One result containing all returned embedding vectors.</returns>
     /// <exception cref="ArgumentNullException">content is null.</exception>
     /// <exception cref="ArgumentException">content is empty.</exception>
-    /// <remarks>Call LoadAsync before embedding. Uses the request-based overload with the server's configured normalization.</remarks>
+    /// <remarks>Call LoadAsync for nonresident models before embedding. Uses the request-based overload with the server's configured normalization.</remarks>
     /// <example>
     /// <code>
     /// await model.LoadAsync(cancellationToken);
@@ -103,7 +103,7 @@ public class EmbeddingModel : Model, IEmbeddingGenerator<string, Embedding<float
     /// <returns>Results in input order, each containing all returned embedding vectors.</returns>
     /// <exception cref="ArgumentNullException">contents is null or contains a null input.</exception>
     /// <exception cref="ArgumentException">contents is empty or contains an empty input.</exception>
-    /// <remarks>Call LoadAsync before embedding. Uses the request-based overload with the server's configured normalization.</remarks>
+    /// <remarks>Call LoadAsync for nonresident models before embedding. Uses the request-based overload with the server's configured normalization.</remarks>
     /// <example>
     /// <code>
     /// await model.LoadAsync(cancellationToken);

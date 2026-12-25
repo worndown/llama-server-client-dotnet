@@ -50,7 +50,7 @@ public class ChatCompletionModel : Model, IChatClient
     /// <exception cref="OperationCanceledException">The caller cancels, shutdown interrupts the request, or HttpClient reaches its native timeout.</exception>
     /// <exception cref="ObjectDisposedException">The request starts after server disposal.</exception>
     /// <remarks>
-    /// Call LoadAsync before inference. Loaded and Sleeping models require properties initialized for their current residency.
+    /// Call LoadAsync for nonresident models before inference. Loaded and Sleeping models require properties initialized for their current residency.
     /// Requests share the model's load/unload semaphore. Terminal failures propagate with their original types; caller cancellation takes precedence.
     /// Returned raw JSON is independent of the response document and subsequent requests.
     /// Function tools and structured JSON output are supported; function invocation remains the application's responsibility.
@@ -97,7 +97,7 @@ public class ChatCompletionModel : Model, IChatClient
     /// <exception cref="OperationCanceledException">The caller cancels or shutdown interrupts the stream.</exception>
     /// <exception cref="ObjectDisposedException">Enumeration starts after server disposal.</exception>
     /// <remarks>
-    /// Call LoadAsync before inference. Loaded and Sleeping models require properties initialized for their current residency.
+    /// Call LoadAsync for nonresident models before inference. Loaded and Sleeping models require properties initialized for their current residency.
     /// Messages and options are snapshotted immediately; transport starts lazily and holds the shared load/unload gate until enumeration is disposed.
     /// Method and enumeration cancellation tokens both interrupt queued and active work; caller cancellation takes precedence over terminal failure.
     /// Dispose the enumerator when stopping early to release the connection and model gate. Streams are never reconnected or replayed.
