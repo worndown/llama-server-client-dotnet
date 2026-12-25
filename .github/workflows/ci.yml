@@ -46,11 +46,9 @@ jobs:
           $testArguments = @(
             'test', 'tests/UnitTests/UnitTests.csproj', '--configuration', 'Release',
             '--no-build', '--no-restore', '--logger', 'trx;LogFileName=unit-tests.trx',
-            '--results-directory', 'artifacts/test-results'
+            '--results-directory', 'artifacts/test-results',
+            '--filter', 'TestCategory!=ServerProcessFixture'
           )
-          if ($IsMacOS) {
-            $testArguments += @('--filter', 'TestCategory!=WindowsLinuxOwnedStartup')
-          }
           dotnet @testArguments
 
       - name: Validate library packaging

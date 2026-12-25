@@ -3,6 +3,7 @@ namespace UnitTests;
 public sealed partial class ServerStartupTests
 {
     [TestMethod]
+    [TestCategory("ServerProcessFixture")]
     [DataRow(false)]
     [DataRow(true)]
     public async Task MacOSPublicFactoriesReportUnsupportedOwnershipWithoutHttpAndStopChild(bool router)

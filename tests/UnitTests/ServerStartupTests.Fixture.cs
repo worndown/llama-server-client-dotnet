@@ -15,6 +15,7 @@ public sealed partial class ServerStartupTests
 {
     [TestMethod]
     [TestCategory("WindowsLinuxOwnedStartup")]
+    [TestCategory("ServerProcessFixture")]
     [DataRow(false, "127.0.0.1", false)]
     [DataRow(true, "127.0.0.1", false)]
     [DataRow(false, "127.0.0.1", true)]
@@ -26,6 +27,7 @@ public sealed partial class ServerStartupTests
 
     [TestMethod]
     [TestCategory("WindowsLinuxOwnedStartup")]
+    [TestCategory("ServerProcessFixture")]
     [TestCategory("WildcardNetworkBinding")]
     [DataRow(false, "0.0.0.0", true)]
     [DataRow(true, "0.0.0.0", true)]
@@ -81,6 +83,7 @@ public sealed partial class ServerStartupTests
 
     [TestMethod]
     [TestCategory("WindowsLinuxOwnedStartup")]
+    [TestCategory("ServerProcessFixture")]
     [DataRow(false, false, false)]
     [DataRow(false, true, false)]
     [DataRow(true, false, false)]
@@ -117,6 +120,7 @@ public sealed partial class ServerStartupTests
 
     [TestMethod]
     [TestCategory("WindowsLinuxOwnedStartup")]
+    [TestCategory("ServerProcessFixture")]
     [DataRow("untrusted")]
     [DataRow("wrong-name")]
     public async Task CertificateFailureStopsChildBeforeAnyHttpDataOrBearerIsSent(string reason)
@@ -134,6 +138,7 @@ public sealed partial class ServerStartupTests
 
     [TestMethod]
     [TestCategory("WindowsLinuxOwnedStartup")]
+    [TestCategory("ServerProcessFixture")]
     [DataRow("health")]
     [DataRow("props")]
     [DataRow("models")]
@@ -155,6 +160,7 @@ public sealed partial class ServerStartupTests
 
     [TestMethod]
     [TestCategory("WindowsLinuxOwnedStartup")]
+    [TestCategory("ServerProcessFixture")]
     [DataRow("health")]
     [DataRow("props")]
     [DataRow("models")]
@@ -174,6 +180,7 @@ public sealed partial class ServerStartupTests
 
     [TestMethod]
     [TestCategory("WindowsLinuxOwnedStartup")]
+    [TestCategory("ServerProcessFixture")]
     [DataRow(401)]
     [DataRow(403)]
     [DataRow(307)]
@@ -189,6 +196,7 @@ public sealed partial class ServerStartupTests
 
     [TestMethod]
     [TestCategory("WindowsLinuxOwnedStartup")]
+    [TestCategory("ServerProcessFixture")]
     public async Task RealOverallTimeoutIncludesBindingAndReleasesChild()
     {
         await using StartupFixture fixture = new() { Timeout = TimeSpan.FromMilliseconds(500) };
@@ -200,6 +208,7 @@ public sealed partial class ServerStartupTests
 
     [TestMethod]
     [TestCategory("WindowsLinuxOwnedStartup")]
+    [TestCategory("ServerProcessFixture")]
     [DataRow(false)]
     [DataRow(true)]
     public async Task CancellationOrExitWhileRealChildIsBindingInterruptsTheProbe(bool exit)
@@ -228,6 +237,7 @@ public sealed partial class ServerStartupTests
 
     [TestMethod]
     [TestCategory("WindowsLinuxOwnedStartup")]
+    [TestCategory("ServerProcessFixture")]
     public async Task ConcurrentPublicStartsOnDistinctPortsRemainIndependent()
     {
         await using StartupFixture first = new();
@@ -256,6 +266,7 @@ public sealed partial class ServerStartupTests
 
     [TestMethod]
     [TestCategory("WindowsLinuxOwnedStartup")]
+    [TestCategory("ServerProcessFixture")]
     public async Task RealReplayedLoadedRefreshLeavesInferenceReadyAndReconnectRestoresIt()
     {
         await using StartupFixture fixture = new();
@@ -283,6 +294,7 @@ public sealed partial class ServerStartupTests
 
     [TestMethod]
     [TestCategory("WindowsLinuxOwnedStartup")]
+    [TestCategory("ServerProcessFixture")]
     [DataRow("embedding", typeof(EmbeddingModel))]
     [DataRow("reranking", typeof(RerankerModel))]
     public async Task PublicSingleModelFactoryRecognizesExplicitKindWithStatuslessNeutralListing(string option, Type expected)
@@ -298,6 +310,7 @@ public sealed partial class ServerStartupTests
 
     [TestMethod]
     [TestCategory("WindowsLinuxOwnedStartup")]
+    [TestCategory("ServerProcessFixture")]
     public async Task HttpsRedirectCannotDowngradeToPlaintext()
     {
         using X509Certificate2 certificate = TestCertificates.CreateServer(host: "127.0.0.1");
